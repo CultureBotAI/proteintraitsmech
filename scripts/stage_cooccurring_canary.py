@@ -14,6 +14,7 @@ from pathlib import Path
 
 from audit_uniprot_grounding import _normal_interpro_location_groups
 from rank_cooccurring_trait_proteins import ROOT, canonical, catalog, digest
+from validate_uniprot_grounding import UNIPROT_RE
 
 
 def propose(index, traits, grouped, residue, count=10):
@@ -22,7 +23,11 @@ def propose(index, traits, grouped, residue, count=10):
         if hub['taxon_domain'] not in {'bacteria', 'archaea'} or not hub['reviewed']:
             continue
         pid = hub['protein_id']
+        accession_match = UNIPROT_RE.fullmatch(pid)
+        if accession_match is None:
+            continue
         accession = pid.split(':', 1)[1]
+        coordinate_frame = 'UNIPROT_ISOFORM' if accession_match.group(2) else 'UNIPROT_CANONICAL'
         sequence = residue.get('proteins', {}).get(accession, {}).get('seq', '')
         if hashlib.sha256(sequence.encode()).hexdigest() != hub['sequence_sha256']:
             continue
@@ -42,13 +47,13 @@ def propose(index, traits, grouped, residue, count=10):
             if normalized is None:
                 continue
             for location in normalized:
-                if any(start < 1 or end > len(sequence) for start, end in location.intervals):
+                if any(not 1 <= start <= end <= len(sequence) for start, end in location.intervals):
                     continue
                 row = {**meta, 'trait_id': tid, 'source_trait_id': tid, 'protein_id': pid,
                        'taxon_id': hub['taxon_id'], 'taxon_label': hub['taxon_label'],
                        'sequence_sha256': hub['sequence_sha256'], 'reviewed': True,
                        'qualification_status': 'CANDIDATE_PROTEIN', 'scope': 'LOCALIZED',
-                       'coordinate_frame': 'UNIPROT_CANONICAL',
+                       'coordinate_frame': coordinate_frame,
                        'intervals': [{'start': a, 'end': b} for a, b in location.intervals],
                        'residue_positions': [], 'mapping_method': 'INTERPRO_MATCH',
                        'interpro_location_id': location.interpro_location_id,

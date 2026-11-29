@@ -180,3 +180,111 @@ def test_hub_scores_require_exact_sequence_checksum():
     _, rows, _ = fixture()
     rows[0].pop('sequence_sha256')
     assert rank.hub_scores([rows[0]]) == {}
+
+
+def _proposal_inputs(traits, protein_id='UniProtKB:P00001', groups=None):
+    import hashlib
+
+    sequence = 'ACDEFGHIKLMN'
+    reference = {
+        'protein_id': protein_id, 'sequence': sequence, 'sequence_length': len(sequence),
+        'sequence_sha256': hashlib.sha256(sequence.encode()).hexdigest(),
+        'taxon_id': 'NCBITaxon:83333', 'taxon_label': 'E. coli', 'reviewed': True,
+    }
+    index = rank.build_index({protein_id: reference}, [], traits)
+    accession = protein_id.split(':')[1]
+    grouped = {'_meta': {'release': '110.0'}, 'proteins': {accession: {
+        tid: groups if groups is not None else [[[2, 4], [9, 11]]]
+        for tid in traits}}}
+    residue = {'proteins': {accession: {'seq': sequence}}}
+    return index, traits, grouped, residue
+
+
+def _native_candidate_codes(candidate, meta):
+    """Validate synthetic evidence in memory only; never qualify a real proposal."""
+    # Proposal ledgers use empty lists for unasserted coordinates; native
+    # occurrences omit those optional fields.
+    occurrence = {k: v for k, v in candidate.items()
+                  if k in rank.validator.OCCURRENCE_EVIDENCE_FIELDS and v != []}
+    occurrence['qualification_status'] = 'QUALIFIED'
+    evidence = rank.validator.build_grounding_evidence(
+        occurrence, provider_kind='INTERPRO', provider_source='InterPro',
+        provider_release=candidate['source_release'], provider_entry_sha256='a' * 64,
+    )
+    occurrence['source_evidence_id'] = evidence['evidence_id']
+    return {finding.code for finding in rank.validator._validate_occurrence(
+        occurrence, record={'identifier': candidate['trait_id'], **meta},
+        example={'protein_id': candidate['protein_id']},
+        reference={'sequence': 'ACDEFGHIKLMN', 'sequence_sha256': candidate['sequence_sha256']},
+        evidence_registry={evidence['evidence_id']: evidence}, hierarchy_index={},
+        file='<synthetic-canary>', example_index=0, occurrence_index=0,
+    )}
+
+
+@pytest.mark.parametrize('spelling', ['{}', '"{}"', "'{}'", '{} # note'])
+@pytest.mark.parametrize('axis,category,localizable', [
+    ('FUNCTION', 'FUNC_PROTEIN_FAMILY', False),
+    ('SEQUENCE', 'SEQ_FAMILY', False),
+    ('SEQUENCE', 'SEQ_DOMAIN', True),
+])
+def test_catalog_yaml_scalar_equivalence_and_native_scope(tmp_path, spelling, axis, category, localizable):
+    import stage_cooccurring_canary as canary
+
+    tid = 'Pfam:PF00001'
+    folder = tmp_path / 'data/traits'
+    folder.mkdir(parents=True)
+    (folder / 'target.yaml').write_text('\n'.join(
+        f'{key}: {spelling.format(value)}' for key, value in
+        [('identifier', tid), ('trait_axis', axis), ('trait_category', category)]
+    ) + '\n')
+    (folder / 'control.yaml').write_text(
+        'identifier: Pfam:PF00002\ntrait_axis: SEQUENCE\ntrait_category: SEQ_DOMAIN\n')
+    traits = rank.catalog(tmp_path)
+    assert traits[tid] == {'trait_axis': axis, 'trait_category': category,
+                           'record_path': 'data/traits/target.yaml'}
+    inputs = _proposal_inputs(traits)
+    queue_ids = {r['trait_id'] for r in inputs[0]['track_b']}
+    assert (tid in queue_ids) is localizable
+    candidates = canary.propose(*inputs, count=1)[0]['candidates']
+    assert (tid in {r['trait_id'] for r in candidates}) is localizable
+    for candidate in candidates:
+        assert _native_candidate_codes(candidate, traits[candidate['trait_id']]) == set()
+    # Prove the oracle detects the forbidden function scope on the same coordinates.
+    if axis == 'FUNCTION':
+        forbidden = {**candidates[0], 'trait_id': tid, 'source_trait_id': tid}
+        assert 'localized_scope_not_permitted' in _native_candidate_codes(forbidden, traits[tid])
+
+
+@pytest.mark.parametrize('protein_id,frame', [
+    ('UniProtKB:P00001', 'UNIPROT_CANONICAL'),
+    ('UniProtKB:P00001-2', 'UNIPROT_ISOFORM'),
+])
+def test_canary_exact_accession_frame_matches_native_validator(protein_id, frame):
+    import stage_cooccurring_canary as canary
+
+    traits = {'Pfam:PF00001': {'trait_axis': 'SEQUENCE', 'trait_category': 'SEQ_DOMAIN'}}
+    candidate = canary.propose(*_proposal_inputs(traits, protein_id), count=1)[0]['candidates'][0]
+    assert candidate['coordinate_frame'] == frame
+    assert candidate['protein_id'] == protein_id
+    assert candidate['intervals'] == [{'start': 2, 'end': 4}, {'start': 9, 'end': 11}]
+    assert _native_candidate_codes(candidate, traits[candidate['trait_id']]) == set()
+    opposite = 'UNIPROT_ISOFORM' if frame == 'UNIPROT_CANONICAL' else 'UNIPROT_CANONICAL'
+    assert 'coordinate_frame_mismatch' in _native_candidate_codes(
+        {**candidate, 'coordinate_frame': opposite}, traits[candidate['trait_id']])
+
+
+def test_canary_reversed_interval_rejected_at_proposal_boundary():
+    import stage_cooccurring_canary as canary
+
+    traits = {'Pfam:PF00001': {'trait_axis': 'SEQUENCE', 'trait_category': 'SEQ_DOMAIN'}}
+    inputs = _proposal_inputs(traits, groups=[[[8, 3]]])
+    with pytest.raises(ValueError, match='only 0'):
+        canary.propose(*inputs, count=1)
+    # A bad location must not suppress a separate valid discontinuous location.
+    mixed = _proposal_inputs(traits, groups=[[[8, 3]], [[2, 4], [9, 11]]])
+    candidates = canary.propose(*mixed, count=1)[0]['candidates']
+    assert len(candidates) == 1
+    assert candidates[0]['intervals'] == [{'start': 2, 'end': 4}, {'start': 9, 'end': 11}]
+    assert _native_candidate_codes(candidates[0], traits['Pfam:PF00001']) == set()
+    reversed_candidate = {**candidates[0], 'intervals': [{'start': 8, 'end': 3}]}
+    assert 'reversed_interval' in _native_candidate_codes(reversed_candidate, traits['Pfam:PF00001'])

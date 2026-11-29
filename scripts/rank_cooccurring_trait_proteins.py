@@ -71,10 +71,13 @@ def read_rows(path):
 def catalog(root):
     result = {}
     for path in sorted((root / "data/traits").rglob("*.yaml")):
-        fields = dict(SCALARS.findall(path.read_text()))
-        if "identifier" not in fields:
-            raise ValueError(f"missing trait identity: {path}")
-        tid = fields.pop("identifier").strip("'\"")
+        # Keep the catalog scan small, but interpret quotes and comments as YAML,
+        # not as part of the identifier or scope/category policy values.
+        fields = {key: yaml.safe_load(value) for key, value in SCALARS.findall(path.read_text())}
+        for key in ("identifier", "trait_axis", "trait_category"):
+            if not isinstance(fields.get(key), str) or not fields[key].strip():
+                raise ValueError(f"missing or non-string {key}: {path}")
+        tid = fields.pop("identifier")
         if tid in result:
             raise ValueError(f"duplicate trait identity: {tid}")
         result[tid] = {**fields, "record_path": path.relative_to(root).as_posix()}
