@@ -6006,3 +6006,74 @@ def test_promote_main_defaults_stem_prefixed_fetch_plan_and_receipt_and_protects
         with pytest.raises(ground.GroundingError, match="differ from staging/review input"):
             ground._validate_durable_paths(args, args.traits.resolve())
 
+
+
+# These methods are shared by several source contracts. A provider added for one
+# source must not claim another source's rows merely because the method matches (#825).
+_OTHER_SOURCE_MAPPING_CASES = [
+    ("SOURCE_NATIVE_COORDINATES", "ELM:ELME000001", "ELM"),
+    ("SOURCE_NATIVE_COORDINATES", "IDPO:00076", "DisProt"),
+    ("SOURCE_NATIVE_COORDINATES", "IDPO:00076", "IDPO"),
+    ("SOURCE_NATIVE_COORDINATES", "SCOPe:100001", "SCOPe"),
+    ("SOURCE_NATIVE_COORDINATES", "IEDB:1", "IEDB"),
+    ("PATTERN_MATCH", "ELM:ELME000001", "ELM"),
+    ("PATTERN_MATCH", "IDPO:00076", "DisProt"),
+    ("PATTERN_MATCH", "SCOPe:100001", "SCOPe"),
+    ("PATTERN_MATCH", "MCSA:1", "M-CSA"),
+]
+
+
+@pytest.mark.parametrize("method,trait_id,source", _OTHER_SOURCE_MAPPING_CASES)
+def test_generic_mapping_method_does_not_select_another_source(
+    local_sources, method, trait_id, source
+):
+    candidate = {
+        **local_sources["candidate"],
+        "trait_id": trait_id,
+        "source_trait_id": trait_id,
+        "mapping_method": method,
+        "evidence_source": source,
+    }
+    record = yaml.safe_load(_record(trait_id))
+    reference = _jsonl_rows(local_sources["source_registry"])[0]
+    context = ground.ProviderContext(
+        providers={"protein-registry"},
+        residue_path=local_sources["residue"],
+        registry_path=local_sources["source_registry"],
+        registry={reference["protein_id"]: reference},
+    )
+    reasons = []
+    occurrence, evidence, providers, intervals = ground._resolve_occurrence(
+        candidate, record, reference["protein_id"], reference, context, reasons
+    )
+    assert reasons == [f"unsupported:mapping_method:{method}"]
+    assert occurrence is evidence is None
+    assert providers == []
+    assert intervals == candidate["intervals"]
+
+
+@pytest.mark.parametrize("method,trait_id,source", _OTHER_SOURCE_MAPPING_CASES)
+def test_generic_mapping_replay_does_not_require_another_sources_evidence(
+    local_sources, method, trait_id, source
+):
+    # This checks provider replay only, not qualification: unsupported resolution
+    # above must still fail closed. A real registry entry makes unrelated stale
+    # evidence errors unable to hide a wrongly required provider kind.
+    reference = _jsonl_rows(local_sources["source_registry"])[0]
+    row = {
+        "trait_id": trait_id,
+        "source_trait_id": trait_id,
+        "mapping_method": method,
+        "evidence_source": source,
+        "provider_evidence": [ground._provider_evidence(
+            "protein_registry", local_sources["source_registry"],
+            reference["protein_id"], reference,
+        )],
+    }
+    args = SimpleNamespace(
+        residue_frame=None, interpro_frame=None, interpro_grouped_frame=None,
+        profiles=None, protein_registry=local_sources["source_registry"],
+        membership_registry=None, sifts_registry=None,
+    )
+    cache = ground._provider_cache([row], args)
+    assert ground._verify_provider_evidence(row, args, cache) == []
