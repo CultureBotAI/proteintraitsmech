@@ -167,10 +167,12 @@ def hub_scores(rows):
 
 
 def readiness(row):
-    if row.get("reasons") or row.get("reviewed") is not True:
+    if (row.get("reasons") or row.get("reviewed") is not True
+            or not (row.get("intervals") or row.get("residue_positions"))):
         return 2
     if (row.get("candidate_status") == "LOCATION_VERIFIED"
-            and row.get("sequence_sha256") and row.get("source_release")
+            and re.fullmatch(r"[0-9a-f]{64}", str(row.get("sequence_sha256", "")))
+            and row.get("source_release")
             and row.get("coordinate_frame") in {"UNIPROT_CANONICAL", "UNIPROT_ISOFORM"}):
         return 0
     return 1

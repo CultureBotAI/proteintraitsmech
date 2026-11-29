@@ -115,12 +115,14 @@ def test_filter_recomputes_track_b_readiness_and_hub_overlap():
 
 def test_native_receipt_and_exact_occurrence_validation(tmp_path):
     """Exercise real native loaders on one immutable committed evidence fixture."""
-    import json
     import grounding_registry_layout as layout
 
     repo = Path(__file__).resolve().parents[1]
-    evidence = json.loads((repo / 'data/grounding/occurrence_evidence.jsonl.d/00.jsonl').read_text().splitlines()[1])
-    binding = json.loads((repo / 'data/grounding/qualified_record_bindings.jsonl.d/00.jsonl').read_text().splitlines()[1])
+    evidence = next(row for row in rank.read_rows(repo / 'data/grounding/occurrence_evidence.jsonl.d/00.jsonl')
+                    if row['scope'] == 'LOCALIZED' and row['mapping_method'] == 'INTERPRO_MATCH'
+                    and not row.get('inheritance_path'))
+    binding = next(row for row in rank.read_rows(repo / 'data/grounding/qualified_record_bindings.jsonl.d/00.jsonl')
+                   if row['evidence_id'] == evidence['evidence_id'])
     assert evidence['evidence_id'] == binding['evidence_id']
     proteins = rank.read_rows(repo / 'data/grounding/protein_registry.jsonl')
     protein = next(p for p in proteins if p['protein_id'] == evidence['protein_id'])
