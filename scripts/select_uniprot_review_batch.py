@@ -620,7 +620,15 @@ def _trait_records(
     rows: Iterable[dict[str, Any]],
     *,
     preferred_taxon_ids: Iterable[str],
+    prefer_hub_proteins: bool = False,
 ) -> list[TraitRecord]:
+    rows = tuple(rows)
+    # Candidate-only hub scores are planning preferences, never qualification evidence.
+    scores = {}
+    if prefer_hub_proteins:
+        from rank_cooccurring_trait_proteins import hub_scores
+
+        scores = hub_scores(rows)
     by_path: dict[str, list[dict[str, Any]]] = defaultdict(list)
     seen_candidate_ids: dict[str, int] = {}
     trait_paths: dict[str, str] = {}
@@ -672,7 +680,12 @@ def _trait_records(
                 f"record {record_path!r} has candidates with conflicting trait/source identity"
             )
         ordered_candidates = sorted(
-            candidates, key=lambda row: _candidate_order(row, preferred)
+            candidates, key=lambda row: (
+                (_candidate_order(row, preferred)[0],
+                 -scores.get((row["protein_id"], row.get("sequence_sha256", "")), 0),
+                 *_candidate_order(row, preferred)[1:])
+                if prefer_hub_proteins else _candidate_order(row, preferred)
+            )
         )
         all_flags = set().union(*(set(review_flags(row)) for row in candidates))
         clean_candidates = tuple(
@@ -2429,7 +2442,10 @@ def run(args: argparse.Namespace) -> int:
     snapshot = _read_queue(args.queue, source_batch)
     exact_batch_records = _trait_records(snapshot.batch_rows, preferred_taxon_ids=())
     sliced_rows, normalized_sources = _source_slice(snapshot.batch_rows, requested_sources)
-    pre_exclusion_global = _trait_records(sliced_rows, preferred_taxon_ids=preferred_taxon_ids)
+    pre_exclusion_global = _trait_records(
+        sliced_rows, preferred_taxon_ids=preferred_taxon_ids,
+        prefer_hub_proteins=args.prefer_hub_proteins,
+    )
     exclusions = _review_exclusions(
         exact_batch_records,
         reviewed_artifacts,
@@ -2510,6 +2526,11 @@ def run(args: argparse.Namespace) -> int:
         candidate_sha256=candidate_sha256,
         source_stats=source_stats,
     )
+    if args.prefer_hub_proteins:
+        manifest["hub_preference"] = {
+            "algorithm": "distinct-localized-candidate-traits-per-exact-sequence-v1",
+            "scope": "source-sliced queue before exclusions; alternative tie-break after taxon",
+        }
     if not all(manifest["invariants"].values()):
         failed = [key for key, value in manifest["invariants"].items() if not value]
         raise SelectionError("selection invariant failed: " + ", ".join(failed))
@@ -2574,6 +2595,10 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         help="exact source_namespace slice; repeat as needed (default: every source)",
+    )
+    parser.add_argument(
+        "--prefer-hub-proteins", action="store_true",
+        help="Prefer alternatives covering more distinct localized candidate traits on the same sequence; taxon preference remains first.",
     )
     parser.add_argument(
         "--prefer-taxon",

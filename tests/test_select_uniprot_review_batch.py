@@ -1883,3 +1883,22 @@ def test_candidate_order_requires_an_explicit_preference(tmp_path):
     with pytest.raises(TypeError):
         selector._candidate_order({"_queue_line": 1})
     assert selector._candidate_order({"_queue_line": 1}, {}) == (0, "", "", 1)
+
+
+def test_hub_preference_is_opt_in_retains_alternatives_and_respects_taxon():
+    first = _candidate('Pfam', 1, protein_id='UniProtKB:A00001',
+                       taxon_id='NCBITaxon:9606', sequence_sha256='a' * 64)
+    hub = _candidate('Pfam', 1, suffix='-hub', protein_id='UniProtKB:Z00001',
+                     taxon_id='NCBITaxon:83333', sequence_sha256='b' * 64)
+    extra = _candidate('Pfam', 2, protein_id='UniProtKB:Z00001', sequence_sha256='b' * 64)
+    rows = [{**r, '_queue_line': n} for n, r in enumerate([first, hub, extra], 1)]
+    default = selector._trait_records(rows, preferred_taxon_ids=())
+    explicit_default = selector._trait_records(rows, preferred_taxon_ids=(), prefer_hub_proteins=False)
+    assert default == explicit_default
+    assert default[0].candidates[0]['protein_id'] == 'UniProtKB:A00001'
+    preferred = selector._trait_records(rows, preferred_taxon_ids=(), prefer_hub_proteins=True)
+    assert preferred[0].candidates[0]['protein_id'] == 'UniProtKB:Z00001'
+    assert set(r['candidate_id'] for r in preferred[0].candidates) == {first['candidate_id'], hub['candidate_id']}
+    taxon = selector._trait_records(rows, preferred_taxon_ids=('NCBITaxon:9606',), prefer_hub_proteins=True)
+    assert taxon[0].candidates[0]['protein_id'] == 'UniProtKB:A00001'
+    assert selector._trait_records(list(reversed(rows)), preferred_taxon_ids=(), prefer_hub_proteins=True) == preferred
