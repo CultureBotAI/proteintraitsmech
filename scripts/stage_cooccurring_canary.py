@@ -47,7 +47,15 @@ def propose(index, traits, grouped, residue, count=10):
             if normalized is None:
                 continue
             for location in normalized:
-                if any(not 1 <= start <= end <= len(sequence) for start, end in location.intervals):
+                intervals = location.intervals
+                if any(not isinstance(start, int) or isinstance(start, bool)
+                       or not isinstance(end, int) or isinstance(end, bool)
+                       or not 1 <= start <= end <= len(sequence)
+                       for start, end in intervals):
+                    continue
+                # Inclusive intervals must be strictly separated after sorting.
+                if any(previous[1] >= following[0]
+                       for previous, following in zip(intervals, intervals[1:])):
                     continue
                 row = {**meta, 'trait_id': tid, 'source_trait_id': tid, 'protein_id': pid,
                        'taxon_id': hub['taxon_id'], 'taxon_label': hub['taxon_label'],

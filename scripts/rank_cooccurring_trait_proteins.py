@@ -52,7 +52,6 @@ LOCALIZABLE_CATEGORIES = {
     "STRUCT_DISULFIDE", "STRUCT_METAL_SITE", "STRUCT_CAVITY", "STRUCT_SURFACE",
     "MIXED_TRANSMEMBRANE", "MIXED_COILED_COIL", "MIXED_STRUCTURAL_REPEAT",
 }
-SCALARS = re.compile(r"(?m)^(identifier|trait_axis|trait_category):[ \t]*(.*?)[ \t]*$")
 
 
 def canonical(value):
@@ -70,13 +69,21 @@ def read_rows(path):
 
 def catalog(root):
     result = {}
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     for path in sorted((root / "data/traits").rglob("*.yaml")):
-        # Keep the catalog scan small, but interpret quotes and comments as YAML,
-        # not as part of the identifier or scope/category policy values.
-        fields = {key: yaml.safe_load(value) for key, value in SCALARS.findall(path.read_text())}
+        # Only root metadata governs coverage; prose can contain key-like lines.
+        try:
+            document = yaml.load(path.read_text(), Loader=loader)
+        except yaml.YAMLError as exc:
+            raise ValueError(f"invalid YAML document: {path}: {exc}") from exc
+        if not isinstance(document, dict):
+            raise ValueError(f"expected YAML mapping: {path}")
+        fields = {}
         for key in ("identifier", "trait_axis", "trait_category"):
-            if not isinstance(fields.get(key), str) or not fields[key].strip():
+            value = document.get(key)
+            if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"missing or non-string {key}: {path}")
+            fields[key] = value
         tid = fields.pop("identifier")
         if tid in result:
             raise ValueError(f"duplicate trait identity: {tid}")

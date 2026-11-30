@@ -221,7 +221,9 @@ def _native_candidate_codes(candidate, meta):
     )}
 
 
-@pytest.mark.parametrize('spelling', ['{}', '"{}"', "'{}'", '{} # note'])
+@pytest.mark.parametrize('spelling', [
+    '{}', '"{}"', "'{}'", '{} # note', '>-\n  {}', '|-\n  {}', '\n  {}', '"\\\n  {}"',
+])
 @pytest.mark.parametrize('axis,category,localizable', [
     ('FUNCTION', 'FUNC_PROTEIN_FAMILY', False),
     ('SEQUENCE', 'SEQ_FAMILY', False),
@@ -288,3 +290,107 @@ def test_canary_reversed_interval_rejected_at_proposal_boundary():
     assert _native_candidate_codes(candidates[0], traits['Pfam:PF00001']) == set()
     reversed_candidate = {**candidates[0], 'intervals': [{'start': 8, 'end': 3}]}
     assert 'reversed_interval' in _native_candidate_codes(reversed_candidate, traits['Pfam:PF00001'])
+
+
+def test_catalog_multiline_prose_cannot_override_root_metadata(tmp_path):
+    import stage_cooccurring_canary as canary
+    from validate_strict import validate_one
+
+    folder = tmp_path / 'data/traits'
+    folder.mkdir(parents=True)
+    path = folder / 'function.yaml'
+    path.write_text(
+        'identifier: PANTHER:PTHR12345\nlabel: Example function family\n'
+        'trait_axis: FUNCTION\ntrait_category: FUNC_PROTEIN_FAMILY\n'
+        'definition: "A multiline definition\ntrait_axis: SEQUENCE\n'
+        'trait_category: SEQ_DOMAIN\nidentifier: Pfam:PF99999\ncontinued here"\n')
+    assert validate_one(path) == []
+    (folder / 'domain.yaml').write_text(
+        '  identifier: Pfam:PF00002\n  trait_axis: SEQUENCE\n  trait_category: SEQ_DOMAIN\n')
+    traits = rank.catalog(tmp_path)
+    assert set(traits) == {'PANTHER:PTHR12345', 'Pfam:PF00002'}
+    assert traits['PANTHER:PTHR12345'] == {
+        'trait_axis': 'FUNCTION', 'trait_category': 'FUNC_PROTEIN_FAMILY',
+        'record_path': 'data/traits/function.yaml'}
+    inputs = _proposal_inputs(traits)
+    assert {r['trait_id'] for r in inputs[0]['track_b']} == {'Pfam:PF00002'}
+    candidates = canary.propose(*inputs, count=1)[0]['candidates']
+    assert {r['trait_id'] for r in candidates} == {'Pfam:PF00002'}
+    for candidate in candidates:
+        assert _native_candidate_codes(candidate, traits[candidate['trait_id']]) == set()
+
+
+@pytest.mark.parametrize('document', [
+    'identifier: Pfam:PF00001\ntrait_axis: SEQUENCE\ntrait_category: SEQ_DOMAIN\ndefinition: [broken\n',
+    'identifier: Pfam:PF00001\ntrait_axis: SEQUENCE\ntrait_category: SEQ_DOMAIN\n---\nother: document\n',
+    '- item\n', 'null\n', 'a scalar\n', '',
+    'metadata:\n  identifier: Pfam:PF00001\n  trait_axis: SEQUENCE\n  trait_category: SEQ_DOMAIN\n',
+])
+def test_catalog_rejects_malformed_or_nonmapping_documents(tmp_path, document):
+    folder = tmp_path / 'data/traits'
+    folder.mkdir(parents=True)
+    path = folder / 'invalid.yaml'
+    path.write_text(document)
+    with pytest.raises(ValueError, match='invalid.yaml'):
+        rank.catalog(tmp_path)
+
+
+@pytest.mark.parametrize('key', ['identifier', 'trait_axis', 'trait_category'])
+@pytest.mark.parametrize('value', [None, '', '  ', 1, True, [], {}])
+def test_catalog_rejects_invalid_root_metadata(tmp_path, key, value):
+    folder = tmp_path / 'data/traits'
+    folder.mkdir(parents=True)
+    record = {'identifier': 'Pfam:PF00001', 'trait_axis': 'SEQUENCE', 'trait_category': 'SEQ_DOMAIN'}
+    record[key] = value
+    (folder / 'invalid.yaml').write_text(rank.yaml.safe_dump(record))
+    with pytest.raises(ValueError, match=key):
+        rank.catalog(tmp_path)
+
+
+def test_catalog_safe_loader_fallback(tmp_path, monkeypatch):
+    folder = tmp_path / 'data/traits'
+    folder.mkdir(parents=True)
+    (folder / 'domain.yaml').write_text(
+        'identifier: Pfam:PF00001\ntrait_axis: >-\n  SEQUENCE\ntrait_category: |-\n  SEQ_DOMAIN\n')
+    monkeypatch.delattr(rank.yaml, 'CSafeLoader', raising=False)
+    assert rank.catalog(tmp_path)['Pfam:PF00001']['trait_category'] == 'SEQ_DOMAIN'
+
+
+@pytest.mark.parametrize('bad_intervals', [[[2, 5], [4, 8]], [[2, 5], [5, 8]]])
+def test_canary_rejects_overlapping_or_shared_endpoint_locations(bad_intervals):
+    import stage_cooccurring_canary as canary
+
+    traits = {'Pfam:PF00001': {'trait_axis': 'SEQUENCE', 'trait_category': 'SEQ_DOMAIN'}}
+    with pytest.raises(ValueError, match='only 0'):
+        canary.propose(*_proposal_inputs(traits, groups=[bad_intervals]), count=1)
+    valid = [[2, 5], [6, 8]]
+    candidates = canary.propose(
+        *_proposal_inputs(traits, groups=[bad_intervals, valid]), count=1)[0]['candidates']
+    assert len(candidates) == 1
+    assert candidates[0]['intervals'] == [{'start': 2, 'end': 5}, {'start': 6, 'end': 8}]
+    assert _native_candidate_codes(candidates[0], traits['Pfam:PF00001']) == set()
+    # Confirm the native oracle detects both defects if allowed through.
+    invalid = {**candidates[0], 'intervals': [{'start': a, 'end': b} for a, b in bad_intervals]}
+    assert {'invalid_evidence_interval_order', 'overlapping_or_unsorted_intervals'} <= (
+        _native_candidate_codes(invalid, traits['Pfam:PF00001']))
+
+
+@pytest.mark.parametrize('intervals', [
+    [[2, 5], [6, 8]], [[2, 5], [9, 11]], [[6, 8], [2, 5]], [[1, 1], [12, 12]],
+])
+def test_canary_strictly_separated_intervals_match_native(intervals):
+    import stage_cooccurring_canary as canary
+
+    traits = {'Pfam:PF00001': {'trait_axis': 'SEQUENCE', 'trait_category': 'SEQ_DOMAIN'}}
+    candidate = canary.propose(*_proposal_inputs(traits, groups=[intervals]), count=1)[0]['candidates'][0]
+    assert candidate['intervals'] == [{'start': a, 'end': b} for a, b in sorted(intervals)]
+    assert _native_candidate_codes(candidate, traits['Pfam:PF00001']) == set()
+
+
+@pytest.mark.parametrize('interval', [[True, 4], [2, False], [2.0, 4], [2, '4'], [0, 4], [2, 13]])
+def test_canary_rejects_noninteger_or_out_of_bounds_intervals(interval):
+    import stage_cooccurring_canary as canary
+
+    traits = {'Pfam:PF00001': {'trait_axis': 'SEQUENCE', 'trait_category': 'SEQ_DOMAIN'}}
+    with pytest.raises(ValueError, match='only 0'):
+        canary.propose(*_proposal_inputs(traits, groups=[[interval]]), count=1)
