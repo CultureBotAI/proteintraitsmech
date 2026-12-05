@@ -66,6 +66,33 @@ def test_exact_entry_annotations_preserve_evidence_and_reject_uncertain_bounds(r
     assert "exact_entry_sequence_or_release_mismatch" in result["annotation_limitations"]
 
 
+def test_disulfide_projection_keeps_bonds_together_in_both_generic_tracks(reference):
+    sequence = "CADECC"
+    reference.update(sequence=sequence, sequence_sha256=hashlib.sha256(sequence.encode()).hexdigest())
+    protein = reference["protein_id"]
+    release = reference["uniprot_release"]
+    frame = {"P12345": {"seq": reference["sequence"], "ft": [
+        [1, 5, "STRUCT_DISULFIDE"], [6, 6, "STRUCT_DISULFIDE"],
+        [1, 5, "SEQ_MOTIF", "trailing column"],
+    ]}}
+    payload = inventory.sequence_payload(protein, reference, frame, {"release": release})
+    features = [
+        {"type": label, "location": {"start": {"value": start}, "end": {"value": end}},
+         "evidences": [{"evidenceCode": "ECO:0000269"}]}
+        for label, start, end in [("Disulfide bond", 1, 5), ("Disulfide bond", 6, 6), ("Motif", 1, 5)]
+    ]
+    entry = {**reference, "entry": {"features": features}}
+    result = inventory.add_discovery_annotations(protein, payload, entry)
+    tracks = result["generic_features"]
+    assert result["annotation_limitations"] == []
+    assert [track.get("residue_positions") for track in tracks] == [[1, 5], [6], None] * 2
+    spans = [track for track in tracks if "start" in track or "end" in track]
+    assert [(span["start"], span["end"]) for span in spans] == [(1, 5)] * 2
+    assert [track["source_feature"] for track in tracks if "source_feature" in track] == features
+    assert all(track["evidence_role"] == "GENERIC_ANNOTATION_NOT_TRAIT_EVIDENCE" for track in tracks)
+    assert "trait_occurrences" not in result
+
+
 def test_discovery_entry_loader_requires_receipt_and_exact_accession(tmp_path, reference):
     path = tmp_path / "discovery.entries.json"
     receipt = tmp_path / "discovery.receipt.json"
@@ -103,6 +130,17 @@ def test_frame_rejects_unstamped_or_missing_inputs(tmp_path):
     path.write_text('{"P12345":{"seq":"ACD"}}')
     with pytest.raises(inventory.cm.CrossMechError, match="release-stamped"):
         inventory.load_frame(path)
+
+    blob = {"_meta": {"source": "UniProt", "schema": 1, "release": "2026_03"}, "proteins": {}}
+    for version in (None, 2, 3):
+        if version is not None:
+            blob["_meta"]["feature_schema_version"] = version
+        path.write_text(json.dumps(blob))
+        if version == 3:
+            with pytest.raises(inventory.cm.CrossMechError, match="unsupported residue-frame"):
+                inventory.load_frame(path)
+        else:
+            assert inventory.load_frame(path) == ({}, blob["_meta"])
 
 
 def test_search_includes_ignored_and_hidden_records(tmp_path):
@@ -180,6 +218,7 @@ def test_inventory_keeps_targets_and_legacy_separate(tmp_path, monkeypatch, refe
     monkeypatch.setattr(inventory.cm, "audit", lambda *a, **k: {
         "pairs": [], "summary": {"pairs_by_status": {}}})
     result = inventory.build(snapshot, traits, registry, None)
+    assert json.loads(result["coverage.json"])["schema_version"] == 2
     rows = [json.loads(line) for line in result["protein_inventory.jsonl"].splitlines()]
     assert len(rows) == 2
     assert rows[0]["status"] == "LEGACY_EXAMPLES_ONLY"
@@ -263,3 +302,6 @@ def test_rebuild_cannot_silently_drop_annotations_or_review_history(tmp_path):
     with pytest.raises(inventory.cm.CrossMechError, match="previous review batches"):
         inventory.preserve_projection_inputs(tmp_path, {"uniprot_discovery_sha256"}, [])
     inventory.preserve_projection_inputs(tmp_path, {"uniprot_discovery_sha256"}, [Path("reports/b")])
+    (tmp_path / "coverage.json").write_text('{"schema_version":3}')
+    with pytest.raises(inventory.cm.CrossMechError, match="unsupported published inventory schema"):
+        inventory.preserve_projection_inputs(tmp_path, set(), [])

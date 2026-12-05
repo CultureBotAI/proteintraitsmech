@@ -51,6 +51,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import yaml
 
 import ripgrep_prefilter
+from residue_coordinates import supported_frame_feature_schema
 from sidecar import content_sha256 as sidecar_content_sha256
 
 SCHEMA_VERSION = 2
@@ -1050,10 +1051,14 @@ def _load_frame(
     if not isinstance(meta, Mapping) or not isinstance(proteins, Mapping):
         raise CathStageError(f"{description} metadata/proteins contract is invalid")
     expected_meta_keys = {"schema", "built", "source", "release", "count"}
+    optional_meta_keys = {"completeness"}
     if residue:
         expected_meta_keys.add("absent")
+        optional_meta_keys.add("feature_schema_version")
+        if not supported_frame_feature_schema(meta):
+            raise CathStageError(f"{description} has an unsupported residue-frame feature schema")
     # `completeness` (#1070) is optional provenance about the crawl, not content.
-    if set(meta) - {"completeness"} != expected_meta_keys:
+    if set(meta) - optional_meta_keys != expected_meta_keys:
         raise CathStageError(f"{description} metadata keys mismatch: observed={sorted(meta)}")
     if meta.get("schema") != 1 or meta.get("source") != expected_source:
         raise CathStageError(f"{description} schema/source metadata mismatch")
