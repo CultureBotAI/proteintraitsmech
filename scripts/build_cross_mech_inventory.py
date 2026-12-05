@@ -23,6 +23,7 @@ import yaml
 
 import cross_mech_proteins as cm
 from docs_protein_sequences import ProteinSequenceRegistry
+from residue_coordinates import exact_location, feature_coordinates, frame_feature, is_disulfide
 from validate_uniprot_grounding import RELEASE_RE, SEQUENCE_RE
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,13 +109,12 @@ def sequence_payload(protein: str, reference: dict | None, frame: dict, meta: di
             result["annotation_limitations"].append("residue_frame_sequence_or_release_mismatch")
         else:
             for feature in entry.get("ft", []):
-                if (not isinstance(feature, list) or len(feature) < 3
-                        or type(feature[0]) is not int or type(feature[1]) is not int
-                        or not 1 <= feature[0] <= feature[1] <= len(seq)):
+                coordinates = frame_feature(feature, len(seq))
+                if coordinates is None:
                     result["annotation_limitations"].append("invalid_residue_frame_feature")
                     continue
                 result["generic_features"].append({
-                    "start": feature[0], "end": feature[1], "trait_category": feature[2],
+                    **coordinates,
                     "source": "UniProt residue-frame", "source_release": meta["release"],
                     "evidence_role": "GENERIC_ANNOTATION_NOT_TRAIT_EVIDENCE",
                 })
@@ -260,18 +260,13 @@ def add_discovery_annotations(protein: str, payload: dict | None, entry: dict | 
         payload["annotation_limitations"].append("exact_entry_sequence_or_release_mismatch")
         return payload
     for feature in entry["entry"].get("features") or []:
-        location = feature.get("location") or {}
-        start, end = location.get("start", {}), location.get("end", {})
-        first, last = start.get("value"), end.get("value")
-        if (type(first) is not int or type(last) is not int
-                or location.get("sequence") is not None
-                or start.get("modifier", "EXACT") != "EXACT"
-                or end.get("modifier", "EXACT") != "EXACT"
-                or not 1 <= first <= last <= payload["sequence_length"]):
+        bounds = exact_location(feature.get("location"), payload["sequence_length"])
+        if bounds is None:
             payload["annotation_limitations"].append("uncertain_or_invalid_exact_entry_feature")
             continue
         payload["generic_features"].append({
-            "start": first, "end": last, "source_feature": feature,
+            **feature_coordinates(*bounds, is_disulfide(feature.get("type"))),
+            "source_feature": feature,
             "source": f"https://rest.uniprot.org/uniprotkb/{protein.split(':', 1)[1]}.json",
             "source_release": entry["uniprot_release"],
             "license": "CC-BY-4.0",
