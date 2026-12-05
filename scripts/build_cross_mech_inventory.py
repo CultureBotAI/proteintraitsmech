@@ -23,12 +23,15 @@ import yaml
 
 import cross_mech_proteins as cm
 from docs_protein_sequences import ProteinSequenceRegistry
-from residue_coordinates import exact_location, feature_coordinates, frame_feature, is_disulfide
+from residue_coordinates import (
+    exact_location, feature_coordinates, frame_feature, is_disulfide, supported_frame_feature_schema,
+)
 from validate_uniprot_grounding import RELEASE_RE, SEQUENCE_RE
 
 ROOT = Path(__file__).resolve().parents[1]
 PTM_URL = "https://github.com/CultureBotAI/proteintraitsmech/blob/main/"
 OUTPUTS = ("protein_inventory.jsonl", "protein_sequences.jsonl", "coverage.json", "coverage.md")
+INVENTORY_SCHEMA_VERSION = 2
 
 
 def digest(path: Path) -> str:
@@ -86,6 +89,8 @@ def load_frame(path: Path | None) -> tuple[dict, dict]:
             or not RELEASE_RE.fullmatch(str(meta.get("release", "")))
             or not isinstance(blob.get("proteins"), dict)):
         raise cm.CrossMechError("residue frame must be a release-stamped UniProt sidecar")
+    if not supported_frame_feature_schema(meta):
+        raise cm.CrossMechError("unsupported residue-frame feature schema")
     return blob["proteins"], meta
 
 
@@ -364,7 +369,7 @@ def build(snapshot: Path, traits: Path, registry: Path, frame_path: Path | None,
         return "".join(cm.canonical_json(row) + "\n" for row in rows)
     inventory_text, sequence_text = encoded(proteins_out), encoded(sequences_out)
     summary = {
-        "schema_version": 1, "kind": "proteintraitsmech-cross-mech-protein-inventory",
+        "schema_version": INVENTORY_SCHEMA_VERSION, "kind": "proteintraitsmech-cross-mech-protein-inventory",
         "snapshot_manifest_sha256": digest(snapshot / cm.MANIFEST_NAME),
         "mentions_sha256": manifest["mentions_sha256"], "protein_registry_sha256": digest(registry),
         "residue_frame_sha256": digest(frame_path) if frame_path else None,
@@ -435,6 +440,9 @@ def preserve_projection_inputs(out: Path, supplied: set[str], review_prefixes: l
     if not previous.is_file():
         return
     summary = json.loads(previous.read_text())
+    version = summary.get("schema_version", 1)
+    if type(version) is not int or version not in (1, INVENTORY_SCHEMA_VERSION):
+        raise cm.CrossMechError(f"unsupported published inventory schema version {version!r}")
     missing = [key for key in ("residue_frame_sha256", "uniprot_discovery_sha256", "candidate_queue_sha256")
                if summary.get(key) and key not in supplied]
     review_paths = {str(prefix) + suffix for prefix in review_prefixes

@@ -85,6 +85,12 @@ def main() -> None:
     if not proteins_changed or (args.canary and proteins_changed != 1):
         raise ValueError("did not find the expected records for this run")
     corrected = b"".join(rows)
+    if args.canary:
+        # Only O00754 has moved to v2; label this working file as a preview.
+        coverage = {"kind": "disulfide-coordinate-migration-canary", "protein_id": CANARY,
+                    "source_sequences_sha256": SEQUENCES_SHA, "artifact_sha256": {}}
+    else:
+        coverage["schema_version"] = 2
     coverage["artifact_sha256"][SEQUENCES] = hashlib.sha256(corrected).hexdigest()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     (args.output_dir / SEQUENCES).write_bytes(corrected)

@@ -20,6 +20,9 @@ Output: `data/raw/align_cache/residue_frame.json` (gitignored, regenerable).
 Each accession has a sequence (`seq`) and routed features (`ft`). Intervals
 are [start, end, category]. A disulfide is one feature with fields
 `trait_category` and `residue_positions` listing its one or two endpoints.
+`_meta.feature_schema_version` is 2 for this layout. The shared sidecar envelope
+uses `_meta.schema` 1. Frames without a feature version use the legacy triples.
+Version 2 supports both kinds of bond rows so a top-up can retain older rows.
 
 Feature types are routed to the same trait categories `seed_uniprot.py` targets,
 so a sidecar interval is comparable to a record's own `trait_category` exactly as
@@ -54,7 +57,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sidecar  # noqa: E402
-from residue_coordinates import exact_location, feature_coordinates, is_disulfide  # noqa: E402
+from residue_coordinates import (  # noqa: E402
+    FRAME_FEATURE_SCHEMA, exact_location, feature_coordinates, is_disulfide,
+    supported_frame_feature_schema,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUT = REPO_ROOT / "data" / "raw" / "align_cache" / "residue_frame.json"
@@ -306,6 +312,9 @@ def main() -> int:
         # top-up alone extends the sidecar in place rather than re-crawling the
         # proteomes that built it
         frame, meta = sidecar.read(outp_existing, "proteins")
+        if not supported_frame_feature_schema(meta):
+            print(f"unsupported residue-frame feature schema in {outp_existing}", file=sys.stderr)
+            return 2
         absent = set(meta.get("absent") or [])
         print(f"loaded {len(frame):,} proteins from {outp_existing.name} "
               f"(release {meta.get('release')})", file=sys.stderr)
@@ -438,6 +447,7 @@ def main() -> int:
     outp = Path(args.out)
     outp.parent.mkdir(parents=True, exist_ok=True)
     payload = sidecar.wrap("proteins", frame, "UniProt", release, stamp)
+    payload["_meta"]["feature_schema_version"] = FRAME_FEATURE_SCHEMA
     known_absent = sorted(absent) if args.top_up else sorted(meta.get("absent") or [])
     if known_absent:
         payload["_meta"]["absent"] = known_absent

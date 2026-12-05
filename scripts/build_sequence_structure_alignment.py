@@ -78,7 +78,9 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from http_cache import Http  # noqa: E402  (was a class here until #445 needed it too)
-from residue_coordinates import feature_coordinates, frame_feature, is_disulfide  # noqa: E402
+from residue_coordinates import (  # noqa: E402
+    feature_coordinates, frame_feature, is_disulfide, supported_frame_feature_schema,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAITS = REPO_ROOT / "data" / "traits"
@@ -132,8 +134,10 @@ def load_residue_frame(path: Path = RESIDUE_FRAME) -> dict:
             return {}
         blob = json.loads(path.read_text(encoding="utf-8"))
         # sidecars gained a provenance header in phase 13; accept both shapes
-        _FRAME = blob.get("proteins", blob) if isinstance(blob, dict) else {}
         meta = blob.get("_meta") if isinstance(blob, dict) else None
+        if not supported_frame_feature_schema(meta or {}):
+            raise ValueError(f"unsupported residue-frame feature schema in {path}")
+        _FRAME = blob.get("proteins", blob) if isinstance(blob, dict) else {}
         _FRAME_META = meta or {}
         if meta:
             print(f"residue frame: {len(_FRAME):,} proteins, "

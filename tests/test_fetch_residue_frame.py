@@ -51,6 +51,8 @@ def test_a_query_paginated_to_its_end_is_complete(tmp_path, monkeypatch, capsys)
     assert stamp["complete"] is True and stamp["queries"] == ["q"]
     assert stamp["truncated_queries"] == [] and stamp["incomplete_queries"] == []
     blob = json.loads(out.read_text())
+    assert blob["_meta"]["schema"] == 1
+    assert blob["_meta"]["feature_schema_version"] == 2
     assert f"content sha256 {R.sidecar.content_sha256(blob)}" in capsys.readouterr().out
 
 
@@ -168,6 +170,7 @@ def test_top_up_preserves_legacy_bond_and_stamps_only_a_shared_release(
         assert saved == blob
         return
     assert saved["_meta"]["release"] == expected_release
+    assert saved["_meta"]["feature_schema_version"] == 2
     assert saved["_meta"]["completeness"]["queries"] == ["q"]
     assert saved["proteins"]["P00000"] == legacy
     assert saved["proteins"]["P00001"]["ft"] == [
@@ -178,3 +181,15 @@ def test_top_up_preserves_legacy_bond_and_stamps_only_a_shared_release(
         assert frame_feature(protein["ft"][0], len(protein["seq"])) == {
             "residue_positions": expected_pair, "trait_category": "STRUCT_DISULFIDE",
         }
+
+
+def test_top_up_refuses_unknown_feature_schema_before_fetching(tmp_path, monkeypatch):
+    path = tmp_path / "frame.json"
+    blob = R.sidecar.wrap("proteins", {}, "UniProt", "2026_03")
+    blob["_meta"]["feature_schema_version"] = 3
+    original = json.dumps(blob)
+    path.write_text(original)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--top-up", "--out", str(path), "--apply"])
+    monkeypatch.setattr(R.sidecar, "uniprot_release", lambda: pytest.fail("unexpected lookup"))
+    assert R.main() == 2
+    assert path.read_text() == original

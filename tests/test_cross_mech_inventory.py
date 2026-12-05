@@ -131,6 +131,17 @@ def test_frame_rejects_unstamped_or_missing_inputs(tmp_path):
     with pytest.raises(inventory.cm.CrossMechError, match="release-stamped"):
         inventory.load_frame(path)
 
+    blob = {"_meta": {"source": "UniProt", "schema": 1, "release": "2026_03"}, "proteins": {}}
+    for version in (None, 2, 3):
+        if version is not None:
+            blob["_meta"]["feature_schema_version"] = version
+        path.write_text(json.dumps(blob))
+        if version == 3:
+            with pytest.raises(inventory.cm.CrossMechError, match="unsupported residue-frame"):
+                inventory.load_frame(path)
+        else:
+            assert inventory.load_frame(path) == ({}, blob["_meta"])
+
 
 def test_search_includes_ignored_and_hidden_records(tmp_path):
     (tmp_path / ".gitignore").write_text("ignored.yaml\n.hidden/\n")
@@ -207,6 +218,7 @@ def test_inventory_keeps_targets_and_legacy_separate(tmp_path, monkeypatch, refe
     monkeypatch.setattr(inventory.cm, "audit", lambda *a, **k: {
         "pairs": [], "summary": {"pairs_by_status": {}}})
     result = inventory.build(snapshot, traits, registry, None)
+    assert json.loads(result["coverage.json"])["schema_version"] == 2
     rows = [json.loads(line) for line in result["protein_inventory.jsonl"].splitlines()]
     assert len(rows) == 2
     assert rows[0]["status"] == "LEGACY_EXAMPLES_ONLY"
@@ -290,3 +302,6 @@ def test_rebuild_cannot_silently_drop_annotations_or_review_history(tmp_path):
     with pytest.raises(inventory.cm.CrossMechError, match="previous review batches"):
         inventory.preserve_projection_inputs(tmp_path, {"uniprot_discovery_sha256"}, [])
     inventory.preserve_projection_inputs(tmp_path, {"uniprot_discovery_sha256"}, [Path("reports/b")])
+    (tmp_path / "coverage.json").write_text('{"schema_version":3}')
+    with pytest.raises(inventory.cm.CrossMechError, match="unsupported published inventory schema"):
+        inventory.preserve_projection_inputs(tmp_path, set(), [])

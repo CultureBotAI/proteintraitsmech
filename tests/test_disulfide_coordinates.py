@@ -45,6 +45,8 @@ def test_frame_excludes_uncertain_or_off_sequence_features(location):
 
 def test_o00754_offline_round_trip(monkeypatch):
     protein = "UniProtKB:O00754"
+    coverage = json.loads((ROOT / "data/cross_mech/coverage.json").read_text())
+    assert coverage["schema_version"] == 2
     with (ROOT / "data/cross_mech/protein_sequences.jsonl").open() as stream:
         tracked = next(row for row in map(json.loads, stream) if row["protein_id"] == protein)
     sequence = tracked["sequence"]
@@ -54,6 +56,7 @@ def test_o00754_offline_round_trip(monkeypatch):
                  if (source := track.get("source_feature", {})).get("type") == "Disulfide bond"
                  and source["location"]["start"]["value"] == 268)
     source = track["source_feature"]
+    assert track["residue_positions"] == [268, 273] and "start" not in track and "end" not in track
     assert source["location"]["end"]["value"] == 273
     assert track["source_release"] == tracked["uniprot_release"]
 

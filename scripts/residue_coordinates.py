@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+FRAME_FEATURE_SCHEMA = 2
+
+
+def supported_frame_feature_schema(meta: dict) -> bool:
+    """Unmarked v1 uses triples. V2 can mix retained triples and explicit bond rows."""
+    version = meta.get("feature_schema_version", 1)
+    return type(version) is int and version in (1, FRAME_FEATURE_SCHEMA)
+
 
 def is_disulfide(feature_type: str | None) -> bool:
     """Recognize the UniProt JSON label, flat-file keyword or routed category."""
