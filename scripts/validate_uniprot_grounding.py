@@ -38,6 +38,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -3897,6 +3898,34 @@ def _pdxk_report_path(path: Path, source_root: Path, receipt_root: Path) -> Path
     return destination
 
 
+def _report_entry(parent_fd: int, name: str) -> os.stat_result | None:
+    try:
+        return os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+@contextmanager
+def _existing_report_sink(destination: Path, parent_fd: int, entry: os.stat_result):
+    # Opening a FIFO for writing waits for its reader, as a shell redirection does.
+    if not stat.S_ISFIFO(entry.st_mode) and not (
+        stat.S_ISCHR(entry.st_mode) and os.path.samestat(entry, os.stat(os.devnull))
+    ):
+        raise ValueError(f"unsupported private findings destination: {destination}")
+    # Check the opened object before emitting anything. In particular, opening
+    # a regular file substituted for the sink must never truncate its contents.
+    descriptor = os.open(
+        destination.name, os.O_WRONLY | os.O_NOFOLLOW | os.O_NOCTTY, dir_fd=parent_fd
+    )
+    with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+        opened = os.fstat(descriptor)
+        if not os.path.samestat(entry, opened) or stat.S_IFMT(entry.st_mode) != stat.S_IFMT(
+            opened.st_mode
+        ):
+            raise ValueError(f"--out destination changed before opening the sink: {destination}")
+        yield handle
+
+
 @contextmanager
 def _report_stream(path: Path, pdxk_roots: tuple[Path, Path] | None):
     if pdxk_roots is None:
@@ -3906,9 +3935,22 @@ def _report_stream(path: Path, pdxk_roots: tuple[Path, Path] | None):
         return
 
     destination = _pdxk_report_path(path, *pdxk_roots)
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not destination.parent.is_dir():
+        destination.parent.mkdir(parents=True, exist_ok=True)
     parent = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
+        entry = _report_entry(parent, destination.name)
+        if entry is not None and not stat.S_ISREG(entry.st_mode):
+            with _existing_report_sink(destination, parent, entry) as sink:
+                # Opening a FIFO can wait while paths change. Recheck aliases
+                # and the named sink once a reader has connected.
+                if _pdxk_report_path(path, *pdxk_roots) != destination or not os.path.samestat(
+                    entry, destination.stat()
+                ):
+                    raise ValueError(f"--out destination changed before streaming: {path}")
+                yield sink
+            return
+
         temporary = ".pdxk-report-" + uuid4().hex
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
         try:
@@ -3920,6 +3962,9 @@ def _report_stream(path: Path, pdxk_roots: tuple[Path, Path] | None):
                 os.fstat(parent), destination.parent.stat()
             ):
                 raise ValueError(f"--out destination changed during validation: {path}")
+            current = _report_entry(parent, destination.name)
+            if current is not None and not stat.S_ISREG(current.st_mode):
+                raise ValueError(f"--out is no longer a regular report destination: {path}")
             os.replace(temporary, destination.name, src_dir_fd=parent, dst_dir_fd=parent)
         finally:
             try:

@@ -3229,3 +3229,157 @@ def test_validator_reports_output_symlink_loops_before_missing_early_exit(
     assert V.main([*args, "--allow-missing", "--out", str(report)]) == 2
     assert "ERROR:" in capsys.readouterr().err
     assert report.is_symlink() and other.is_symlink()
+
+
+def test_private_report_streams_to_null_without_allocating_or_replacing_files(
+    private_report_case, monkeypatch
+):
+    import os
+    import stat
+
+    _, _, _, args = private_report_case
+    sink = Path(os.devnull)
+    before = sink.stat()
+    if not stat.S_ISCHR(before.st_mode):
+        pytest.skip("requires a character-device null sink")
+
+    open_file = os.open
+
+    def refuse_creation(path, flags, *args, **kwargs):
+        if flags & os.O_CREAT:
+            pytest.fail("the null sink must not create a temporary report")
+        return open_file(path, flags, *args, **kwargs)
+
+    def refuse_replacement(*args, **kwargs):
+        pytest.fail("the null sink must never be replaced")
+
+    # Protect the real system device even when this test runs against the regressed code.
+    monkeypatch.setattr(os, "open", refuse_creation)
+    monkeypatch.setattr(os, "replace", refuse_replacement)
+    assert V.main([*args, "--out", str(sink)]) == 0
+    assert os.path.samestat(before, sink.stat())
+
+
+def test_private_fifo_reader_receives_the_complete_report(private_report_case):
+    import os
+    import select
+    import stat
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    case, sources, receipt, args = private_report_case
+    inputs = {path: path.read_bytes() for path in (*sources.iterdir(), receipt)}
+    args.extend(["--require-qualified", "--fail-on", "never"])
+    report = case / "report.tsv"
+    assert V.main([*args, "--out", str(report)]) == 0
+    expected = report.read_bytes()
+    assert b"\tno_qualified_example\t" in expected
+    fifo = case / "report.fifo"
+    os.mkfifo(fifo)
+    before = fifo.stat()
+
+    def receive(fd):
+        deadline = time.monotonic() + 4
+        data = bytearray()
+        while len(data) < len(expected):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+                raise TimeoutError("FIFO reader did not receive the complete findings TSV")
+            data.extend(os.read(fd, 65536))
+        return bytes(data)
+
+    # Establish the real read endpoint before the synchronous writer opens its end.
+    with os.fdopen(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK), "rb", buffering=0) as reader:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            incoming = pool.submit(receive, reader.fileno())
+            assert V.main([*args, "--out", str(fifo)]) == 0
+            assert stat.S_ISFIFO(fifo.stat().st_mode)
+            assert os.path.samestat(before, fifo.stat())
+            assert incoming.result(timeout=5) == expected
+            assert os.read(reader.fileno(), 1) == b""
+    assert all(path.read_bytes() == original for path, original in inputs.items())
+
+
+def test_private_report_replaces_an_existing_regular_file_atomically(private_report_case):
+    case, _, _, args = private_report_case
+    report = case / "report.tsv"
+    report.write_bytes(b"previous report\n")
+    previous = case / "previous-inode"
+    previous.hardlink_to(report)
+    assert V.main([*args, "--out", str(report)]) == 0
+    assert report.read_bytes().startswith(b"file\ttrait_id\t")
+    assert previous.read_bytes() == b"previous report\n"
+    assert not previous.samefile(report)
+
+
+def test_private_report_rejects_unix_socket_intact(private_report_case, monkeypatch):
+    import os
+    import socket
+    import stat
+
+    case, _, _, args = private_report_case
+    report = case / "report.sock"
+    monkeypatch.chdir(case)  # Short AF_UNIX address even with a long pytest base directory.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(report.name)
+        except PermissionError:
+            pytest.skip("this sandbox prohibits creating an AF_UNIX socket")
+        before = report.stat()
+        assert V.main([*args, "--out", str(report)]) == 2
+        assert stat.S_ISSOCK(report.stat().st_mode)
+        assert os.path.samestat(before, report.stat())
+
+
+def test_private_fifo_swapped_to_protected_hardlink_before_open_is_preserved(
+    private_report_case, monkeypatch
+):
+    import os
+
+    case, sources, _, args = private_report_case
+    source = sources / "4en4_2.json"
+    snapshot = source.read_bytes()
+    fifo = case / "report.fifo"
+    os.mkfifo(fifo)
+    open_file = os.open
+    swapped = False
+
+    def swap_before_open(path, flags, *args, **kwargs):
+        nonlocal swapped
+        if Path(path).name == fifo.name and flags & os.O_ACCMODE != os.O_RDONLY:
+            fifo.unlink()
+            fifo.hardlink_to(source)
+            swapped = True
+        return open_file(path, flags, *args, **kwargs)
+
+    with os.fdopen(open_file(fifo, os.O_RDONLY | os.O_NONBLOCK), "rb"):
+        monkeypatch.setattr(os, "open", swap_before_open)
+        assert V.main([*args, "--out", str(fifo)]) == 2
+    assert swapped and fifo.samefile(source)
+    assert source.read_bytes() == snapshot
+
+
+def test_private_regular_report_swapped_to_fifo_during_serialization_stays_fifo(
+    private_report_case, monkeypatch
+):
+    import os
+    import stat
+
+    case, _, _, args = private_report_case
+    report = case / "report.tsv"
+    report.write_text("previous report")
+    write_header = V.csv.DictWriter.writeheader
+    replacement = None
+
+    def replace_after_header(writer):
+        nonlocal replacement
+        result = write_header(writer)
+        report.unlink()
+        os.mkfifo(report)
+        replacement = report.stat()
+        return result
+
+    monkeypatch.setattr(V.csv.DictWriter, "writeheader", replace_after_header)
+    assert V.main([*args, "--out", str(report)]) == 2
+    assert stat.S_ISFIFO(report.stat().st_mode)
+    assert os.path.samestat(replacement, report.stat())
