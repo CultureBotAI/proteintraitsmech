@@ -2914,3 +2914,157 @@ def test_sharded_loaders_name_the_shard_file_and_line(tmp_path):
     assert {finding.file for finding in findings} == {
         f"{evidence_dir / layout.shard_name(tampered['evidence_id'])}:1"
     }
+
+
+@pytest.mark.parametrize("option", ["--pdxk-source-root", "--pdxk-receipt-root"])
+def test_pdxk_cli_requires_both_private_roots(tmp_path, option):
+    with pytest.raises(SystemExit) as error:
+        V.main([option, str(tmp_path)])
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("source", "locator", "release", "codes_expected"),
+    [
+        ("MetalPDB", "mapping.jsonl", "opaque", {"metalpdb_provider_receipt_required"}),
+        (
+            "Other",
+            "urn:proteintraitsmech:metalpdb-sifts-receipt:sha256:" + "a" * 64,
+            "opaque",
+            {"metalpdb_provider_receipt_required"},
+        ),
+        (
+            "BioLiP",
+            "mapping.jsonl",
+            "metalpdb-site-capture:sha256:" + "b" * 64,
+            {"metalpdb_provider_receipt_required", "biolip_provider_receipt_required"},
+        ),
+        ("Other", "mapping.jsonl", "opaque", {"sifts_provider_receipt_required"}),
+    ],
+)
+def test_unproven_pdxk_claim_preserves_each_provider_lock(
+    tmp_path, source, locator, release, codes_expected
+):
+    evidence = pending_sifts_evidence(
+        trait_id="proteintraitsmech:METAL_BINDING_SITE",
+        evidence_source=source,
+        provider_source=locator,
+        source_release=release,
+    )
+    path = tmp_path / "evidence.jsonl"
+    path.write_text(json.dumps(evidence) + "\n")
+    ledger, findings = V.load_evidence_registry(
+        path,
+        pdxk_source_root=tmp_path,
+        pdxk_receipt_root=tmp_path,
+        registry={"UniProtKB:P12345": reference()},
+    )
+    assert not ledger
+    assert codes(findings) == codes_expected
+
+
+def test_standalone_pdxk_replay_dereferences_the_exact_occurrence(tmp_path, monkeypatch):
+    import os
+    import shutil
+
+    if not (private := os.environ.get("PDXK_NATIVE_SOURCE_ROOT")):
+        pytest.skip("private PDXK source captures required")
+    from ground_uniprot_examples import _staged_reference
+    from pdxk_verified_receipt import (
+        SOURCE_FILES,
+        build_verified_receipt,
+        expected_evidence,
+        receipt_bytes,
+        receipt_digest,
+        receipt_path,
+    )
+
+    sources = Path(private)
+    receipts = tmp_path / "receipts"
+    receipts.mkdir()
+    fetched_reference = (
+        ROOT
+        / "data/grounding_snapshots/pdxk-4en4/site-capture-uniprot-2026_04"
+        / "fetched-protein.jsonl"
+    )
+    protein = _staged_reference(json.loads(fetched_reference.read_text()))
+    reference_path = tmp_path / "qualified-proteins.jsonl"
+    reference_path.write_text(json.dumps(protein) + "\n")
+    receipt, mapping = build_verified_receipt(sources, protein)
+    entry = receipt_path(receipts, receipt_digest(receipt))
+    entry.write_bytes(receipt_bytes(receipt))
+    evidence = expected_evidence(receipt, mapping)
+    ledger = tmp_path / "grounding.jsonl"
+    ledger.write_text(json.dumps(evidence) + "\n")
+    claim = {
+        **{key: evidence[key] for key in V.OCCURRENCE_EVIDENCE_FIELDS if key in evidence},
+        "source_evidence_id": evidence["evidence_id"],
+        "qualification_status": "QUALIFIED",
+    }
+    exemplar = {
+        **protein,
+        "qualification_status": "QUALIFIED",
+        "source": "UNIPROT_GROUNDING",
+        "trait_occurrences": [claim],
+    }
+    record_path = tmp_path / "metal-site.yaml"
+    record_path.write_text(
+        yaml.safe_dump(
+            {
+                "identifier": evidence["trait_id"],
+                "trait_axis": "STRUCTURE",
+                "trait_category": "STRUCT_METAL_SITE",
+                "canonical_examples": [exemplar],
+            }
+        )
+    )
+    report = tmp_path / "findings.tsv"
+    # Other source registries have no role in this isolated evidence/record pair.
+    monkeypatch.setattr(V, "DEFAULT_MEMBERSHIP_REGISTRY", tmp_path / "unused-memberships.jsonl")
+    args = [
+        str(record_path),
+        "--registry",
+        str(reference_path),
+        "--evidence-registry",
+        str(ledger),
+        "--out",
+        str(report),
+        "--require-qualified",
+        "--quiet",
+    ]
+    assert V.main(args) == 1
+    assert "metalpdb_provider_receipt_required" in report.read_text()
+    replay = ["--pdxk-source-root", str(sources), "--pdxk-receipt-root", str(receipts)]
+    assert V.main([*args, *replay]) == 0, report.read_text()
+
+    moved = tmp_path / "moved-sources"
+    moved.mkdir()
+    for name in SOURCE_FILES:
+        shutil.copyfile(sources / name, moved / name)
+    site_file = moved / "4en4_2.json"
+    site_file.write_bytes(site_file.read_bytes() + b" ")
+    assert (
+        V.main([*args, "--pdxk-source-root", str(moved), "--pdxk-receipt-root", str(receipts)]) == 1
+    )
+    assert "metalpdb_provider_receipt_required" in report.read_text()
+
+    opaque = {**evidence, "provider_entry_sha256": "0" * 64}
+    opaque["evidence_id"] = V.compute_evidence_id(opaque)
+    ledger.write_text(json.dumps(opaque) + "\n")
+    assert V.main([*args, *replay]) == 1
+    assert "metalpdb_provider_receipt_required" in report.read_text()
+
+    # A self-consistently rehashed foreign evidence row cannot borrow the valid receipt.
+    changed = {**evidence, "evidence_source": "BioLiP"}
+    changed["evidence_id"] = V.compute_evidence_id(changed)
+    ledger.write_text(json.dumps(changed) + "\n")
+    assert V.main([*args, *replay]) == 1
+    findings = report.read_text()
+    assert all(
+        code in findings
+        for code in (
+            "metalpdb_provider_receipt_required",
+            "biolip_provider_receipt_required",
+            "unknown_source_evidence",
+        )
+    )

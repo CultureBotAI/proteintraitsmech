@@ -428,8 +428,8 @@ def test_selector_relocation_rejects_changed_selection(relocated_selection, forg
     assert not (local / "selected.jsonl").exists()
 
 
-@pytest.mark.skipif(not os.environ.get("PDXK_EVIDENCE_DIR"), reason="private PDXK inputs required")
-def test_cold_offline_resolution_with_only_source_captures(tmp_path, monkeypatch):
+@pytest.mark.parametrize("verified", [False, True], ids=["original-hold", "verified-receipt"])
+def test_cold_offline_resolution_with_only_source_captures(tmp_path, monkeypatch, verified):
     import shutil
     import socket
 
@@ -449,7 +449,14 @@ def test_cold_offline_resolution_with_only_source_captures(tmp_path, monkeypatch
 
     monkeypatch.setattr(socket, "getaddrinfo", offline)
     monkeypatch.setattr(socket.socket, "connect", offline)
-    args = ["--evidence-dir", os.environ["PDXK_EVIDENCE_DIR"], "--apply"]
+    env = "PDXK_NATIVE_SOURCE_ROOT" if verified else "PDXK_EVIDENCE_DIR"
+    if env not in os.environ:
+        pytest.skip(f"{env} private inputs required")
+    args = ["--evidence-dir", os.environ[env], "--apply"]
+    if verified:
+        receipts = checkout / "receipts"
+        receipts.mkdir()
+        args.extend(["--pdxk-receipt-root", str(receipts)])
     assert not stage_path.exists()
     assert stage.main(args) == 0
     outputs = {p.name: p.read_bytes() for p in stage_path.iterdir() if p.is_file()}
@@ -458,13 +465,39 @@ def test_cold_offline_resolution_with_only_source_captures(tmp_path, monkeypatch
         result["candidate_id"]
         == "ug-aed514e8cff83b21f487b56727db14064f36ed016c0380967736bd56716fd49f"
     )
-    assert result["qualification_status"] == "REJECTED"
-    assert result["reasons"] == [
-        "invalid:sifts_grounding_evidence:metalpdb_provider_receipt_required"
-    ]
-    assert result["qualified_proteins"] == result["qualified_evidence"] == 0
+    if verified:
+        assert result["qualification_status"] == "QUALIFIED"
+        assert not result["reasons"]
+        assert result["qualified_proteins"] == result["qualified_evidence"] == 1
+        digest = result["receipt_sha256"]
+        assert hashlib.sha256((receipts / f"{digest}.json").read_bytes()).hexdigest() == digest
+    else:
+        assert result["qualification_status"] == "REJECTED"
+        assert result["reasons"] == [
+            "invalid:sifts_grounding_evidence:metalpdb_provider_receipt_required"
+        ]
+        assert result["qualified_proteins"] == result["qualified_evidence"] == 0
     assert stage.main(args) == 0
     assert {p.name: p.read_bytes() for p in stage_path.iterdir() if p.is_file()} == outputs
+    if verified:
+        resolve = stage.resolve
+
+        for name in ("qualified-evidence.jsonl", "review.tsv"):
+
+            def replace_output(*args, **kwargs):
+                disposition = resolve(*args, **kwargs)
+                if name == "review.tsv":
+                    review = stage_path / name
+                    review.write_text(
+                        review.read_text().replace(disposition["resolution_digest"], "0" * 64)
+                    )
+                else:
+                    (stage_path / name).write_bytes(b"{}\n")
+                return disposition
+
+            monkeypatch.setattr(stage, "resolve", replace_output)
+            assert stage.main(args) == 2
+            assert not (stage_path / "disposition.json").exists()
 
 
 @pytest.mark.parametrize(

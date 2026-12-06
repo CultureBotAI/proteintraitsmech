@@ -16,7 +16,13 @@ from build_ecod_sifts_candidates import AA3_TO_1, file_sha256
 import fetch_uniprot_registry as fetch
 import ground_uniprot_examples as grounding
 from pdxk_candidate import propose
-from pdxk_fetch_generation import captured_selector, install_generation, preflight_generation
+from pdxk_fetch_generation import (
+    CAPTURE_DIR,
+    _capture_bundle,
+    captured_selector,
+    install_generation,
+    preflight_generation,
+)
 from pdxk_sifts import PROTEIN, build_mapping, read_reference
 from pdxk_variant import read_variant
 import select_uniprot_review_batch as selector
@@ -132,7 +138,43 @@ def replay_selection(candidate_id: str) -> None:
         _install_bound_input(STAGE / "selector.json", archived)
 
 
-def resolve(candidate: dict, mapping: dict) -> dict:
+def _reference_site_evidence(
+    source_root: Path, receipt_root: Path, reference: dict, *, install: bool
+) -> dict:
+    from pdxk_verified_receipt import (
+        build_verified_receipt,
+        expected_evidence,
+        receipt_bytes,
+        receipt_digest,
+        receipt_path,
+        verify_evidence,
+    )
+
+    receipt, mapping = build_verified_receipt(source_root, reference)
+    path = receipt_path(receipt_root, receipt_digest(receipt))
+    if install:
+        # The receipt contains provider-specific shells. In this project keep writable
+        # artifacts in the existing private staging locations.
+        if path.is_relative_to(ROOT) and not any(
+            path.is_relative_to(base)
+            for base in (ROOT / ".temp", ROOT / "reports/uniprot-grounding")
+        ):
+            raise ValueError("choose a private receipt root outside tracked project data")
+        _install_bound_input(path, receipt_bytes(receipt))
+    evidence = expected_evidence(receipt, mapping)
+    verify_evidence(
+        evidence, source_root=source_root, receipt_root=receipt_root, reference=reference
+    )
+    return evidence
+
+
+def resolve(
+    candidate: dict,
+    mapping: dict,
+    *,
+    source_root: Path | None = None,
+    receipt_root: Path | None = None,
+) -> dict:
     """Use the normal selector, historical UniProt fetch generation, and resolver."""
     replay_selection(candidate["candidate_id"])
     selected = STAGE / "selected.jsonl"
@@ -158,6 +200,17 @@ def resolve(candidate: dict, mapping: dict) -> dict:
         _run(fetch.main, **fetch_args)
     _install_bound_input(plan, buffer.getvalue().encode("utf-8"))
     install_generation(STAGE)
+    resolver_roots = {}
+    portable_evidence = None
+    if receipt_root is not None:
+        if source_root is None:
+            raise ValueError("verified receipt replay requires both roots")
+        (fetched,) = grounding._read_jsonl(registry)
+        reference = grounding._staged_reference(fetched)
+        portable_evidence = _reference_site_evidence(
+            source_root, receipt_root, reference, install=True
+        )
+        resolver_roots = {"pdxk_source_root": source_root, "pdxk_receipt_root": receipt_root}
     resolved = STAGE / "resolved.jsonl"
     proteins = STAGE / "qualified-proteins.jsonl"
     evidence = STAGE / "qualified-evidence.jsonl"
@@ -166,6 +219,7 @@ def resolve(candidate: dict, mapping: dict) -> dict:
         "resolve",
         "--replace-staging-outputs",
         **common,
+        **resolver_roots,
         expect_uniprot_release=release,
         fetch_request_plan=plan,
         fetch_receipt=receipt,
@@ -185,19 +239,38 @@ def resolve(candidate: dict, mapping: dict) -> dict:
     qualified_proteins = grounding._read_jsonl(proteins)
     qualified_evidence = grounding._read_jsonl(evidence)
     expected_gate = "metalpdb_provider_receipt_required"
-    if (
-        result["qualification_status"] != "REJECTED"
-        or result["reasons"] != [f"invalid:sifts_grounding_evidence:{expected_gate}"]
-        or candidate["staging_validation_findings"] != [expected_gate]
-        or qualified_proteins
-        or qualified_evidence
-    ):
+    if portable_evidence is None:
+        matches = (
+            result["qualification_status"] == "REJECTED"
+            and result["reasons"] == [f"invalid:sifts_grounding_evidence:{expected_gate}"]
+            and candidate["staging_validation_findings"] == [expected_gate]
+            and not qualified_proteins
+            and not qualified_evidence
+        )
+        proof = {}
+    else:
+        matches = (
+            result["qualification_status"] == "QUALIFIED"
+            and not result["reasons"]
+            and qualified_proteins == [reference]
+            and qualified_evidence == [portable_evidence]
+            and result["grounding_evidence"] == portable_evidence
+            and result["trait_occurrence"]["source_evidence_id"] == portable_evidence["evidence_id"]
+        )
+        proof = {
+            "qualified_evidence_id": portable_evidence["evidence_id"],
+            "receipt_sha256": portable_evidence["provider_entry_sha256"],
+        }
+    if not matches:
         raise ValueError(f"unexpected canary disposition; inspect {resolved}: {result['reasons']}")
     return {
+        **proof,
         "candidate_id": result["candidate_id"],
         "mapping_id": mapping["mapping_id"],
         "proposed_evidence_id": candidate["proposed_evidence_id"],
-        "semantic_findings": candidate["staging_validation_findings"],
+        "semantic_findings": []
+        if portable_evidence is not None
+        else candidate["staging_validation_findings"],
         "qualification_status": result["qualification_status"],
         "reasons": result["reasons"],
         "resolution_digest": result["resolution_digest"],
@@ -206,6 +279,39 @@ def resolve(candidate: dict, mapping: dict) -> dict:
         "qualified_proteins": len(qualified_proteins),
         "qualified_evidence": len(qualified_evidence),
     }
+
+
+def _verify_qualified_stage(source_root: Path, receipt_root: Path, disposition: dict) -> None:
+    # Reopen the persisted rows immediately before completing the stage. Bind review
+    # to this resolution, even when another ProteinReference has the same sequence.
+    fetched = json.loads(_capture_bundle(CAPTURE_DIR)["fetched-protein.jsonl"].raw)
+    reference = grounding._staged_reference(fetched)
+    expected = _reference_site_evidence(source_root, receipt_root, reference, install=False)
+    (resolved,) = grounding._read_jsonl(STAGE / "resolved.jsonl")
+    reviews = grounding._read_approvals(STAGE / "review.tsv")
+    review = reviews.get(disposition["candidate_id"], {})
+    if (
+        len(reviews) != 1
+        or review.get("resolution_digest") != disposition["resolution_digest"]
+        or review.get("qualification_status") != "QUALIFIED"
+        or any(review.get(k) != "" for k in ("decision", "reviewer", "reviewed_at", "review_notes"))
+    ):
+        raise ValueError("review template differs from the unadjudicated qualified resolution")
+    if (
+        grounding._read_jsonl(STAGE / "qualified-proteins.jsonl") != [reference]
+        or grounding._read_jsonl(STAGE / "qualified-evidence.jsonl") != [expected]
+        or resolved.get("grounding_evidence") != expected
+        or resolved.get("trait_occurrence", {}).get("source_evidence_id") != expected["evidence_id"]
+        or resolved.get("qualification_status") != "QUALIFIED"
+        or resolved.get("candidate_id") != disposition["candidate_id"]
+        or resolved.get("resolution_digest") != grounding._resolution_digest(resolved)
+        or resolved["resolution_digest"] != disposition["resolution_digest"]
+        or expected["evidence_id"] != disposition["qualified_evidence_id"]
+        or expected["provider_entry_sha256"] != disposition["receipt_sha256"]
+    ):
+        raise ValueError(
+            "persisted qualified staging differs from the verified reference observation"
+        )
 
 
 def _project_crosswalk(directory: Path) -> tuple[dict, dict, dict]:
@@ -218,6 +324,11 @@ def _project_crosswalk(directory: Path) -> tuple[dict, dict, dict]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, required=True)
+    parser.add_argument(
+        "--pdxk-receipt-root",
+        type=Path,
+        help="existing private directory for content-addressed reference-site receipts",
+    )
     parser.add_argument("--apply", action="store_true", help="write private staging artifacts")
     parser.add_argument(
         "--fetch",
@@ -231,22 +342,42 @@ def main(argv: list[str] | None = None) -> int:
         with ExitStack() as stack:
             marker = STAGE / "disposition.json"
             if args.apply:
-                STAGE.mkdir(parents=True, exist_ok=True)
+                STAGE.mkdir(mode=0o700, parents=True, exist_ok=True)
                 lock = stack.enter_context((STAGE / ".lock").open("a"))
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 # Every applied run invalidates the prior disposition before reading its inputs.
                 marker.unlink(missing_ok=True)
                 preflight_generation(STAGE)
-            directory = args.evidence_dir.resolve()
+            directory = (
+                args.evidence_dir.resolve()
+                if args.pdxk_receipt_root is None
+                else args.evidence_dir.absolute()
+            )
+            roots = {}
+            if args.pdxk_receipt_root is not None:
+                roots = {
+                    "source_root": directory,
+                    "receipt_root": args.pdxk_receipt_root.absolute(),
+                }
             mapping, candidate, joined = _project_crosswalk(directory)
             if not args.apply:
+                if roots:
+                    fetched = json.loads(_capture_bundle(CAPTURE_DIR)["fetched-protein.jsonl"].raw)
+                    proof = _reference_site_evidence(
+                        **roots, reference=grounding._staged_reference(fetched), install=False
+                    )
+                    joined = {
+                        **joined,
+                        "verified_reference_evidence_id": proof["evidence_id"],
+                        "receipt_sha256": proof["provider_entry_sha256"],
+                    }
                 print(json.dumps(joined, indent=2))
                 return 0
             _write(STAGE / "inputs.json", {"evidence_dir": str(directory)})
             _write(STAGE / "mapping.jsonl", mapping)
             _write(STAGE / "candidates.jsonl", candidate)
             _write(STAGE / "crosswalk.json", joined)
-            disposition = resolve(candidate, mapping)
+            disposition = resolve(candidate, mapping, **roots)
             # The resolver checks its evidence row separately from the staged variant crosswalk.
             _, _, verified = _project_crosswalk(directory)
             staged = (STAGE / "crosswalk.json").read_bytes()
@@ -257,6 +388,8 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError(f"disposition {key} differs from the verified crosswalk")
             if disposition.get("crosswalk_sha256") != hashlib.sha256(staged).hexdigest():
                 raise ValueError("disposition digest differs from the verified crosswalk")
+            if roots:
+                _verify_qualified_stage(**roots, disposition=disposition)
             _write(marker, disposition)
             print(json.dumps(disposition, indent=2))
         return 0
