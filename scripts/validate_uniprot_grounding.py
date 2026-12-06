@@ -36,11 +36,15 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import re
+import stat
 import sys
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
+from uuid import uuid4
 
 import yaml
 
@@ -734,6 +738,12 @@ def _matching_pending_provider_locks(
     """Return each pending source lock once from exact source or identifier claims."""
 
     source = evidence.get("evidence_source")
+    locator = evidence.get("provider_source")
+    release = evidence.get("source_release")
+    metalpdb_capture = (
+        isinstance(locator, str)
+        and locator.startswith("urn:proteintraitsmech:metalpdb-sifts-receipt:")
+    ) or (isinstance(release, str) and release.startswith("metalpdb-site-capture:"))
     identifiers = (evidence.get("trait_id"), evidence.get("source_trait_id"))
     namespaces = {_namespace(identifier) for identifier in identifiers}
     matched: list[PendingProviderLock] = []
@@ -742,6 +752,7 @@ def _matching_pending_provider_locks(
             isinstance(source, str)
             and source in lock.evidence_sources
             or namespaces & lock.namespaces
+            or (lock.key == "metalpdb" and metalpdb_capture)
         ):
             matched.append(lock)
             continue
@@ -1446,7 +1457,15 @@ def _provider_contract_errors(evidence: Mapping[str, Any]) -> list[tuple[str, st
     return errors
 
 
-def validate_grounding_evidence(evidence: object, *, path: Path, line: int) -> list[Finding]:
+def validate_grounding_evidence(
+    evidence: object,
+    *,
+    path: Path,
+    line: int,
+    pdxk_source_root: Path | None = None,
+    pdxk_receipt_root: Path | None = None,
+    reference: Mapping[str, Any] | None = None,
+) -> list[Finding]:
     """Strictly validate one external GroundingEvidence object."""
 
     if not isinstance(evidence, dict):
@@ -1890,12 +1909,35 @@ def validate_grounding_evidence(evidence: object, *, path: Path, line: int) -> l
             )
 
     for code, message in _provider_contract_errors(evidence):
+        if code == "metalpdb_provider_receipt_required" and (
+            pdxk_source_root is not None or pdxk_receipt_root is not None
+        ):
+            if pdxk_source_root is None or pdxk_receipt_root is None or reference is None:
+                message = "PDXK replay requires both private roots and the exact ProteinReference"
+            else:
+                from pdxk_verified_receipt import verify_evidence
+
+                try:
+                    verify_evidence(
+                        evidence,
+                        source_root=pdxk_source_root,
+                        receipt_root=pdxk_receipt_root,
+                        reference=reference,
+                    )
+                except (OSError, ValueError) as exc:
+                    message = f"PDXK receipt verification failed: {exc}"
+                else:
+                    continue
         findings.append(_evidence_finding(code, message, path, line, evidence))
     return findings
 
 
 def load_evidence_registry(
     path: Path,
+    *,
+    pdxk_source_root: Path | None = None,
+    pdxk_receipt_root: Path | None = None,
+    registry: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], list[Finding]]:
     """Load a strict, content-addressed GroundingEvidence JSONL registry.
 
@@ -1905,11 +1947,11 @@ def load_evidence_registry(
     with its own code, and row findings name the shard file and line.
     """
 
-    registry: dict[str, dict[str, Any]] = {}
+    evidence_registry: dict[str, dict[str, Any]] = {}
     findings: list[Finding] = []
     image = layout.read_registry(path)
     if image.kind == "absent":
-        return registry, [
+        return evidence_registry, [
             _evidence_finding(
                 "evidence_registry_not_found", "evidence registry does not exist", path, 0
             )
@@ -1935,12 +1977,25 @@ def load_evidence_registry(
                 )
             )
             continue
-        row_findings = validate_grounding_evidence(value, path=source, line=line_number)
+        protein_id = value.get("protein_id") if isinstance(value, dict) else None
+        reference = (
+            registry.get(protein_id)
+            if registry is not None and isinstance(protein_id, str)
+            else None
+        )
+        row_findings = validate_grounding_evidence(
+            value,
+            path=source,
+            line=line_number,
+            pdxk_source_root=pdxk_source_root,
+            pdxk_receipt_root=pdxk_receipt_root,
+            reference=reference,
+        )
         findings.extend(row_findings)
         if row_findings or not isinstance(value, dict):
             continue
         evidence_id = value["evidence_id"]
-        if evidence_id in registry:
+        if evidence_id in evidence_registry:
             findings.append(
                 _evidence_finding(
                     "duplicate_evidence_key",
@@ -1951,8 +2006,8 @@ def load_evidence_registry(
                 )
             )
             continue
-        registry[evidence_id] = value
-    return registry, findings
+        evidence_registry[evidence_id] = value
+    return evidence_registry, findings
 
 
 def _binding_finding(
@@ -3137,6 +3192,10 @@ def _validate_occurrence_evidence(
     occurrence: Mapping[str, Any],
     evidence_registry: Mapping[str, Mapping[str, Any]] | None,
     context: dict[str, Any],
+    *,
+    reference: Mapping[str, Any] | None,
+    pdxk_source_root: Path | None,
+    pdxk_receipt_root: Path | None,
 ) -> list[Finding]:
     """Dereference and exactly compare immutable evidence for a QUALIFIED claim."""
 
@@ -3181,7 +3240,12 @@ def _validate_occurrence_evidence(
     # Revalidate the dereferenced object, then rewrite its location onto the
     # record occurrence so all findings remain actionable in the trait file.
     strict_findings = validate_grounding_evidence(
-        dict(evidence), path=Path(str(context["file"])), line=0
+        dict(evidence),
+        path=Path(str(context["file"])),
+        line=0,
+        reference=reference,
+        pdxk_source_root=pdxk_source_root,
+        pdxk_receipt_root=pdxk_receipt_root,
     )
     findings.extend(
         _finding(finding.code, finding.message, **context) for finding in strict_findings
@@ -3209,6 +3273,8 @@ def _validate_occurrence(
     example: Mapping[str, Any],
     reference: Mapping[str, Any] | None,
     evidence_registry: Mapping[str, Mapping[str, Any]] | None,
+    pdxk_source_root: Path | None = None,
+    pdxk_receipt_root: Path | None = None,
     hierarchy_index: Mapping[str, Iterable[str]] | None,
     file: str,
     example_index: int,
@@ -3291,7 +3357,16 @@ def _validate_occurrence(
             )
 
     if status == QUALIFIED:
-        findings.extend(_validate_occurrence_evidence(occurrence, evidence_registry, context))
+        findings.extend(
+            _validate_occurrence_evidence(
+                occurrence,
+                evidence_registry,
+                context,
+                reference=reference,
+                pdxk_source_root=pdxk_source_root,
+                pdxk_receipt_root=pdxk_receipt_root,
+            )
+        )
 
     if reference is None:
         return findings
@@ -3545,6 +3620,8 @@ def validate_record(
     registry: Mapping[str, Mapping[str, Any]],
     *,
     evidence_registry: Mapping[str, Mapping[str, Any]] | None = None,
+    pdxk_source_root: Path | None = None,
+    pdxk_receipt_root: Path | None = None,
     hierarchy_index: Mapping[str, Iterable[str]] | None = None,
     file: str = "<memory>",
     require_qualified: bool = False,
@@ -3652,6 +3729,8 @@ def validate_record(
                     example=example,
                     reference=reference,
                     evidence_registry=evidence_registry,
+                    pdxk_source_root=pdxk_source_root,
+                    pdxk_receipt_root=pdxk_receipt_root,
                     hierarchy_index=hierarchy_index,
                     file=file,
                     example_index=example_index,
@@ -3763,6 +3842,8 @@ def validate_yaml_file(
     registry: Mapping[str, Mapping[str, Any]],
     *,
     evidence_registry: Mapping[str, Mapping[str, Any]] | None = None,
+    pdxk_source_root: Path | None = None,
+    pdxk_receipt_root: Path | None = None,
     hierarchy_index: Mapping[str, Iterable[str]] | None = None,
     require_qualified: bool = False,
 ) -> list[Finding]:
@@ -3779,14 +3860,127 @@ def validate_yaml_file(
         record,
         registry,
         evidence_registry=evidence_registry,
+        pdxk_source_root=pdxk_source_root,
+        pdxk_receipt_root=pdxk_receipt_root,
         hierarchy_index=hierarchy_index,
         file=str(path),
         require_qualified=require_qualified,
     )
 
 
-def _write_findings(path: Path, findings: Sequence[Finding]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _pdxk_report_path(path: Path, source_root: Path, receipt_root: Path) -> Path:
+    """Check the destination and its parents without trusting any input ledger."""
+    from ground_uniprot_examples import _physical_path_key
+    from pdxk_verified_receipt import SOURCE_FILES
+
+    try:
+        destination = path.resolve(strict=True)
+    except FileNotFoundError:
+        destination = path.resolve()
+    receipt_name = re.compile(r"[0-9a-f]{64}\.json", re.IGNORECASE)
+    protected = {_physical_path_key(source_root / name) for name in SOURCE_FILES}
+    # Physical identity also finds an external hardlink to a receipt that no row mentions.
+    if receipt_root.exists():
+        protected.update(
+            _physical_path_key(entry)
+            for entry in receipt_root.iterdir()
+            if receipt_name.fullmatch(entry.name)
+        )
+    receipt_directory = _physical_path_key(receipt_root)
+    if _physical_path_key(destination) in {_physical_path_key(source_root), receipt_directory}:
+        raise ValueError(f"--out aliases a private PDXK directory: {path}")
+    for part in (destination, *destination.parents):
+        if _physical_path_key(part) in protected or (
+            receipt_name.fullmatch(part.name)
+            and _physical_path_key(part.parent) == receipt_directory
+        ):
+            raise ValueError(f"--out aliases a protected PDXK source or receipt: {path}")
+    return destination
+
+
+def _report_entry(parent_fd: int, name: str) -> os.stat_result | None:
+    try:
+        return os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+@contextmanager
+def _existing_report_sink(destination: Path, parent_fd: int, entry: os.stat_result):
+    # Opening a FIFO for writing waits for its reader, as a shell redirection does.
+    if not stat.S_ISFIFO(entry.st_mode) and not (
+        stat.S_ISCHR(entry.st_mode) and os.path.samestat(entry, os.stat(os.devnull))
+    ):
+        raise ValueError(f"unsupported private findings destination: {destination}")
+    # Check the opened object before emitting anything. In particular, opening
+    # a regular file substituted for the sink must never truncate its contents.
+    descriptor = os.open(
+        destination.name, os.O_WRONLY | os.O_NOFOLLOW | os.O_NOCTTY, dir_fd=parent_fd
+    )
+    with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+        opened = os.fstat(descriptor)
+        if not os.path.samestat(entry, opened) or stat.S_IFMT(entry.st_mode) != stat.S_IFMT(
+            opened.st_mode
+        ):
+            raise ValueError(f"--out destination changed before opening the sink: {destination}")
+        yield handle
+
+
+@contextmanager
+def _report_stream(path: Path, pdxk_roots: tuple[Path, Path] | None):
+    if pdxk_roots is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8", newline="") as handle:
+            yield handle
+        return
+
+    destination = _pdxk_report_path(path, *pdxk_roots)
+    if not destination.parent.is_dir():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    parent = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        entry = _report_entry(parent, destination.name)
+        if entry is not None and not stat.S_ISREG(entry.st_mode):
+            with _existing_report_sink(destination, parent, entry) as sink:
+                # Opening a FIFO can wait while paths change. Recheck aliases
+                # and the named sink once a reader has connected.
+                if _pdxk_report_path(path, *pdxk_roots) != destination or not os.path.samestat(
+                    entry, destination.stat()
+                ):
+                    raise ValueError(f"--out destination changed before streaming: {path}")
+                yield sink
+            return
+
+        temporary = ".pdxk-report-" + uuid4().hex
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+                yield handle
+            # Recheck after serialization. Rename against the pinned directory, without
+            # following a replaced parent or opening/truncating an existing report inode.
+            if _pdxk_report_path(path, *pdxk_roots) != destination or not os.path.samestat(
+                os.fstat(parent), destination.parent.stat()
+            ):
+                raise ValueError(f"--out destination changed during validation: {path}")
+            current = _report_entry(parent, destination.name)
+            if current is not None and not stat.S_ISREG(current.st_mode):
+                raise ValueError(f"--out is no longer a regular report destination: {path}")
+            os.replace(temporary, destination.name, src_dir_fd=parent, dst_dir_fd=parent)
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(parent)
+
+
+def _write_findings(
+    path: Path,
+    findings: Sequence[Finding],
+    *,
+    pdxk_roots: tuple[Path, Path] | None = None,
+) -> None:
     columns = [
         "file",
         "trait_id",
@@ -3796,7 +3990,7 @@ def _write_findings(path: Path, findings: Sequence[Finding]) -> None:
         "code",
         "message",
     ]
-    with path.open("w", encoding="utf-8", newline="") as handle:
+    with _report_stream(path, pdxk_roots) as handle:
         writer = csv.DictWriter(handle, fieldnames=columns, delimiter="\t", lineterminator="\n")
         writer.writeheader()
         for finding in findings:
@@ -3836,6 +4030,10 @@ def main(argv: list[str] | None = None) -> int:
             f"(default {DEFAULT_MEMBERSHIP_REGISTRY})"
         ),
     )
+    parser.add_argument(
+        "--pdxk-source-root", type=Path, help="private PDXK source capture directory"
+    )
+    parser.add_argument("--pdxk-receipt-root", type=Path, help="private PDXK receipt directory")
     parser.add_argument(
         "--qualified-record-bindings",
         type=Path,
@@ -3877,6 +4075,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args(argv)
+    if (args.pdxk_source_root is None) != (args.pdxk_receipt_root is None):
+        parser.error("--pdxk-source-root and --pdxk-receipt-root must be supplied together")
+    pdxk_roots = None
+    if args.pdxk_source_root is not None:
+        pdxk_roots = (args.pdxk_source_root, args.pdxk_receipt_root)
+        try:
+            _pdxk_report_path(args.out, *pdxk_roots)
+        except (ValueError, OSError, RuntimeError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
     binding_explicit = args.qualified_record_bindings is not None
     if not binding_explicit:
         args.qualified_record_bindings = DEFAULT_QUALIFIED_RECORD_BINDINGS
@@ -3950,7 +4158,12 @@ def main(argv: list[str] | None = None) -> int:
         or layout.registry_exists(args.evidence_registry)
         or layout.registry_exists(args.qualified_record_bindings)
     ):
-        evidence_registry, evidence_findings = load_evidence_registry(args.evidence_registry)
+        evidence_registry, evidence_findings = load_evidence_registry(
+            args.evidence_registry,
+            registry=registry,
+            pdxk_source_root=args.pdxk_source_root,
+            pdxk_receipt_root=args.pdxk_receipt_root,
+        )
         findings.extend(evidence_findings)
     evidence_is_durable = layout.is_sharded(args.evidence_registry) or not evidence_explicit
     if evidence_registry is not None and (evidence_is_durable or binding_explicit):
@@ -3995,6 +4208,8 @@ def main(argv: list[str] | None = None) -> int:
                 record,
                 registry,
                 evidence_registry=evidence_registry,
+                pdxk_source_root=args.pdxk_source_root,
+                pdxk_receipt_root=args.pdxk_receipt_root,
                 hierarchy_index=hierarchy_index,
                 file=str(path),
                 require_qualified=args.require_qualified,
@@ -4021,7 +4236,11 @@ def main(argv: list[str] | None = None) -> int:
             item.message,
         )
     )
-    _write_findings(args.out, findings)
+    try:
+        _write_findings(args.out, findings, pdxk_roots=pdxk_roots)
+    except (ValueError, OSError, RuntimeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
     if not args.quiet:
         by_code: dict[str, int] = {}

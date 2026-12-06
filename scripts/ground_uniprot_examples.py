@@ -939,6 +939,8 @@ class ProviderContext:
     membership_evidence_path: str | None = None
     memberships: list[dict[str, Any]] = field(default_factory=list)
     sifts_path: Path | None = None
+    pdxk_source_root: Path | None = None
+    pdxk_receipt_root: Path | None = None
     sifts_mappings: dict[str, dict[str, Any]] = field(default_factory=dict)
     prints_manifest_path: Path | None = None
     prints_manifest: dict[str, Any] | None = None
@@ -1081,6 +1083,26 @@ def _provider_context(
                 ]
             except MembershipSnapshotError as exc:
                 raise GroundingError(f"invalid UniProt membership registry: {exc}") from exc
+    pdxk_source_root = getattr(args, "pdxk_source_root", None)
+    pdxk_receipt_root = getattr(args, "pdxk_receipt_root", None)
+    if (pdxk_source_root is None) != (pdxk_receipt_root is None):
+        raise GroundingError("--pdxk-source-root and --pdxk-receipt-root must be supplied together")
+    if pdxk_source_root is not None:
+        from pdxk_fetch_generation import CAPTURE_DIR, _capture_bundle
+
+        try:
+            pinned = _capture_bundle(CAPTURE_DIR)["fetch-receipt.json"]
+        except (FetchReceiptError, ValueError, OSError) as exc:
+            raise GroundingError(f"invalid PDXK UniProt generation capture: {exc}") from exc
+        if (
+            verified_fetch is None
+            or verified_fetch.receipt_sha256 != pinned.sha256
+            or not {"protein-registry", "sifts-mapping"}.issubset(providers)
+        ):
+            raise GroundingError(
+                "PDXK replay requires its exact verified UniProt REST generation "
+                "and protein-registry,sifts-mapping providers"
+            )
     sifts_path = args.sifts_registry.resolve() if args.sifts_registry is not None else None
     sifts_mappings: dict[str, dict[str, Any]] = {}
     if "sifts-mapping" in providers:
@@ -1089,6 +1111,7 @@ def _provider_context(
         sifts_mappings = _load_sifts_mapping_registry(
             sifts_path,
             allow_offline_fixtures=args.allow_offline_sifts_fixtures,
+            pdxk_source_root=pdxk_source_root,
         )
     prints_manifest_path: Path | None = None
     prints_manifest: dict[str, Any] | None = None
@@ -1140,6 +1163,8 @@ def _provider_context(
         membership_evidence_path=membership_evidence_path,
         memberships=memberships,
         sifts_path=sifts_path,
+        pdxk_source_root=pdxk_source_root,
+        pdxk_receipt_root=pdxk_receipt_root,
         sifts_mappings=sifts_mappings,
         prints_manifest_path=prints_manifest_path,
         prints_manifest=prints_manifest,
@@ -1243,6 +1268,11 @@ def _validate_resolve_output_paths(args: argparse.Namespace) -> None:
         args.traits.resolve(),
         PROTECTED_GROUNDING_ROOT.resolve(),
     }
+    protected_roots.update(
+        path.resolve()
+        for key in ("pdxk_source_root", "pdxk_receipt_root")
+        if isinstance((path := getattr(args, key, None)), Path)
+    )
     input_names = (
         "queue",
         "residue_frame",
@@ -1276,7 +1306,7 @@ def _validate_resolve_output_paths(args: argparse.Namespace) -> None:
         for root in protected_roots:
             if _path_is_under(resolved, root):
                 raise GroundingError(
-                    f"{name} staging output must be outside protected trait/grounding data: "
+                    f"{name} staging output must be outside protected trait/grounding data and source roots: "
                     f"{outputs[name]}"
                 )
         if output_keys[name] in protected_input_keys:
@@ -1545,7 +1575,7 @@ def _sifts_mapping_family(mapping: dict[str, Any]) -> str | None:
 
 
 def _load_sifts_mapping_registry(
-    path: Path, *, allow_offline_fixtures: bool = False
+    path: Path, *, allow_offline_fixtures: bool = False, pdxk_source_root: Path | None = None
 ) -> dict[str, dict[str, Any]]:
     try:
         first_row: dict[str, Any] | None = None
@@ -1601,7 +1631,7 @@ def _load_sifts_mapping_registry(
         from pdxk_sifts import load_mapping_registry
 
         try:
-            return load_mapping_registry(path)
+            return load_mapping_registry(path, source_root=pdxk_source_root)
         except (ValueError, OSError) as exc:
             raise GroundingError(f"invalid SIFTS mapping registry: {exc}") from exc
     raise GroundingError(
@@ -1739,6 +1769,29 @@ def _apply_go_true_path(
     _, _, descendant, path = min(options)
     row["source_trait_id"] = descendant
     row["inheritance_path"] = path
+
+
+def _verified_pdxk_projection(
+    mapping: dict, proposal: dict, reference: dict, source_root: Path
+) -> dict:
+    """Rebuild the qualified reference-site projection from the live-release ProteinReference."""
+    from pdxk_verified_receipt import build_verified_receipt, expected_evidence
+
+    receipt, current = build_verified_receipt(source_root, reference)
+    # The staging anchor and the fetched reference may be from different releases.
+    # Require all source facts and mapped residue identities to agree.
+    anchor_keys = {"protein_reference_release", "mapping_id"}
+    if {k: v for k, v in current.items() if k not in anchor_keys} != {
+        k: v for k, v in mapping.items() if k not in anchor_keys
+    }:
+        raise ValueError("verified source-site mapping differs from the staged proposal")
+    qualified = expected_evidence(receipt, current)
+    binding = {"provider_source", "provider_entry_sha256", "evidence_id"}
+    if {k: v for k, v in qualified.items() if k not in binding} != {
+        k: v for k, v in proposal.items() if k not in binding
+    }:
+        raise ValueError("verified source-site occurrence differs from the staged proposal")
+    return qualified
 
 
 def _resolve_occurrence(
@@ -2095,10 +2148,21 @@ def _resolve_occurrence(
                 reasons.append("mismatch:sifts_candidate_evidence_tier")
             if candidate.get("sifts_release") != provider_release:
                 reasons.append("mismatch:sifts_candidate_provider_release")
+            producer_path = _display_path(context.sifts_path or Path("."))
+            verified_pdxk = (
+                _sifts_mapping_family(mapping) == "metalpdb"
+                and context.pdxk_source_root is not None
+            )
+            if verified_pdxk:
+                # The sealed proposal binds its historical mapping locator. The
+                # independently replayed, qualified evidence uses a portable receipt.
+                from pdxk_fetch_generation import STAGE_PATH
+
+                producer_path = (STAGE_PATH / "mapping.jsonl").as_posix()
             expected_candidate_provider_evidence = [
                 {
                     "kind": "sifts_mapping",
-                    "path": _display_path(context.sifts_path or Path(".")),
+                    "path": producer_path,
                     "key": mapping_id,
                     "source": "PDBe SIFTS",
                     "release": provider_release,
@@ -2121,7 +2185,7 @@ def _resolve_occurrence(
                 expected_evidence = build_grounding_evidence(
                     expected_occurrence,
                     provider_kind="SIFTS",
-                    provider_source=_display_path(context.sifts_path or Path(".")),
+                    provider_source=producer_path,
                     provider_release=provider_release,
                     provider_entry_sha256=entry_sha,
                 )
@@ -2142,15 +2206,37 @@ def _resolve_occurrence(
                         finding.code for finding in evidence_findings
                     ]:
                         reasons.append("mismatch:sifts_staging_validation_findings")
+                if candidate.get("trait_occurrence") != expected_candidate_occurrence:
+                    reasons.append("mismatch:sifts_trait_occurrence_projection")
+                if candidate.get("grounding_evidence") != expected_evidence:
+                    reasons.append("mismatch:sifts_grounding_evidence_projection")
+                if (
+                    verified_pdxk
+                    and not reasons
+                    and [f.code for f in evidence_findings]
+                    == ["metalpdb_provider_receipt_required"]
+                ):
+                    try:
+                        expected_evidence = _verified_pdxk_projection(
+                            mapping, expected_evidence, reference, context.pdxk_source_root
+                        )
+                    except (OSError, ValueError) as exc:
+                        reasons.append(f"invalid:pdxk_receipt_replay:{exc}")
+                    else:
+                        evidence_findings = validate_grounding_evidence(
+                            expected_evidence,
+                            path=context.sifts_path,
+                            line=0,
+                            reference=reference,
+                            pdxk_source_root=context.pdxk_source_root,
+                            pdxk_receipt_root=context.pdxk_receipt_root,
+                        )
+                        expected_occurrence["source_evidence_id"] = expected_evidence["evidence_id"]
                 if evidence_findings:
                     reasons.extend(
                         f"invalid:sifts_grounding_evidence:{finding.code}"
                         for finding in evidence_findings
                     )
-                if candidate.get("trait_occurrence") != expected_candidate_occurrence:
-                    reasons.append("mismatch:sifts_trait_occurrence_projection")
-                if candidate.get("grounding_evidence") != expected_evidence:
-                    reasons.append("mismatch:sifts_grounding_evidence_projection")
                 if len(reasons) == branch_reason_count:
                     preserved_occurrence = copy.deepcopy(expected_occurrence)
                     preserved_grounding_evidence = copy.deepcopy(expected_evidence)
@@ -2728,7 +2814,12 @@ def resolve(args: argparse.Namespace) -> int:
 
     evidence_by_id: dict[str, dict[str, Any]] = {}
     if not args.replace_staging_outputs and args.evidence_out.is_file():
-        evidence_by_id, evidence_findings = load_evidence_registry(args.evidence_out)
+        evidence_by_id, evidence_findings = load_evidence_registry(
+            args.evidence_out,
+            registry=existing_registry,
+            pdxk_source_root=context.pdxk_source_root,
+            pdxk_receipt_root=context.pdxk_receipt_root,
+        )
         if evidence_findings:
             detail = "; ".join(
                 f"{finding.code}: {finding.message}" for finding in evidence_findings[:3]
@@ -2773,6 +2864,23 @@ def resolve(args: argparse.Namespace) -> int:
     _write_jsonl(args.registry_out, registry_rows)
     _write_jsonl(args.evidence_out, [evidence_by_id[key] for key in sorted(evidence_by_id)])
     _write_jsonl(args.out, resolved)
+    _atomic_text(args.review, render_review_tsv(resolved, interpro=context.interpro))
+    counts = Counter(row["qualification_status"] for row in resolved)
+    print(
+        f"resolved {len(resolved):,} candidate(s): "
+        f"{counts['QUALIFIED']:,} QUALIFIED, {counts['REJECTED']:,} REJECTED"
+    )
+    print(f"WROTE {_display_path(args.out)}")
+    print(f"WROTE {_display_path(args.review)}")
+    print(f"WROTE {_display_path(args.registry_out)} ({len(registry_rows):,} proteins)")
+    print(
+        f"WROTE {_display_path(args.evidence_out)} ({len(evidence_by_id):,} source-evidence rows)"
+    )
+    return 1 if args.fail_on_rejected and counts["REJECTED"] else 0
+
+
+def render_review_tsv(resolved: list[dict], *, interpro: dict) -> str:
+    """Render the native unadjudicated curator template for an ordered batch of resolved rows."""
     review_rows = []
     duf_batch = any(isinstance(row.get("duf_lead_provenance"), dict) for row in resolved)
     for row in resolved:
@@ -2802,13 +2910,12 @@ def resolve(args: argparse.Namespace) -> int:
                 "intervals": _canonical_json(row.get("intervals") or []),
                 "review_flags": ";".join(_review_flags(row)),
                 "reasons": ";".join(row.get("reasons") or []),
-                **(_duf_review_fields(row, context.interpro) if duf_batch else {}),
+                **(_duf_review_fields(row, interpro) if duf_batch else {}),
                 "reviewer": "",
                 "reviewed_at": "",
                 "review_notes": "",
             }
         )
-    lines: list[str] = []
     from io import StringIO
 
     buffer = StringIO(newline="")
@@ -2817,20 +2924,7 @@ def resolve(args: argparse.Namespace) -> int:
     )
     writer.writeheader()
     writer.writerows(review_rows)
-    lines.append(buffer.getvalue())
-    _atomic_text(args.review, "".join(lines))
-    counts = Counter(row["qualification_status"] for row in resolved)
-    print(
-        f"resolved {len(resolved):,} candidate(s): "
-        f"{counts['QUALIFIED']:,} QUALIFIED, {counts['REJECTED']:,} REJECTED"
-    )
-    print(f"WROTE {_display_path(args.out)}")
-    print(f"WROTE {_display_path(args.review)}")
-    print(f"WROTE {_display_path(args.registry_out)} ({len(registry_rows):,} proteins)")
-    print(
-        f"WROTE {_display_path(args.evidence_out)} ({len(evidence_by_id):,} source-evidence rows)"
-    )
-    return 1 if args.fail_on_rejected and counts["REJECTED"] else 0
+    return buffer.getvalue()
 
 
 def _review_columns(duf: bool) -> tuple[str, ...]:
@@ -4014,7 +4108,19 @@ def _same_protein_reference_except_release(
 def _requires_same_release_protein_reference(row: dict[str, Any]) -> bool:
     """Whether promotion must keep the selected ProteinReference release byte-exact."""
 
-    return row.get("mapping_method") in _UNIPROT_FACT_METHODS
+    if row.get("mapping_method") in _UNIPROT_FACT_METHODS:
+        return True
+    if (
+        row.get("mapping_method") == "SIFTS_RESIDUE_MAPPING"
+        and row.get("evidence_source") == "MetalPDB"
+    ):
+        from pdxk_verified_receipt import PROVIDER_SOURCE_PREFIX
+
+        evidence = row.get("grounding_evidence")
+        return isinstance(evidence, dict) and str(evidence.get("provider_source", "")).startswith(
+            PROVIDER_SOURCE_PREFIX
+        )
+    return False
 
 
 def _merge_protein_reference_rows(
@@ -5186,6 +5292,10 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="content-addressed residue-level PDBe SIFTS mapping provider JSONL",
     )
+    resolver.add_argument(
+        "--pdxk-source-root", type=Path, help="pinned 4EN4 native source directory"
+    )
+    resolver.add_argument("--pdxk-receipt-root", type=Path, help="verified 4EN4 receipt directory")
     resolver.add_argument(
         "--allow-offline-sifts-fixtures",
         action="store_true",

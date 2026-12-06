@@ -2914,3 +2914,472 @@ def test_sharded_loaders_name_the_shard_file_and_line(tmp_path):
     assert {finding.file for finding in findings} == {
         f"{evidence_dir / layout.shard_name(tampered['evidence_id'])}:1"
     }
+
+
+@pytest.mark.parametrize("option", ["--pdxk-source-root", "--pdxk-receipt-root"])
+def test_pdxk_cli_requires_both_private_roots(tmp_path, option):
+    with pytest.raises(SystemExit) as error:
+        V.main([option, str(tmp_path)])
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("source", "locator", "release", "codes_expected"),
+    [
+        ("MetalPDB", "mapping.jsonl", "opaque", {"metalpdb_provider_receipt_required"}),
+        (
+            "Other",
+            "urn:proteintraitsmech:metalpdb-sifts-receipt:sha256:" + "a" * 64,
+            "opaque",
+            {"metalpdb_provider_receipt_required"},
+        ),
+        (
+            "BioLiP",
+            "mapping.jsonl",
+            "metalpdb-site-capture:sha256:" + "b" * 64,
+            {"metalpdb_provider_receipt_required", "biolip_provider_receipt_required"},
+        ),
+        ("Other", "mapping.jsonl", "opaque", {"sifts_provider_receipt_required"}),
+    ],
+)
+def test_unproven_pdxk_claim_preserves_each_provider_lock(
+    tmp_path, source, locator, release, codes_expected
+):
+    evidence = pending_sifts_evidence(
+        trait_id="proteintraitsmech:METAL_BINDING_SITE",
+        evidence_source=source,
+        provider_source=locator,
+        source_release=release,
+    )
+    path = tmp_path / "evidence.jsonl"
+    path.write_text(json.dumps(evidence) + "\n")
+    ledger, findings = V.load_evidence_registry(
+        path,
+        pdxk_source_root=tmp_path,
+        pdxk_receipt_root=tmp_path,
+        registry={"UniProtKB:P12345": reference()},
+    )
+    assert not ledger
+    assert codes(findings) == codes_expected
+
+
+def test_standalone_pdxk_replay_dereferences_the_exact_occurrence(tmp_path, monkeypatch):
+    import os
+    import shutil
+
+    if not (private := os.environ.get("PDXK_NATIVE_SOURCE_ROOT")):
+        pytest.skip("private PDXK source captures required")
+    from ground_uniprot_examples import _staged_reference
+    from pdxk_verified_receipt import (
+        SOURCE_FILES,
+        build_verified_receipt,
+        expected_evidence,
+        receipt_bytes,
+        receipt_digest,
+        receipt_path,
+    )
+
+    sources = Path(private)
+    receipts = tmp_path / "receipts"
+    receipts.mkdir()
+    fetched_reference = (
+        ROOT
+        / "data/grounding_snapshots/pdxk-4en4/site-capture-uniprot-2026_04"
+        / "fetched-protein.jsonl"
+    )
+    protein = _staged_reference(json.loads(fetched_reference.read_text()))
+    reference_path = tmp_path / "qualified-proteins.jsonl"
+    reference_path.write_text(json.dumps(protein) + "\n")
+    receipt, mapping = build_verified_receipt(sources, protein)
+    entry = receipt_path(receipts, receipt_digest(receipt))
+    entry.write_bytes(receipt_bytes(receipt))
+    evidence = expected_evidence(receipt, mapping)
+    ledger = tmp_path / "grounding.jsonl"
+    ledger.write_text(json.dumps(evidence) + "\n")
+    claim = {
+        **{key: evidence[key] for key in V.OCCURRENCE_EVIDENCE_FIELDS if key in evidence},
+        "source_evidence_id": evidence["evidence_id"],
+        "qualification_status": "QUALIFIED",
+    }
+    exemplar = {
+        **protein,
+        "qualification_status": "QUALIFIED",
+        "source": "UNIPROT_GROUNDING",
+        "trait_occurrences": [claim],
+    }
+    record_path = tmp_path / "metal-site.yaml"
+    record_path.write_text(
+        yaml.safe_dump(
+            {
+                "identifier": evidence["trait_id"],
+                "trait_axis": "STRUCTURE",
+                "trait_category": "STRUCT_METAL_SITE",
+                "canonical_examples": [exemplar],
+            }
+        )
+    )
+    report = tmp_path / "findings.tsv"
+    # Other source registries have no role in this isolated evidence/record pair.
+    monkeypatch.setattr(V, "DEFAULT_MEMBERSHIP_REGISTRY", tmp_path / "unused-memberships.jsonl")
+    args = [
+        str(record_path),
+        "--registry",
+        str(reference_path),
+        "--evidence-registry",
+        str(ledger),
+        "--out",
+        str(report),
+        "--require-qualified",
+        "--quiet",
+    ]
+    assert V.main(args) == 1
+    assert "metalpdb_provider_receipt_required" in report.read_text()
+    replay = ["--pdxk-source-root", str(sources), "--pdxk-receipt-root", str(receipts)]
+    assert V.main([*args, *replay]) == 0, report.read_text()
+
+    moved = tmp_path / "moved-sources"
+    moved.mkdir()
+    for name in SOURCE_FILES:
+        shutil.copyfile(sources / name, moved / name)
+    site_file = moved / "4en4_2.json"
+    site_file.write_bytes(site_file.read_bytes() + b" ")
+    assert (
+        V.main([*args, "--pdxk-source-root", str(moved), "--pdxk-receipt-root", str(receipts)]) == 1
+    )
+    assert "metalpdb_provider_receipt_required" in report.read_text()
+
+    opaque = {**evidence, "provider_entry_sha256": "0" * 64}
+    opaque["evidence_id"] = V.compute_evidence_id(opaque)
+    ledger.write_text(json.dumps(opaque) + "\n")
+    assert V.main([*args, *replay]) == 1
+    assert "metalpdb_provider_receipt_required" in report.read_text()
+
+    # A self-consistently rehashed foreign evidence row cannot borrow the valid receipt.
+    changed = {**evidence, "evidence_source": "BioLiP"}
+    changed["evidence_id"] = V.compute_evidence_id(changed)
+    ledger.write_text(json.dumps(changed) + "\n")
+    assert V.main([*args, *replay]) == 1
+    findings = report.read_text()
+    assert all(
+        code in findings
+        for code in (
+            "metalpdb_provider_receipt_required",
+            "biolip_provider_receipt_required",
+            "unknown_source_evidence",
+        )
+    )
+
+
+@pytest.fixture
+def private_report_case(tmp_path):
+    from pdxk_verified_receipt import SOURCE_FILES
+
+    case = tmp_path.resolve()
+    sources = case / "private-sources"
+    receipts = case / "private-receipts"
+    sources.mkdir()
+    receipts.mkdir()
+    for name in SOURCE_FILES:
+        (sources / name).write_bytes(("private fixture " + name).encode())
+    receipt = receipts / ("a" * 64 + ".json")
+    receipt.write_bytes(b"private receipt fixture")
+    trait = case / "trait.yaml"
+    trait.write_text("identifier: example:trait\n")
+    registry = case / "registry.jsonl"
+    evidence = case / "evidence.jsonl"
+    registry.write_text("")
+    evidence.write_text("")
+    args = [
+        str(trait),
+        "--registry",
+        str(registry),
+        "--evidence-registry",
+        str(evidence),
+        "--membership-registry",
+        str(registry),
+        "--pdxk-source-root",
+        str(sources),
+        "--pdxk-receipt-root",
+        str(receipts),
+        "--quiet",
+    ]
+    return case, sources, receipt, args
+
+
+@pytest.mark.parametrize("target", ["source", "receipt"])
+@pytest.mark.parametrize(
+    "alias", ["direct", "symlink", "hardlink", "directory symlink", "case variant"]
+)
+def test_validator_refuses_private_report_alias(private_report_case, target, alias):
+    case, sources, receipt, args = private_report_case
+    original = sources / "4en4_2.json" if target == "source" else receipt
+    original_bytes = original.read_bytes()
+    report = case / "external.tsv"
+    if alias == "direct":
+        report = original
+    elif alias == "symlink":
+        report.symlink_to(original)
+    elif alias == "hardlink":
+        report.hardlink_to(original)
+    elif alias == "directory symlink":
+        report.symlink_to(original.parent, target_is_directory=True)
+        report = report / original.name
+    else:
+        report = original.with_name(original.name.upper())
+        if not report.exists():
+            pytest.skip("case-sensitive filesystem")
+    assert V.main([*args, "--out", str(report), "--fail-on", "never"]) == 2
+    assert original.read_bytes() == original_bytes
+    assert report.samefile(original)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["no matching traits", "allow missing", "missing evidence ledger", "forged evidence ledger"],
+)
+def test_validator_rejects_private_output_before_reading_inputs(
+    private_report_case, monkeypatch, mode
+):
+    case, _, receipt, args = private_report_case
+    if mode in {"no matching traits", "allow missing"}:
+        args[0] = str(case / "absent.yaml")
+        if mode == "allow missing":
+            args.append("--allow-missing")
+    elif mode == "missing evidence ledger":
+        (case / "evidence.jsonl").unlink()
+    else:
+        (case / "evidence.jsonl").write_text('{"provider_entry_sha256":"opaque"}\n')
+    monkeypatch.setattr(
+        V, "iter_yaml_files", lambda roots: pytest.fail("validation began before output preflight")
+    )
+    original = receipt.read_bytes()
+    assert V.main([*args, "--out", str(receipt)]) == 2
+    assert receipt.read_bytes() == original
+
+
+@pytest.mark.parametrize("target", ["source", "receipt"])
+def test_validator_cannot_create_directory_at_missing_reserved_address(private_report_case, target):
+    _, sources, receipt, args = private_report_case
+    reserved = sources / "4EN4.pdb" if target == "source" else receipt
+    reserved.unlink()
+    assert V.main([*args, "--out", str(reserved / "new" / "report.tsv")]) == 2
+    assert not reserved.exists()
+
+
+@pytest.mark.parametrize("target", ["separate", "co-located", "indirect co-located"])
+def test_validator_preserves_independent_private_report_destinations(private_report_case, target):
+    case, _, receipt, args = private_report_case
+    directory = case if target == "separate" else receipt.parent
+    if target == "indirect co-located":
+        directory = case / "receipt-alias"
+        directory.symlink_to(receipt.parent, target_is_directory=True)
+    report = directory / "new" / "report.tsv"
+    original = receipt.read_bytes()
+    assert V.main([*args, "--out", str(report)]) == 0
+    assert report.read_text().startswith("file\ttrait_id\t")
+    assert receipt.read_bytes() == original
+
+
+@pytest.mark.parametrize("alias", ["late hardlink", "late parent symlink"])
+def test_validator_rechecks_private_input_alias_at_report_publication(
+    private_report_case, monkeypatch, alias
+):
+    case, _, receipt, args = private_report_case
+    directory = case / "reports"
+    directory.mkdir()
+    moved = case / "original-report-directory"
+    report = directory / receipt.name
+    original = receipt.read_bytes()
+    write_header = V.csv.DictWriter.writeheader
+
+    def redirect_after_header(writer):
+        result = write_header(writer)
+        if alias == "late hardlink":
+            report.hardlink_to(receipt)
+        else:
+            directory.rename(moved)
+            directory.symlink_to(receipt.parent, target_is_directory=True)
+        return result
+
+    monkeypatch.setattr(V.csv.DictWriter, "writeheader", redirect_after_header)
+    assert V.main([*args, "--out", str(report)]) == 2
+    assert report.samefile(receipt)
+    assert receipt.read_bytes() == original
+    assert not list((moved if moved.exists() else directory).glob(".pdxk-report-*"))
+
+
+@pytest.mark.parametrize("older_resolve", [False, True])
+def test_validator_reports_output_symlink_loops_before_missing_early_exit(
+    private_report_case, monkeypatch, capsys, older_resolve
+):
+    case, _, _, args = private_report_case
+    report, other = case / "loop.tsv", case / "other.tsv"
+    report.symlink_to(other)
+    other.symlink_to(report)
+    if older_resolve:
+        resolve = Path.resolve
+
+        def legacy_resolve(path, *args, **kwargs):
+            if path == report:
+                raise RuntimeError("Symlink loop")
+            return resolve(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", legacy_resolve)
+    args[0] = str(case / "missing.yaml")
+    assert V.main([*args, "--allow-missing", "--out", str(report)]) == 2
+    assert "ERROR:" in capsys.readouterr().err
+    assert report.is_symlink() and other.is_symlink()
+
+
+def test_private_report_streams_to_null_without_allocating_or_replacing_files(
+    private_report_case, monkeypatch
+):
+    import os
+    import stat
+
+    _, _, _, args = private_report_case
+    sink = Path(os.devnull)
+    before = sink.stat()
+    if not stat.S_ISCHR(before.st_mode):
+        pytest.skip("requires a character-device null sink")
+
+    open_file = os.open
+
+    def refuse_creation(path, flags, *args, **kwargs):
+        if flags & os.O_CREAT:
+            pytest.fail("the null sink must not create a temporary report")
+        return open_file(path, flags, *args, **kwargs)
+
+    def refuse_replacement(*args, **kwargs):
+        pytest.fail("the null sink must never be replaced")
+
+    # Protect the real system device even when this test runs against the regressed code.
+    monkeypatch.setattr(os, "open", refuse_creation)
+    monkeypatch.setattr(os, "replace", refuse_replacement)
+    assert V.main([*args, "--out", str(sink)]) == 0
+    assert os.path.samestat(before, sink.stat())
+
+
+def test_private_fifo_reader_receives_the_complete_report(private_report_case):
+    import os
+    import select
+    import stat
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    case, sources, receipt, args = private_report_case
+    inputs = {path: path.read_bytes() for path in (*sources.iterdir(), receipt)}
+    args.extend(["--require-qualified", "--fail-on", "never"])
+    report = case / "report.tsv"
+    assert V.main([*args, "--out", str(report)]) == 0
+    expected = report.read_bytes()
+    assert b"\tno_qualified_example\t" in expected
+    fifo = case / "report.fifo"
+    os.mkfifo(fifo)
+    before = fifo.stat()
+
+    def receive(fd):
+        deadline = time.monotonic() + 4
+        data = bytearray()
+        while len(data) < len(expected):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+                raise TimeoutError("FIFO reader did not receive the complete findings TSV")
+            data.extend(os.read(fd, 65536))
+        return bytes(data)
+
+    # Establish the real read endpoint before the synchronous writer opens its end.
+    with os.fdopen(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK), "rb", buffering=0) as reader:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            incoming = pool.submit(receive, reader.fileno())
+            assert V.main([*args, "--out", str(fifo)]) == 0
+            assert stat.S_ISFIFO(fifo.stat().st_mode)
+            assert os.path.samestat(before, fifo.stat())
+            assert incoming.result(timeout=5) == expected
+            assert os.read(reader.fileno(), 1) == b""
+    assert all(path.read_bytes() == original for path, original in inputs.items())
+
+
+def test_private_report_replaces_an_existing_regular_file_atomically(private_report_case):
+    case, _, _, args = private_report_case
+    report = case / "report.tsv"
+    report.write_bytes(b"previous report\n")
+    previous = case / "previous-inode"
+    previous.hardlink_to(report)
+    assert V.main([*args, "--out", str(report)]) == 0
+    assert report.read_bytes().startswith(b"file\ttrait_id\t")
+    assert previous.read_bytes() == b"previous report\n"
+    assert not previous.samefile(report)
+
+
+def test_private_report_rejects_unix_socket_intact(private_report_case, monkeypatch):
+    import os
+    import socket
+    import stat
+
+    case, _, _, args = private_report_case
+    report = case / "report.sock"
+    monkeypatch.chdir(case)  # Short AF_UNIX address even with a long pytest base directory.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(report.name)
+        except PermissionError:
+            pytest.skip("this sandbox prohibits creating an AF_UNIX socket")
+        before = report.stat()
+        assert V.main([*args, "--out", str(report)]) == 2
+        assert stat.S_ISSOCK(report.stat().st_mode)
+        assert os.path.samestat(before, report.stat())
+
+
+def test_private_fifo_swapped_to_protected_hardlink_before_open_is_preserved(
+    private_report_case, monkeypatch
+):
+    import os
+
+    case, sources, _, args = private_report_case
+    source = sources / "4en4_2.json"
+    snapshot = source.read_bytes()
+    fifo = case / "report.fifo"
+    os.mkfifo(fifo)
+    open_file = os.open
+    swapped = False
+
+    def swap_before_open(path, flags, *args, **kwargs):
+        nonlocal swapped
+        if Path(path).name == fifo.name and flags & os.O_ACCMODE != os.O_RDONLY:
+            fifo.unlink()
+            fifo.hardlink_to(source)
+            swapped = True
+        return open_file(path, flags, *args, **kwargs)
+
+    with os.fdopen(open_file(fifo, os.O_RDONLY | os.O_NONBLOCK), "rb"):
+        monkeypatch.setattr(os, "open", swap_before_open)
+        assert V.main([*args, "--out", str(fifo)]) == 2
+    assert swapped and fifo.samefile(source)
+    assert source.read_bytes() == snapshot
+
+
+def test_private_regular_report_swapped_to_fifo_during_serialization_stays_fifo(
+    private_report_case, monkeypatch
+):
+    import os
+    import stat
+
+    case, _, _, args = private_report_case
+    report = case / "report.tsv"
+    report.write_text("previous report")
+    write_header = V.csv.DictWriter.writeheader
+    replacement = None
+
+    def replace_after_header(writer):
+        nonlocal replacement
+        result = write_header(writer)
+        report.unlink()
+        os.mkfifo(report)
+        replacement = report.stat()
+        return result
+
+    monkeypatch.setattr(V.csv.DictWriter, "writeheader", replace_after_header)
+    assert V.main([*args, "--out", str(report)]) == 2
+    assert stat.S_ISFIFO(report.stat().st_mode)
+    assert os.path.samestat(replacement, report.stat())

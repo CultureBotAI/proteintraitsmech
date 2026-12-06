@@ -1,5 +1,6 @@
 """The single-site registry must replay its pinned evidence on every load."""
 
+import csv
 import hashlib
 import json
 import os
@@ -297,10 +298,24 @@ def canary_stage(registry, tmp_path, monkeypatch):
         return {**candidate, "mapping_id": mapping["mapping_id"]}
 
     def resolve(candidate, mapping):
+        resolved = {
+            **candidate,
+            "qualification_status": "REJECTED",
+            "trait_id": "synthetic:METAL_SITE",
+            "protein_id": "UniProtKB:P12345",
+            "scope": "LOCALIZED",
+            "intervals": [{"start": 5, "end": 5}],
+        }
+        resolved["resolution_digest"] = stage.grounding._resolution_digest(resolved)
+        stage._write(work / "resolved.jsonl", resolved)
+        (work / "review.tsv").write_bytes(
+            stage.grounding.render_review_tsv([resolved], interpro={}).encode("utf-8")
+        )
         return {
             **candidate,
             "mapping_id": mapping["mapping_id"],
-            "qualification_status": "REJECTED",
+            "qualification_status": resolved["qualification_status"],
+            "resolution_digest": resolved["resolution_digest"],
             "crosswalk_sha256": hashlib.sha256((work / "crosswalk.json").read_bytes()).hexdigest(),
         }
 
@@ -428,8 +443,8 @@ def test_selector_relocation_rejects_changed_selection(relocated_selection, forg
     assert not (local / "selected.jsonl").exists()
 
 
-@pytest.mark.skipif(not os.environ.get("PDXK_EVIDENCE_DIR"), reason="private PDXK inputs required")
-def test_cold_offline_resolution_with_only_source_captures(tmp_path, monkeypatch):
+@pytest.mark.parametrize("verified", [False, True], ids=["original-hold", "verified-receipt"])
+def test_cold_offline_resolution_with_only_source_captures(tmp_path, monkeypatch, verified):
     import shutil
     import socket
 
@@ -449,7 +464,14 @@ def test_cold_offline_resolution_with_only_source_captures(tmp_path, monkeypatch
 
     monkeypatch.setattr(socket, "getaddrinfo", offline)
     monkeypatch.setattr(socket.socket, "connect", offline)
-    args = ["--evidence-dir", os.environ["PDXK_EVIDENCE_DIR"], "--apply"]
+    env = "PDXK_NATIVE_SOURCE_ROOT" if verified else "PDXK_EVIDENCE_DIR"
+    if env not in os.environ:
+        pytest.skip(f"{env} private inputs required")
+    args = ["--evidence-dir", os.environ[env], "--apply"]
+    if verified:
+        receipts = checkout / "receipts"
+        receipts.mkdir()
+        args.extend(["--pdxk-receipt-root", str(receipts)])
     assert not stage_path.exists()
     assert stage.main(args) == 0
     outputs = {p.name: p.read_bytes() for p in stage_path.iterdir() if p.is_file()}
@@ -458,13 +480,126 @@ def test_cold_offline_resolution_with_only_source_captures(tmp_path, monkeypatch
         result["candidate_id"]
         == "ug-aed514e8cff83b21f487b56727db14064f36ed016c0380967736bd56716fd49f"
     )
-    assert result["qualification_status"] == "REJECTED"
-    assert result["reasons"] == [
-        "invalid:sifts_grounding_evidence:metalpdb_provider_receipt_required"
-    ]
-    assert result["qualified_proteins"] == result["qualified_evidence"] == 0
+    if verified:
+        assert result["qualification_status"] == "QUALIFIED"
+        assert not result["reasons"]
+        assert result["qualified_proteins"] == result["qualified_evidence"] == 1
+        digest = result["receipt_sha256"]
+        assert hashlib.sha256((receipts / f"{digest}.json").read_bytes()).hexdigest() == digest
+    else:
+        assert result["qualification_status"] == "REJECTED"
+        assert result["reasons"] == [
+            "invalid:sifts_grounding_evidence:metalpdb_provider_receipt_required"
+        ]
+        assert result["qualified_proteins"] == result["qualified_evidence"] == 0
     assert stage.main(args) == 0
     assert {p.name: p.read_bytes() for p in stage_path.iterdir() if p.is_file()} == outputs
+    if verified:
+        resolve = stage.resolve
+
+        for name in ("review-displayed-fields", "qualified-evidence.jsonl", "review.tsv"):
+
+            def replace_output(*args, **kwargs):
+                disposition = resolve(*args, **kwargs)
+                if name == "review-displayed-fields":
+                    change_review_fields(
+                        stage_path / "review.tsv",
+                        protein_id="UniProtKB:P12345",
+                        trait_id="synthetic:OTHER",
+                        intervals='[{"end":9,"start":9}]',
+                    )
+                elif name == "review.tsv":
+                    review = stage_path / name
+                    review.write_text(
+                        review.read_text().replace(disposition["resolution_digest"], "0" * 64)
+                    )
+                else:
+                    (stage_path / name).write_bytes(b"{}\n")
+                return disposition
+
+            monkeypatch.setattr(stage, "resolve", replace_output)
+            assert stage.main(args) == 2
+            assert not (stage_path / "disposition.json").exists()
+        monkeypatch.setattr(stage, "resolve", resolve)
+        verify = stage._verify_qualified_stage
+
+        def change_after_native_replay(*args, **kwargs):
+            verify(*args, **kwargs)
+            change_review_fields(stage_path / "review.tsv", evidence_source="another source")
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(stage, "_verify_qualified_stage", change_after_native_replay)
+            assert stage.main(args) == 2
+            assert not (stage_path / "disposition.json").exists()
+        assert stage.main(args) == 0
+        assert (stage_path / "disposition.json").read_bytes() == outputs["disposition.json"]
+        assert (stage_path / "review.tsv").read_bytes() == outputs["review.tsv"]
+
+
+def test_qualified_pdxk_review_requires_private_roots(tmp_path):
+    with pytest.raises(ValueError, match="requires both private roots"):
+        stage.verified_review_resolution(tmp_path, {"qualification_status": "QUALIFIED"})
+
+
+def change_review_fields(path, **changes):
+    with path.open(newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        fields = reader.fieldnames
+        (displayed,) = reader
+    displayed.update(changes)
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fields, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        writer.writerow(displayed)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        *stage.grounding._REVIEW_COLUMNS,
+        "extra header",
+        "reordered header",
+        "extra row",
+        "extra line",
+    ],
+)
+def test_changed_review_template_blocks_completion_and_recovers(canary_stage, monkeypatch, change):
+    work, source, _ = canary_stage
+    args = ["--evidence-dir", str(source.parent), "--apply"]
+    assert stage.main(args) == 0
+    marker = work / "disposition.json"
+    review = work / "review.tsv"
+    valid_marker, valid_review = marker.read_bytes(), review.read_bytes()
+    inputs = {
+        p: (work / p).read_bytes()
+        for p in ("mapping.jsonl", "candidates.jsonl", "crosswalk.json", "resolved.jsonl")
+    }
+    resolve = stage.resolve
+
+    def alter_review(*args):
+        result = resolve(*args)
+        header, row = valid_review.splitlines(keepends=True)
+        if change == "extra header":
+            review.write_bytes(header.rstrip(b"\n") + b"\tother\n" + row.rstrip(b"\n") + b"\t\n")
+        elif change == "reordered header":
+            review.write_bytes(
+                header.replace(b"trait_id\tprotein_id", b"protein_id\ttrait_id") + row
+            )
+        elif change == "extra row":
+            review.write_bytes(header + row + row)
+        elif change == "extra line":
+            review.write_bytes(header + row + b"\n")
+        else:
+            change_review_fields(review, **{change: "changed"})
+        return result
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(stage, "resolve", alter_review)
+        assert stage.main(args) == 2
+        assert not marker.exists()
+        assert inputs == {p: (work / p).read_bytes() for p in inputs}
+    assert stage.main(args) == 0
+    assert (marker.read_bytes(), review.read_bytes()) == (valid_marker, valid_review)
 
 
 @pytest.mark.parametrize(
