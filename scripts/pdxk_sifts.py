@@ -1,4 +1,4 @@
-"""Replay the three protein-donor positions of the human PDXK site in PDB 4EN4."""
+"""Replay the provider-assigned protein-donor positions of the human PDXK site in PDB 4EN4."""
 
 from __future__ import annotations
 
@@ -157,7 +157,6 @@ def build_mapping(evidence_dir: Path, reference: dict) -> dict:
         "structure_id": "PDB:4en4",
         "chain_id": "A",
         "metalpdb_site": site,
-        "metalpdb_release": site["source_release"],
         "sifts_entry_date": snapshot["sifts_entry_date"],
         "sifts_uniprot_release": snapshot["sifts_uniprot_release"],
         "uniprot_release": snapshot["sifts_uniprot_release"],

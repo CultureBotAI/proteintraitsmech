@@ -40,8 +40,8 @@ def inputs(tmp_path, monkeypatch):
                     "geometry": "irregular",
                     "coordination": sodium_count,
                     "ligands": [
-                        ligand("THR", 148, [("O", 10)]),
-                        ligand("THR", 186, [("OG1", 15)]),
+                        ligand("SER", 7, [("OG", 10)]),
+                        ligand("GLU", 19, [("OE1", 15)]),
                         ligand("ATP", 6, [("O1", 20), ("O2", 21)]),
                         ligand("HOH", 9, [("O", 52)]),
                     ],
@@ -53,7 +53,7 @@ def inputs(tmp_path, monkeypatch):
                     "geometry": "irregular",
                     "coordination": 2,
                     "ligands": [
-                        ligand("ASP", 118, [("OD2", 13)]),
+                        ligand("ASP", 17, [("OD2", 13)]),
                         ligand("MPD", 8, [("O3", 25)]),
                     ],
                 },
@@ -74,11 +74,16 @@ def inputs(tmp_path, monkeypatch):
 def test_source_date_and_separate_coordination_shells(inputs):
     paths = inputs()
     receipt = metalpdb.read_metalpdb(*paths)
-    assert receipt["source_release"] == "2010-01-02"
-    for key, url, path in zip(
-        ("site", "summary"), (metalpdb.SITE_URL, metalpdb.SUMMARY_URL), paths
+    assert receipt["capture_id"] == "metalpdb-site-capture:sha256:" + hashlib.sha256(
+        paths[0].read_bytes()
+    ).hexdigest()
+    assert receipt["database_update"]["date"] == "2010-01-02"
+    for artifact, url, path in zip(
+        (receipt["artifact"], receipt["database_update"]["artifact"]),
+        (metalpdb.SITE_URL, metalpdb.SUMMARY_URL),
+        paths,
     ):
-        assert receipt["artifacts"][key] == {
+        assert artifact == {
             "method": "GET",
             "url": url,
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
@@ -87,14 +92,14 @@ def test_source_date_and_separate_coordination_shells(inputs):
     sodium, magnesium = receipt["metal_shells"]
     assert sodium["protein_donors"][0] == {
         "chain": "A",
-        "author_number": 148,
-        "residue": "THR",
-        "atom": "O",
+        "author_number": 7,
+        "residue": "SER",
+        "atom": "OG",
         "atom_number": 10,
         "element": "O",
         "distance_angstrom": 2.5,
     }
-    assert sodium["protein_donors"][1]["atom"] == "OG1"
+    assert sodium["protein_donors"][1]["atom"] == "OE1"
     assert [d["residue"] for d in sodium["nonprotein_donors"]] == ["ATP", "ATP", "HOH"]
     assert [d["atom"] for d in magnesium["protein_donors"]] == ["OD2"]
     assert [d["residue"] for d in magnesium["nonprotein_donors"]] == ["MPD"]
@@ -118,14 +123,32 @@ def test_missing_provider_update_or_partial_coordination_is_rejected(inputs):
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"atom": "OG1"}, "protein donor membership"),
+        ({"atom": ""}, "donor atom"),
         ({"distance": -2.0}, "donor atom"),
         ({"atom_pdb_number": 0}, "donor atom"),
     ],
 )
-def test_invalid_thr148_contact_fails_closed(inputs, change, message):
+def test_invalid_donor_fails_closed(inputs, change, message):
     def mutate(site):
         site["metals"][0]["ligands"][0]["donors"][0].update(change)
 
     with pytest.raises(ValueError, match=message):
         metalpdb.read_metalpdb(*inputs(mutate=mutate))
+
+
+def test_summary_change_does_not_create_a_different_site_capture(inputs):
+    first = metalpdb.read_metalpdb(*inputs())
+    other = metalpdb.read_metalpdb(*inputs(update="Last database update: <b>2011-02-03</b>"))
+    assert first["capture_id"] == other["capture_id"]
+    assert first["database_update"]["artifact"]["sha256"] != other["database_update"]["artifact"]["sha256"]
+
+
+def test_site_change_on_same_provider_update_identifies_a_different_capture(inputs):
+    first = metalpdb.read_metalpdb(*inputs())
+    def change_donor(site):
+        site["metals"][0]["ligands"][1]["donors"][0]["atom"] = "OE2"
+
+    other = metalpdb.read_metalpdb(*inputs(mutate=change_donor))
+    assert first["database_update"] == other["database_update"]
+    assert first["capture_id"] != other["capture_id"]
+    assert other["metal_shells"][0]["protein_donors"][1]["atom"] == "OE2"

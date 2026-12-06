@@ -29,15 +29,20 @@ def site(tmp_path):
         "sequence_sha256": hashlib.sha256(sequence.encode()).hexdigest(),
         "uniprot_release": "2026_03",
     }
+    site_digest = hashlib.sha256(b"synthetic site").hexdigest()
     mapping = {
         "kind": "metalpdb_pdxk_sifts_mapping",
-        "metalpdb_site": {"site_id": "4en4_2"},
+        "metalpdb_site": {
+            "site_id": "4en4_2",
+            "capture_id": "metalpdb-site-capture:sha256:" + site_digest,
+            "artifact": {"sha256": site_digest},
+            "database_update": {"date": "2026-11-01"},
+        },
         "trait_id": "proteintraitsmech:METAL_BINDING_SITE",
         "protein_id": anchor["protein_id"],
         "sequence_sha256": anchor["sequence_sha256"],
         "structure_id": "PDB:4en4",
         "chain_id": "A",
-        "metalpdb_release": "2026-11-01",
         "sifts_entry_date": "2026-11-30",
         "sifts_uniprot_release": "2026_04",
         "uniprot_release": "2026_04",
@@ -52,9 +57,9 @@ def site(tmp_path):
                 "uniprot_position": pos,
             }
             for number, insertion, pos, aa in [
-                (118, "", 4, "D"),
-                (148, "A", 3, "T"),
-                (186, "", 5, "T"),
+                (12, "", 4, "D"),
+                (22, "A", 3, "T"),
+                (33, "", 5, "T"),
             ]
         ],
     }
@@ -94,6 +99,9 @@ def test_same_release_reaches_metalpdb_semantic_receipt_gate(site):
     assert (
         occurrence["source_evidence_id"] == evidence["evidence_id"] == compute_evidence_id(evidence)
     )
+    capture_id = mapping["metalpdb_site"]["capture_id"]
+    assert candidate["source_release"] == occurrence["source_release"] == capture_id
+    assert evidence["source_release"] == resolver._sifts_authoritative_source_release(mapping) == capture_id
     assert candidate["proposed_evidence_id"] == evidence["evidence_id"]
     assert candidate["provider_evidence"][0]["key"] == mapping["mapping_id"]
     resolved = _resolve(candidate, path, mapping, fetched)
@@ -114,6 +122,7 @@ def test_older_reference_cannot_satisfy_newer_sifts_release(site):
 @pytest.mark.parametrize(
     ("field", "forgery", "reason"),
     [
+        ("source_release", "2026-11-01", "mismatch:sifts_candidate_source_release"),
         ("evidence_source", "MetalPDB via PDBe SIFTS", "mismatch:sifts_candidate_evidence_source"),
         ("metalpdb_site_id", "4en4_1", "mismatch:sifts_candidate_metalpdb_site_id"),
         ("proposed_evidence_id", "ug-evidence:" + "0" * 64, "mismatch:sifts_proposed_evidence_id"),
@@ -127,3 +136,17 @@ def test_sifts_resolver_rejects_changed_proposal(site, field, forgery, reason):
     fetched = {**anchor, "uniprot_release": "2026_04"}
     row = _resolve(candidate, path, mapping, fetched)
     assert reason in row["reasons"]
+
+
+def test_summary_date_cannot_replace_the_site_capture_in_the_mapping(site):
+    path, mapping, anchor = site
+    candidate = propose(mapping, path, anchor)
+    site_row = mapping["metalpdb_site"]
+    site_row["capture_id"] = site_row["database_update"]["date"]
+    mapping["mapping_id"] = "metalpdb-sifts-mapping:" + mapping_entry_sha256(mapping)
+    with pytest.raises(ValueError, match="site capture identity"):
+        propose(mapping, path, anchor)
+    candidate["sifts_mapping_id"] = mapping["mapping_id"]
+    fetched = {**anchor, "uniprot_release": "2026_04"}
+    row = _resolve(candidate, path, mapping, fetched)
+    assert "missing:sifts_source_release" in row["reasons"]

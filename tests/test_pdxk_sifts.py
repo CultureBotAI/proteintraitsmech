@@ -29,7 +29,7 @@ def source():
         root, DC_NAMESPACE + "rights", {RDF_NAMESPACE + "resource": "http://pdbe.org/sifts"}
     ).text = "fixture rights"
     for index, (author, residue_name, aa) in enumerate(
-        [("null", "MET", "M"), ("118", "ASP", "D"), ("148B", "THR", "T"), ("186", "THR", "T")], 1
+        [("null", "MET", "M"), ("18", "ASP", "D"), ("28B", "THR", "T"), ("38", "THR", "T")], 1
     ):
         residue = ET.SubElement(
             root, NAMESPACE + "residue", dbSource="PDBe", dbCoordSys="PDBe", dbResNum=str(index)
@@ -63,7 +63,7 @@ REFERENCE = {
     "sequence_sha256": hashlib.sha256(b"MDTT").hexdigest(),
     "uniprot_release": "2026_03",
 }
-DONORS = [("A", 118, None, "D"), ("A", 148, None, "T"), ("A", 186, None, "T")]
+DONORS = [("A", 18, None, "D"), ("A", 28, None, "T"), ("A", 38, None, "T")]
 
 
 def replay(tmp_path, monkeypatch, root, donors=DONORS, reference=REFERENCE, expected_sha256=None):
@@ -95,7 +95,7 @@ def test_full_chain_and_author_insertions_are_checked_across_releases(
     assert result["protein_reference_release"] == "2026_03"
     assert result["mapped_residues"][1] == {
         "chain_id": "A",
-        "author_residue_number": 148,
+        "author_residue_number": 28,
         "author_insertion_code": "B",
         "pdbe_sequence_position": 3,
         "pdb_amino_acid": "T",
@@ -136,17 +136,17 @@ def test_no_complete_receipt_for_uncertain_inputs(tmp_path, monkeypatch, source,
     elif change == "accession":
         residues[2][1].set("dbAccessionId", "O00764-2")
     elif change == "chain":
-        donors[1] = ("B", 148, None, "T")
+        donors[1] = ("B", 28, None, "T")
     elif change == "ambiguous_insertion":
-        residues[0][0].set("dbResNum", "148")
+        residues[0][0].set("dbResNum", "28")
     elif change == "wrong_insertion":
-        donors[1] = ("A", 148, "", "T")
+        donors[1] = ("A", 28, "", "T")
     elif change == "missing":
-        donors[1] = ("A", 149, None, "T")
+        donors[1] = ("A", 29, None, "T")
     elif change == "duplicate":
         donors.append(donors[1])
     elif change == "identity":
-        donors[1] = ("A", 148, None, "M")
+        donors[1] = ("A", 28, None, "M")
     elif change == "unobserved":
         ET.SubElement(
             residues[2], NAMESPACE + "residueDetail", dbSource="PDBe", property="Annotation"

@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 import fcntl
+import hashlib
 import io
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 
 from build_ecod_sifts_candidates import AA3_TO_1, file_sha256
 import fetch_uniprot_registry as fetch
 import ground_uniprot_examples as grounding
 from pdxk_candidate import propose
+from pdxk_fetch_generation import captured_selector, install_generation, preflight_generation
 from pdxk_sifts import PROTEIN, build_mapping, read_reference
 from pdxk_variant import read_variant
 import select_uniprot_review_batch as selector
@@ -69,8 +72,12 @@ def crosswalk(evidence_dir: Path, reference: dict, mapping: dict, candidate: dic
     }
 
 
+def _record_bytes(value: dict) -> bytes:
+    return (grounding._canonical_json(value) + "\n").encode("utf-8")
+
+
 def _write(path: Path, value: dict) -> None:
-    grounding._atomic_text(path, grounding._canonical_json(value) + "\n")
+    grounding._atomic_bytes(path, _record_bytes(value))
 
 
 def _run(entry, *flags: str, **options: str | Path | int) -> None:
@@ -81,24 +88,55 @@ def _run(entry, *flags: str, **options: str | Path | int) -> None:
         raise ValueError(f"{entry.__module__} failed")
 
 
-def resolve(candidate: dict, mapping: dict, *, fetch_missing: bool) -> dict:
-    """Use the same selector, planned UniProt fetch, and resolver as a review batch."""
+def _install_bound_input(path: Path, raw: bytes) -> None:
+    if path.is_symlink():
+        raise ValueError(f"unexpected symlink at {path}")
+    if path.exists():
+        if path.read_bytes() != raw:
+            raise ValueError(f"existing input differs from verified replay: {path}")
+        return
+    grounding._atomic_bytes(path, raw)
+
+
+def replay_selection(candidate_id: str) -> None:
+    """Rerun the selector locally and preserve the exact manifest bound at acquisition."""
+    archived = captured_selector()
+    historical = json.loads(archived)
+    queue = STAGE / "candidates.jsonl"
+    with TemporaryDirectory(dir=STAGE) as scratch:
+        selected = Path(scratch) / "selected.jsonl"
+        manifest = Path(scratch) / "selector.json"
+        _run(
+            selector.main,
+            "--apply",
+            queue=queue,
+            batch=BATCH,
+            batch_id=BATCH,
+            max_records=1,
+            out=selected,
+            manifest_json=manifest,
+            manifest_tsv=STAGE / "selector.tsv",
+        )
+        current = json.loads(manifest.read_bytes())
+        # The selector records the queue path as invoked. Verify the current locator,
+        # compare the remaining fields and keep the acquisition manifest byte-for-byte.
+        if current.pop("queue") != str(queue):
+            raise ValueError("selector source ledger differs from the local candidate path")
+        historical.pop("queue")
+        if grounding._canonical_json(current) != grounding._canonical_json(historical):
+            raise ValueError("local selection differs from the captured selector manifest")
+        rows = grounding._read_jsonl(selected)
+        if len(rows) != 1 or rows[0]["candidate_id"] != candidate_id:
+            raise ValueError("selector did not retain the unique PDXK candidate")
+        _install_bound_input(STAGE / "selected.jsonl", selected.read_bytes())
+        _install_bound_input(STAGE / "selector.json", archived)
+
+
+def resolve(candidate: dict, mapping: dict) -> dict:
+    """Use the normal selector, historical UniProt fetch generation, and resolver."""
+    replay_selection(candidate["candidate_id"])
     selected = STAGE / "selected.jsonl"
     manifest = STAGE / "selector.json"
-    _run(
-        selector.main,
-        "--apply",
-        queue=STAGE / "candidates.jsonl",
-        batch=BATCH,
-        batch_id=BATCH,
-        max_records=1,
-        out=selected,
-        manifest_json=manifest,
-        manifest_tsv=STAGE / "selector.tsv",
-    )
-    rows = grounding._read_jsonl(selected)
-    if len(rows) != 1 or rows[0]["candidate_id"] != candidate["candidate_id"]:
-        raise ValueError("selector did not retain the unique PDXK candidate")
     registry = STAGE / "fetched-protein.jsonl"
     membership = STAGE / "fetched-memberships.jsonl"
     blocked = STAGE / "fetch-blocked.tsv"
@@ -118,16 +156,8 @@ def resolve(candidate: dict, mapping: dict, *, fetch_missing: bool) -> dict:
     buffer = io.StringIO()
     with redirect_stdout(buffer):
         _run(fetch.main, **fetch_args)
-    grounding._atomic_text(plan, buffer.getvalue())
-    previous = json.loads(receipt.read_bytes()) if receipt.is_file() else None
-    if previous is None or (
-        isinstance(previous, dict) and previous.get("kind") == fetch.PENDING_KIND
-    ):
-        if not fetch_missing:
-            raise ValueError(
-                "a complete UniProt receipt is required; use --apply --fetch for O00764"
-            )
-        _run(fetch.main, "--apply", request_plan=plan, **fetch_args)
+    _install_bound_input(plan, buffer.getvalue().encode("utf-8"))
+    install_generation(STAGE)
     resolved = STAGE / "resolved.jsonl"
     proteins = STAGE / "qualified-proteins.jsonl"
     evidence = STAGE / "qualified-evidence.jsonl"
@@ -178,36 +208,55 @@ def resolve(candidate: dict, mapping: dict, *, fetch_missing: bool) -> dict:
     }
 
 
+def _project_crosswalk(directory: Path) -> tuple[dict, dict, dict]:
+    reference = read_reference()
+    mapping = build_mapping(directory, reference)
+    candidate = propose(mapping, STAGE / "mapping.jsonl", reference)
+    return mapping, candidate, crosswalk(directory, reference, mapping, candidate)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--apply", action="store_true", help="write private staging artifacts")
     parser.add_argument(
-        "--fetch", action="store_true", help="fetch O00764 for a missing or interrupted generation"
+        "--fetch",
+        action="store_true",
+        help="compatibility flag: --apply now replays the retained O00764 generation offline",
     )
     args = parser.parse_args(argv)
     if args.fetch and not args.apply:
         parser.error("--fetch requires --apply")
-    directory = args.evidence_dir.resolve()
     try:
-        reference = read_reference()
-        mapping = build_mapping(directory, reference)
-        candidate = propose(mapping, STAGE / "mapping.jsonl", reference)
-        joined = crosswalk(directory, reference, mapping, candidate)
-        if not args.apply:
-            print(json.dumps(joined, indent=2))
-            return 0
-        STAGE.mkdir(parents=True, exist_ok=True)
-        with (STAGE / ".lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            # Install the disposition last. A partial rerun must not retain a success marker.
+        with ExitStack() as stack:
             marker = STAGE / "disposition.json"
-            marker.unlink(missing_ok=True)
+            if args.apply:
+                STAGE.mkdir(parents=True, exist_ok=True)
+                lock = stack.enter_context((STAGE / ".lock").open("a"))
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                # Every applied run invalidates the prior disposition before reading its inputs.
+                marker.unlink(missing_ok=True)
+                preflight_generation(STAGE)
+            directory = args.evidence_dir.resolve()
+            mapping, candidate, joined = _project_crosswalk(directory)
+            if not args.apply:
+                print(json.dumps(joined, indent=2))
+                return 0
             _write(STAGE / "inputs.json", {"evidence_dir": str(directory)})
             _write(STAGE / "mapping.jsonl", mapping)
             _write(STAGE / "candidates.jsonl", candidate)
             _write(STAGE / "crosswalk.json", joined)
-            disposition = resolve(candidate, mapping, fetch_missing=args.fetch)
+            disposition = resolve(candidate, mapping)
+            # The resolver checks its evidence row separately from the staged variant crosswalk.
+            _, _, verified = _project_crosswalk(directory)
+            staged = (STAGE / "crosswalk.json").read_bytes()
+            if staged != _record_bytes(verified):
+                raise ValueError("staged crosswalk differs from replay of the pinned sources")
+            for key in ("candidate_id", "mapping_id", "proposed_evidence_id"):
+                if disposition.get(key) != verified[key]:
+                    raise ValueError(f"disposition {key} differs from the verified crosswalk")
+            if disposition.get("crosswalk_sha256") != hashlib.sha256(staged).hexdigest():
+                raise ValueError("disposition digest differs from the verified crosswalk")
             _write(marker, disposition)
             print(json.dumps(disposition, indent=2))
         return 0

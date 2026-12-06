@@ -1649,7 +1649,11 @@ def _sifts_evidence_source(mapping: dict[str, Any]) -> str:
 
 def _sifts_authoritative_source_release(mapping: dict[str, Any]) -> str | None:
     if _sifts_mapping_family(mapping) == "metalpdb":
-        return _clean_text(mapping.get("metalpdb_release"))
+        from pdxk_metalpdb import site_capture_id
+
+        site = mapping["metalpdb_site"]
+        capture_id = site_capture_id(site.get("artifact", {}).get("sha256"))
+        return capture_id if site.get("capture_id") == capture_id else None
     if _sifts_mapping_family(mapping) == "ecod":
         return _clean_text(mapping.get("ecod_release"))
     return None

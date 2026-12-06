@@ -8,6 +8,9 @@ from validate_uniprot_grounding import build_grounding_evidence, validate_ground
 
 def propose(mapping: dict, mapping_path: Path, reference: dict) -> dict:
     """Build candidate-only evidence and evaluate it with the native semantic validator."""
+    capture_id = grounding._sifts_authoritative_source_release(mapping)
+    if not capture_id:
+        raise ValueError("missing or inconsistent MetalPDB site capture identity")
     residues = sorted(mapping["mapped_residues"], key=lambda row: row["uniprot_position"])
     positions = [row["uniprot_position"] for row in residues]
     occurrence = {
@@ -26,7 +29,7 @@ def propose(mapping: dict, mapping_path: Path, reference: dict) -> dict:
         "source_residue_count": len(residues),
         "mapped_residue_count": len(residues),
         "evidence_source": "MetalPDB",
-        "source_release": mapping["metalpdb_release"],
+        "source_release": capture_id,
     }
     provider_path = grounding._display_path(mapping_path)
     provider_release = grounding._sifts_provider_release(mapping)
