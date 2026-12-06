@@ -281,37 +281,57 @@ def resolve(
     }
 
 
-def _verify_qualified_stage(source_root: Path, receipt_root: Path, disposition: dict) -> None:
-    # Reopen the persisted rows immediately before completing the stage. Bind review
-    # to this resolution, even when another ProteinReference has the same sequence.
+def _verified_resolution_row(stage: Path, disposition: dict) -> dict:
+    (resolved,) = grounding._read_jsonl(stage / "resolved.jsonl")
+    if (
+        resolved.get("candidate_id") != disposition["candidate_id"]
+        or resolved.get("qualification_status") != disposition["qualification_status"]
+        or resolved.get("resolution_digest") != grounding._resolution_digest(resolved)
+        or resolved["resolution_digest"] != disposition["resolution_digest"]
+    ):
+        raise ValueError("persisted resolution differs from the PDXK disposition")
+    return resolved
+
+
+def _verify_qualified_stage(
+    stage: Path, source_root: Path, receipt_root: Path, disposition: dict, resolved: dict
+) -> None:
     fetched = json.loads(_capture_bundle(CAPTURE_DIR)["fetched-protein.jsonl"].raw)
     reference = grounding._staged_reference(fetched)
     expected = _reference_site_evidence(source_root, receipt_root, reference, install=False)
-    (resolved,) = grounding._read_jsonl(STAGE / "resolved.jsonl")
-    reviews = grounding._read_approvals(STAGE / "review.tsv")
-    review = reviews.get(disposition["candidate_id"], {})
     if (
-        len(reviews) != 1
-        or review.get("resolution_digest") != disposition["resolution_digest"]
-        or review.get("qualification_status") != "QUALIFIED"
-        or any(review.get(k) != "" for k in ("decision", "reviewer", "reviewed_at", "review_notes"))
-    ):
-        raise ValueError("review template differs from the unadjudicated qualified resolution")
-    if (
-        grounding._read_jsonl(STAGE / "qualified-proteins.jsonl") != [reference]
-        or grounding._read_jsonl(STAGE / "qualified-evidence.jsonl") != [expected]
+        grounding._read_jsonl(stage / "qualified-proteins.jsonl") != [reference]
+        or grounding._read_jsonl(stage / "qualified-evidence.jsonl") != [expected]
         or resolved.get("grounding_evidence") != expected
         or resolved.get("trait_occurrence", {}).get("source_evidence_id") != expected["evidence_id"]
         or resolved.get("qualification_status") != "QUALIFIED"
-        or resolved.get("candidate_id") != disposition["candidate_id"]
-        or resolved.get("resolution_digest") != grounding._resolution_digest(resolved)
-        or resolved["resolution_digest"] != disposition["resolution_digest"]
         or expected["evidence_id"] != disposition["qualified_evidence_id"]
         or expected["provider_entry_sha256"] != disposition["receipt_sha256"]
     ):
         raise ValueError(
             "persisted qualified staging differs from the verified reference observation"
         )
+
+
+def verified_review_resolution(
+    stage: Path,
+    disposition: dict,
+    *,
+    source_root: Path | None = None,
+    receipt_root: Path | None = None,
+) -> dict:
+    """Read the digest-bound resolution and verify the exact native unadjudicated template."""
+    if (source_root is None) != (receipt_root is None):
+        raise ValueError("supply both private PDXK roots")
+    if source_root is None and disposition.get("qualification_status") == "QUALIFIED":
+        raise ValueError("qualified PDXK review requires both private roots")
+    resolved = _verified_resolution_row(stage, disposition)
+    if source_root is not None:
+        _verify_qualified_stage(stage, source_root, receipt_root, disposition, resolved)
+    expected_review = grounding.render_review_tsv([resolved], interpro={}).encode("utf-8")
+    if (stage / "review.tsv").read_bytes() != expected_review:
+        raise ValueError("review template differs from the unadjudicated PDXK resolution")
+    return resolved
 
 
 def _project_crosswalk(directory: Path) -> tuple[dict, dict, dict]:
@@ -388,8 +408,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError(f"disposition {key} differs from the verified crosswalk")
             if disposition.get("crosswalk_sha256") != hashlib.sha256(staged).hexdigest():
                 raise ValueError("disposition digest differs from the verified crosswalk")
-            if roots:
-                _verify_qualified_stage(**roots, disposition=disposition)
+            verified_review_resolution(STAGE, disposition, **roots)
             _write(marker, disposition)
             print(json.dumps(disposition, indent=2))
         return 0

@@ -3068,3 +3068,164 @@ def test_standalone_pdxk_replay_dereferences_the_exact_occurrence(tmp_path, monk
             "unknown_source_evidence",
         )
     )
+
+
+@pytest.fixture
+def private_report_case(tmp_path):
+    from pdxk_verified_receipt import SOURCE_FILES
+
+    case = tmp_path.resolve()
+    sources = case / "private-sources"
+    receipts = case / "private-receipts"
+    sources.mkdir()
+    receipts.mkdir()
+    for name in SOURCE_FILES:
+        (sources / name).write_bytes(("private fixture " + name).encode())
+    receipt = receipts / ("a" * 64 + ".json")
+    receipt.write_bytes(b"private receipt fixture")
+    trait = case / "trait.yaml"
+    trait.write_text("identifier: example:trait\n")
+    registry = case / "registry.jsonl"
+    evidence = case / "evidence.jsonl"
+    registry.write_text("")
+    evidence.write_text("")
+    args = [
+        str(trait),
+        "--registry",
+        str(registry),
+        "--evidence-registry",
+        str(evidence),
+        "--membership-registry",
+        str(registry),
+        "--pdxk-source-root",
+        str(sources),
+        "--pdxk-receipt-root",
+        str(receipts),
+        "--quiet",
+    ]
+    return case, sources, receipt, args
+
+
+@pytest.mark.parametrize("target", ["source", "receipt"])
+@pytest.mark.parametrize(
+    "alias", ["direct", "symlink", "hardlink", "directory symlink", "case variant"]
+)
+def test_validator_refuses_private_report_alias(private_report_case, target, alias):
+    case, sources, receipt, args = private_report_case
+    original = sources / "4en4_2.json" if target == "source" else receipt
+    original_bytes = original.read_bytes()
+    report = case / "external.tsv"
+    if alias == "direct":
+        report = original
+    elif alias == "symlink":
+        report.symlink_to(original)
+    elif alias == "hardlink":
+        report.hardlink_to(original)
+    elif alias == "directory symlink":
+        report.symlink_to(original.parent, target_is_directory=True)
+        report = report / original.name
+    else:
+        report = original.with_name(original.name.upper())
+        if not report.exists():
+            pytest.skip("case-sensitive filesystem")
+    assert V.main([*args, "--out", str(report), "--fail-on", "never"]) == 2
+    assert original.read_bytes() == original_bytes
+    assert report.samefile(original)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["no matching traits", "allow missing", "missing evidence ledger", "forged evidence ledger"],
+)
+def test_validator_rejects_private_output_before_reading_inputs(
+    private_report_case, monkeypatch, mode
+):
+    case, _, receipt, args = private_report_case
+    if mode in {"no matching traits", "allow missing"}:
+        args[0] = str(case / "absent.yaml")
+        if mode == "allow missing":
+            args.append("--allow-missing")
+    elif mode == "missing evidence ledger":
+        (case / "evidence.jsonl").unlink()
+    else:
+        (case / "evidence.jsonl").write_text('{"provider_entry_sha256":"opaque"}\n')
+    monkeypatch.setattr(
+        V, "iter_yaml_files", lambda roots: pytest.fail("validation began before output preflight")
+    )
+    original = receipt.read_bytes()
+    assert V.main([*args, "--out", str(receipt)]) == 2
+    assert receipt.read_bytes() == original
+
+
+@pytest.mark.parametrize("target", ["source", "receipt"])
+def test_validator_cannot_create_directory_at_missing_reserved_address(private_report_case, target):
+    _, sources, receipt, args = private_report_case
+    reserved = sources / "4EN4.pdb" if target == "source" else receipt
+    reserved.unlink()
+    assert V.main([*args, "--out", str(reserved / "new" / "report.tsv")]) == 2
+    assert not reserved.exists()
+
+
+@pytest.mark.parametrize("target", ["separate", "co-located", "indirect co-located"])
+def test_validator_preserves_independent_private_report_destinations(private_report_case, target):
+    case, _, receipt, args = private_report_case
+    directory = case if target == "separate" else receipt.parent
+    if target == "indirect co-located":
+        directory = case / "receipt-alias"
+        directory.symlink_to(receipt.parent, target_is_directory=True)
+    report = directory / "new" / "report.tsv"
+    original = receipt.read_bytes()
+    assert V.main([*args, "--out", str(report)]) == 0
+    assert report.read_text().startswith("file\ttrait_id\t")
+    assert receipt.read_bytes() == original
+
+
+@pytest.mark.parametrize("alias", ["late hardlink", "late parent symlink"])
+def test_validator_rechecks_private_input_alias_at_report_publication(
+    private_report_case, monkeypatch, alias
+):
+    case, _, receipt, args = private_report_case
+    directory = case / "reports"
+    directory.mkdir()
+    moved = case / "original-report-directory"
+    report = directory / receipt.name
+    original = receipt.read_bytes()
+    write_header = V.csv.DictWriter.writeheader
+
+    def redirect_after_header(writer):
+        result = write_header(writer)
+        if alias == "late hardlink":
+            report.hardlink_to(receipt)
+        else:
+            directory.rename(moved)
+            directory.symlink_to(receipt.parent, target_is_directory=True)
+        return result
+
+    monkeypatch.setattr(V.csv.DictWriter, "writeheader", redirect_after_header)
+    assert V.main([*args, "--out", str(report)]) == 2
+    assert report.samefile(receipt)
+    assert receipt.read_bytes() == original
+    assert not list((moved if moved.exists() else directory).glob(".pdxk-report-*"))
+
+
+@pytest.mark.parametrize("older_resolve", [False, True])
+def test_validator_reports_output_symlink_loops_before_missing_early_exit(
+    private_report_case, monkeypatch, capsys, older_resolve
+):
+    case, _, _, args = private_report_case
+    report, other = case / "loop.tsv", case / "other.tsv"
+    report.symlink_to(other)
+    other.symlink_to(report)
+    if older_resolve:
+        resolve = Path.resolve
+
+        def legacy_resolve(path, *args, **kwargs):
+            if path == report:
+                raise RuntimeError("Symlink loop")
+            return resolve(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", legacy_resolve)
+    args[0] = str(case / "missing.yaml")
+    assert V.main([*args, "--allow-missing", "--out", str(report)]) == 2
+    assert "ERROR:" in capsys.readouterr().err
+    assert report.is_symlink() and other.is_symlink()

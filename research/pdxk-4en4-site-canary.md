@@ -43,8 +43,8 @@ Thr148Met on coordination or disease mechanism would require variant-specific ev
 
 ## Source pins
 
-The six files below were captured on 2026-12-06 UTC and are in the private M5 directory
-`/Users/marcin/agent-work/ProteinTraitsMech/p1-pdxk-20261205/evidence`.
+The six files below were captured on 2026-12-06 UTC and are held in the private M5
+evidence directory.
 The mapping and crosswalk store the GET URLs and byte digests. On an authorized
 machine, request each historical artifact with
 `literature get --id ID --kind artifact --sha256 DIGEST` and place the verified
@@ -70,13 +70,14 @@ connection. [wwPDB legacy coordinate file](https://files.rcsb.org/download/4EN4.
 ## Replay and disposition
 
 From the repository root, set `evidence_dir` to a private directory holding
-all eight named files. Use direct paths with regular files. On the receipt
-worktree the copies are in `.temp/pdxk-native`. The staging command builds a
-digest-named receipt in the specified existing directory. Keep that file and
-the stage private because they contain provider assignments.
+all eight named files. On M5 the two wwPDB files are in the same evidence
+directory as the six other captures. Use direct paths with regular files.
+The staging command builds a digest-named receipt in the specified existing
+directory. Keep the receipt and the stage private because they contain provider
+assignments.
 
 ```sh
-evidence_dir="$PWD/.temp/pdxk-native"
+evidence_dir="${PDXK_EVIDENCE_DIR:?Set the path to the private eight-file directory}"
 receipts="$PWD/.temp/pdxk-receipts"
 mkdir -p -m 700 "$receipts"
 just stage-pdxk-site-canary --evidence-dir "$evidence_dir" --pdxk-receipt-root "$receipts" --apply
@@ -101,13 +102,49 @@ derive from UniProt Consortium data under CC BY 4.0. [Retained generations](../d
 An applied retry acquires the stage lock, invalidates `disposition.json` and
 verifies any installed fetch generation before writing its bound files. At
 completion the stager reconstructs the crosswalk from pinned inputs and checks
-the staged bytes, IDs and digest. Read-only inspection preserves the previous stage.
+the staged bytes, IDs and digest. It also renders the native review TSV from
+the persisted resolution and requires an exact byte match,
+including the header, displayed scientific fields and blank decision fields,
+before writing the disposition. Read-only inspection preserves the previous stage.
 
 `crosswalk.json` binds the disease row and canonical feature to the observed contact.
 `mapping.jsonl` contains both complete shells and the three residue mappings.
 `resolved.jsonl`, `review.tsv` and `disposition.json` record the resolver decision.
 The live request selected one canonical accession and discarded both unrequested isoforms.
 Cold and warm offline replays reproduced every staging file and the receipt byte for byte.
+
+### Reproducing the QA rehearsal
+
+The tracked rehearsal creates a checkout-shaped directory under fresh private
+scratch, runs the normal stage cold and warm, then moves its stage and roots
+aside for standalone validation. Its diagnostic tests operate on disposable
+copies. It records the command exits, source and stage hashes, and receipt
+identifier in `proof.json`. The optional historical comparison runs the
+validator from the reviewed Git object on another set of copies.
+
+```sh
+replay=.temp/pdxk-qa-replay  # must be new
+uv run --extra molecular python scripts/adhoc/rehearse_pdxk_site.py \
+  --evidence-dir "$evidence_dir" --scratch "$replay" \
+  --compare-stage reports/uniprot-grounding/pdxk-site-canary \
+  --reproduce-historical-aliases
+uv run --extra molecular python scripts/adhoc/inspect_pdxk_staging.py \
+  --stage "$replay/checkout/reports/uniprot-grounding/pdxk-site-canary" \
+  --pdxk-source-root "$evidence_dir" --pdxk-receipt-root "$replay/receipts" \
+  --scratch .temp/pdxk-qa-observation
+```
+
+Omit `--compare-stage` on a checkout without a prior completed stage. The
+inspection writes a private, unadjudicated mechanical observation and checks
+the promoter's blank-review dry-run gate. The committed pytest cases exercise
+changes to the review fields and headers, recovery, and diagnostic destination
+aliases independently of that observation.
+
+```sh
+uv run --extra molecular pytest -q \
+  tests/test_stage_pdxk_site_canary.py::test_changed_review_template_blocks_completion_and_recovers \
+  tests/test_validate_uniprot_grounding.py::test_validator_refuses_private_report_alias
+```
 
 ### Standalone verification
 
@@ -128,8 +165,10 @@ uv run --extra molecular python scripts/validate_uniprot_grounding.py \
 
 The expected exit is 0 with zero findings. This checks staging evidence. The
 validator prints `qualified record bindings: NOT CHECKED` for the flat staging
-registry. Removing a required source, changing its bytes or omitting both
-roots produces a receipt finding and exit 1.
+registry. Choose an independent findings path. The validator rejects a diagnostic
+path that aliases a protected source or receipt file, including through a
+symlink or hard link. Removing a required source, changing its bytes or
+omitting both roots produces a receipt finding and exit 1.
 
 ### Reproducing the original proposal hold
 
@@ -179,6 +218,11 @@ SIFTS version fields and UniProt HTTP release retain their native provenance.
 The installed-state regression uses copies of the real target and both InterPro
 records, native sharded evidence and explicit qualified-record bindings. It
 preserves the separate PDB:2CBA carbonic-anhydrase exemplar on the copied target.
+Passing the rehearsal verifies the copied record, source evidence, occurrence
+and binding checks implemented by the standalone validator. For a binding's
+`candidate_id`, that validator checks only that the string is nonempty. The
+promoter separately re-derives the identity during durable replay. The rehearsal
+therefore leaves that identity check open. [Issue #858](https://github.com/CultureBotAI/proteintraitsmech/issues/858)
 
 | Copied O00764 state | Standalone result |
 | --- | --- |
@@ -191,8 +235,11 @@ preserves the separate PDB:2CBA carbonic-anhydrase exemplar on the copied target
 
 The protein registry currently permits one row per accession. A shared
 sequence checksum does not reconcile the two release assertions. The
-grounding helpers reject rebasing this receipt onto 2026_03. Replay the
-copy-only control using the optional native-source environment variable.
+grounding helpers reject rebasing this receipt onto 2026_03. The broader
+same-sequence release conflict for provider-bound references is tracked in
+[issue #821](https://github.com/CultureBotAI/proteintraitsmech/issues/821).
+
+Replay the copy-only control using the optional native-source environment variable.
 
 ```sh
 PDXK_NATIVE_SOURCE_ROOT="$evidence_dir" uv run --extra molecular pytest -q tests/test_pdxk_installed_state.py

@@ -2864,6 +2864,23 @@ def resolve(args: argparse.Namespace) -> int:
     _write_jsonl(args.registry_out, registry_rows)
     _write_jsonl(args.evidence_out, [evidence_by_id[key] for key in sorted(evidence_by_id)])
     _write_jsonl(args.out, resolved)
+    _atomic_text(args.review, render_review_tsv(resolved, interpro=context.interpro))
+    counts = Counter(row["qualification_status"] for row in resolved)
+    print(
+        f"resolved {len(resolved):,} candidate(s): "
+        f"{counts['QUALIFIED']:,} QUALIFIED, {counts['REJECTED']:,} REJECTED"
+    )
+    print(f"WROTE {_display_path(args.out)}")
+    print(f"WROTE {_display_path(args.review)}")
+    print(f"WROTE {_display_path(args.registry_out)} ({len(registry_rows):,} proteins)")
+    print(
+        f"WROTE {_display_path(args.evidence_out)} ({len(evidence_by_id):,} source-evidence rows)"
+    )
+    return 1 if args.fail_on_rejected and counts["REJECTED"] else 0
+
+
+def render_review_tsv(resolved: list[dict], *, interpro: dict) -> str:
+    """Render the native unadjudicated curator template for an ordered batch of resolved rows."""
     review_rows = []
     duf_batch = any(isinstance(row.get("duf_lead_provenance"), dict) for row in resolved)
     for row in resolved:
@@ -2893,13 +2910,12 @@ def resolve(args: argparse.Namespace) -> int:
                 "intervals": _canonical_json(row.get("intervals") or []),
                 "review_flags": ";".join(_review_flags(row)),
                 "reasons": ";".join(row.get("reasons") or []),
-                **(_duf_review_fields(row, context.interpro) if duf_batch else {}),
+                **(_duf_review_fields(row, interpro) if duf_batch else {}),
                 "reviewer": "",
                 "reviewed_at": "",
                 "review_notes": "",
             }
         )
-    lines: list[str] = []
     from io import StringIO
 
     buffer = StringIO(newline="")
@@ -2908,20 +2924,7 @@ def resolve(args: argparse.Namespace) -> int:
     )
     writer.writeheader()
     writer.writerows(review_rows)
-    lines.append(buffer.getvalue())
-    _atomic_text(args.review, "".join(lines))
-    counts = Counter(row["qualification_status"] for row in resolved)
-    print(
-        f"resolved {len(resolved):,} candidate(s): "
-        f"{counts['QUALIFIED']:,} QUALIFIED, {counts['REJECTED']:,} REJECTED"
-    )
-    print(f"WROTE {_display_path(args.out)}")
-    print(f"WROTE {_display_path(args.review)}")
-    print(f"WROTE {_display_path(args.registry_out)} ({len(registry_rows):,} proteins)")
-    print(
-        f"WROTE {_display_path(args.evidence_out)} ({len(evidence_by_id):,} source-evidence rows)"
-    )
-    return 1 if args.fail_on_rejected and counts["REJECTED"] else 0
+    return buffer.getvalue()
 
 
 def _review_columns(duf: bool) -> tuple[str, ...]:

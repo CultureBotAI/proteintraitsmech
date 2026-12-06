@@ -36,11 +36,14 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import re
 import sys
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
+from uuid import uuid4
 
 import yaml
 
@@ -3864,8 +3867,75 @@ def validate_yaml_file(
     )
 
 
-def _write_findings(path: Path, findings: Sequence[Finding]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _pdxk_report_path(path: Path, source_root: Path, receipt_root: Path) -> Path:
+    """Check the destination and its parents without trusting any input ledger."""
+    from ground_uniprot_examples import _physical_path_key
+    from pdxk_verified_receipt import SOURCE_FILES
+
+    try:
+        destination = path.resolve(strict=True)
+    except FileNotFoundError:
+        destination = path.resolve()
+    receipt_name = re.compile(r"[0-9a-f]{64}\.json", re.IGNORECASE)
+    protected = {_physical_path_key(source_root / name) for name in SOURCE_FILES}
+    # Physical identity also finds an external hardlink to a receipt that no row mentions.
+    if receipt_root.exists():
+        protected.update(
+            _physical_path_key(entry)
+            for entry in receipt_root.iterdir()
+            if receipt_name.fullmatch(entry.name)
+        )
+    receipt_directory = _physical_path_key(receipt_root)
+    if _physical_path_key(destination) in {_physical_path_key(source_root), receipt_directory}:
+        raise ValueError(f"--out aliases a private PDXK directory: {path}")
+    for part in (destination, *destination.parents):
+        if _physical_path_key(part) in protected or (
+            receipt_name.fullmatch(part.name)
+            and _physical_path_key(part.parent) == receipt_directory
+        ):
+            raise ValueError(f"--out aliases a protected PDXK source or receipt: {path}")
+    return destination
+
+
+@contextmanager
+def _report_stream(path: Path, pdxk_roots: tuple[Path, Path] | None):
+    if pdxk_roots is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8", newline="") as handle:
+            yield handle
+        return
+
+    destination = _pdxk_report_path(path, *pdxk_roots)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    parent = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        temporary = ".pdxk-report-" + uuid4().hex
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+                yield handle
+            # Recheck after serialization. Rename against the pinned directory, without
+            # following a replaced parent or opening/truncating an existing report inode.
+            if _pdxk_report_path(path, *pdxk_roots) != destination or not os.path.samestat(
+                os.fstat(parent), destination.parent.stat()
+            ):
+                raise ValueError(f"--out destination changed during validation: {path}")
+            os.replace(temporary, destination.name, src_dir_fd=parent, dst_dir_fd=parent)
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(parent)
+
+
+def _write_findings(
+    path: Path,
+    findings: Sequence[Finding],
+    *,
+    pdxk_roots: tuple[Path, Path] | None = None,
+) -> None:
     columns = [
         "file",
         "trait_id",
@@ -3875,7 +3945,7 @@ def _write_findings(path: Path, findings: Sequence[Finding]) -> None:
         "code",
         "message",
     ]
-    with path.open("w", encoding="utf-8", newline="") as handle:
+    with _report_stream(path, pdxk_roots) as handle:
         writer = csv.DictWriter(handle, fieldnames=columns, delimiter="\t", lineterminator="\n")
         writer.writeheader()
         for finding in findings:
@@ -3962,6 +4032,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if (args.pdxk_source_root is None) != (args.pdxk_receipt_root is None):
         parser.error("--pdxk-source-root and --pdxk-receipt-root must be supplied together")
+    pdxk_roots = None
+    if args.pdxk_source_root is not None:
+        pdxk_roots = (args.pdxk_source_root, args.pdxk_receipt_root)
+        try:
+            _pdxk_report_path(args.out, *pdxk_roots)
+        except (ValueError, OSError, RuntimeError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
     binding_explicit = args.qualified_record_bindings is not None
     if not binding_explicit:
         args.qualified_record_bindings = DEFAULT_QUALIFIED_RECORD_BINDINGS
@@ -4113,7 +4191,11 @@ def main(argv: list[str] | None = None) -> int:
             item.message,
         )
     )
-    _write_findings(args.out, findings)
+    try:
+        _write_findings(args.out, findings, pdxk_roots=pdxk_roots)
+    except (ValueError, OSError, RuntimeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
     if not args.quiet:
         by_code: dict[str, int] = {}
