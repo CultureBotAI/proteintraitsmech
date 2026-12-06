@@ -1531,6 +1531,8 @@ def _sifts_provider_release(mapping: dict[str, Any]) -> str | None:
 
 def _sifts_mapping_family(mapping: dict[str, Any]) -> str | None:
     mapping_id = _clean_text(mapping.get("mapping_id")) or ""
+    if mapping_id.startswith("metalpdb-sifts-mapping:"):
+        return "metalpdb"
     if mapping_id.startswith("ecod-sifts:"):
         return "ecod"
     if mapping_id.startswith("biolip-sifts:") or mapping.get(
@@ -1595,6 +1597,13 @@ def _load_sifts_mapping_registry(
             return load_mapping_registry(path)
         except (BioLipSiftsError, OSError) as exc:
             raise GroundingError(f"invalid SIFTS mapping registry: {exc}") from exc
+    if family == "metalpdb":
+        from pdxk_sifts import load_mapping_registry
+
+        try:
+            return load_mapping_registry(path)
+        except (ValueError, OSError) as exc:
+            raise GroundingError(f"invalid SIFTS mapping registry: {exc}") from exc
     raise GroundingError(
         f"invalid SIFTS mapping registry: {path}: unsupported mapping row type"
     )
@@ -1602,7 +1611,7 @@ def _load_sifts_mapping_registry(
 
 def _sifts_mapping_entry_sha256(mapping: dict[str, Any]) -> str:
     family = _sifts_mapping_family(mapping)
-    if family == "ecod":
+    if family in {"ecod", "metalpdb"}:
         from build_ecod_sifts_candidates import mapping_entry_sha256
 
         return mapping_entry_sha256(mapping)
@@ -1615,6 +1624,8 @@ def _sifts_mapping_entry_sha256(mapping: dict[str, Any]) -> str:
 
 def _sifts_expected_mapping_id(mapping: dict[str, Any], entry_sha: str) -> str | None:
     family = _sifts_mapping_family(mapping)
+    if family == "metalpdb":
+        return f"metalpdb-sifts-mapping:{entry_sha}"
     if family == "ecod":
         return f"ecod-sifts:{entry_sha}"
     if family == "biolip":
@@ -1629,12 +1640,20 @@ def _sifts_expected_chain(mapping: dict[str, Any]) -> str | None:
 
 
 def _sifts_evidence_source(mapping: dict[str, Any]) -> str:
+    if _sifts_mapping_family(mapping) == "metalpdb":
+        return "MetalPDB"
     if _sifts_mapping_family(mapping) == "biolip":
         return "BioLiP via PDBe SIFTS"
     return "ECOD via PDBe SIFTS"
 
 
 def _sifts_authoritative_source_release(mapping: dict[str, Any]) -> str | None:
+    if _sifts_mapping_family(mapping) == "metalpdb":
+        from pdxk_metalpdb import site_capture_id
+
+        site = mapping["metalpdb_site"]
+        capture_id = site_capture_id(site.get("artifact", {}).get("sha256"))
+        return capture_id if site.get("capture_id") == capture_id else None
     if _sifts_mapping_family(mapping) == "ecod":
         return _clean_text(mapping.get("ecod_release"))
     return None
@@ -2067,6 +2086,8 @@ def _resolve_occurrence(
                 "structure_id": structure_id,
                 "chain_id": chain_id,
             }
+            if _sifts_mapping_family(mapping) == "metalpdb":
+                flat_projection["metalpdb_site_id"] = mapping["metalpdb_site"]["site_id"]
             for field_name, expected_value in flat_projection.items():
                 if candidate.get(field_name) != expected_value:
                     reasons.append(f"mismatch:sifts_candidate_{field_name}")
@@ -2114,6 +2135,13 @@ def _resolve_occurrence(
                     path=context.sifts_path or Path("."),
                     line=0,
                 )
+                if _sifts_mapping_family(mapping) == "metalpdb":
+                    if candidate.get("proposed_evidence_id") != expected_evidence["evidence_id"]:
+                        reasons.append("mismatch:sifts_proposed_evidence_id")
+                    if candidate.get("staging_validation_findings") != [
+                        finding.code for finding in evidence_findings
+                    ]:
+                        reasons.append("mismatch:sifts_staging_validation_findings")
                 if evidence_findings:
                     reasons.extend(
                         f"invalid:sifts_grounding_evidence:{finding.code}"
@@ -5156,7 +5184,7 @@ def _parser() -> argparse.ArgumentParser:
     resolver.add_argument(
         "--sifts-registry",
         type=Path,
-        help="content-addressed ECOD/PDBe SIFTS mapping provider JSONL",
+        help="content-addressed residue-level PDBe SIFTS mapping provider JSONL",
     )
     resolver.add_argument(
         "--allow-offline-sifts-fixtures",
