@@ -3941,10 +3941,25 @@ def validate_yaml_file(
     )
 
 
-def _public_pdxk_proof_files() -> tuple[Path, ...]:
+def _retained_pdxk_proof_paths() -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """Return the snapshot directories and the exact inputs used by PDXK replay."""
+    import pdxk_registered_approvals
+    from pdxk_fetch_generation import CAPTURE_DIR, OUTPUTS, PLAN
+    from pdxk_fixture_content_gate import PROJECTION
     from pdxk_public_site import PINS_DIR
 
-    return tuple(PINS_DIR / name for name in ("manifest.json", "O00764.json.gz", "resolved.jsonl"))
+    files = (
+        PINS_DIR / "manifest.json",
+        PINS_DIR / "O00764.json.gz",
+        PINS_DIR / "resolved.jsonl",
+        PROJECTION,
+        Path(pdxk_registered_approvals.__file__),
+        *(
+            CAPTURE_DIR / name
+            for name in ("manifest.json", "selector.json", PLAN, *OUTPUTS.values())
+        ),
+    )
+    return (PINS_DIR, CAPTURE_DIR), files
 
 
 def _pdxk_report_path(
@@ -3961,7 +3976,10 @@ def _pdxk_report_path(
         destination = path.resolve(strict=True)
     except FileNotFoundError:
         destination = path.resolve()
-    protected = {_physical_path_key(item) for item in _public_pdxk_proof_files()}
+    snapshots, proof_files = _retained_pdxk_proof_paths()
+    if _physical_path_key(destination) in {_physical_path_key(root) for root in snapshots}:
+        raise ValueError(f"--out aliases a protected PDXK snapshot directory: {path}")
+    protected = {_physical_path_key(item) for item in proof_files}
     protected.update(
         _physical_path_key(item)
         for item in (resolution_ledger, approval_ledger)
@@ -4032,7 +4050,8 @@ def _report_stream(path: Path, pdxk_roots: tuple[Path | None, ...] | None):
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
             opened = os.fstat(descriptor)
             if stat.S_ISREG(opened.st_mode):
-                for proof in _public_pdxk_proof_files():
+                _, proof_files = _retained_pdxk_proof_paths()
+                for proof in proof_files:
                     try:
                         protected = proof.stat()
                     except FileNotFoundError:
