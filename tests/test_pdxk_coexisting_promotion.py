@@ -111,7 +111,8 @@ def test_eligible_pfam_batch_with_registered_native_pdxk(local_sources, monkeypa
         key = (selected["candidate_id"], selected["resolution_digest"])
         registration = {
             "ledger_sha256": hashlib.sha256(review.read_bytes()).hexdigest(),
-            **{k: decision[k] for k in ("reviewer", "reviewed_at", "review_notes")},
+            "row_sha256": ground._value_digest(decision),
+            **{k: decision[k] for k in ("decision", "reviewer", "reviewed_at")},
         }
 
         # Resolve the fourth trait and compare the same Pfam batch against empty
