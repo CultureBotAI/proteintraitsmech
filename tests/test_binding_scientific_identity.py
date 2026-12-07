@@ -132,6 +132,31 @@ def test_every_installed_candidate_replays():
         print(f"{provider} {method} {scope} {count}")
 
 
+@pytest.mark.parametrize(("coordinate", "token"), [("start", "1e309"), ("end", "-1e309")])
+def test_overflowing_panther_interval_reports_one_row_and_continues(tmp_path, coordinate, token):
+    cdd = "ug-evidence:ca35351f3084c4827fc583b5131f23463bac48441b97a1f966b2b0f305999475"
+    panther = _row(BINDINGS, PANTHER)
+    intact = _row(BINDINGS, cdd)
+    projection = panther["content_gate_projection"]
+    overflow = json.loads(token)
+    projection["candidate"]["intervals"][0][coordinate] = overflow
+    panther["content_gate_digest"] = ground._value_digest(projection)
+    # Write a JSON number in exponent notation as received from an external ledger.
+    first = ground._canonical_json(panther).replace(json.dumps(overflow), token)
+    ledger = tmp_path / "bindings.jsonl"
+    ledger.write_text(first + "\n" + ground._canonical_json(intact) + "\n")
+    reference = read_reference()
+    bindings, findings = validator.load_qualified_record_bindings(
+        ledger,
+        {key: _row(EVIDENCE, key) for key in (PANTHER, cdd)},
+        registry={reference["protein_id"]: reference},
+    )
+    assert [(f.file, f.code) for f in findings] == [
+        (f"{ledger}:1", "binding_candidate_identity_mismatch")
+    ]
+    assert bindings[cdd] == intact
+
+
 def test_reused_public_binding_authenticates_original_and_installed_id(tmp_path, monkeypatch):
     native = public.public_reference()
     old = read_reference()

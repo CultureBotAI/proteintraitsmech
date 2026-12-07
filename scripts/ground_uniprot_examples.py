@@ -470,7 +470,7 @@ def _normalise_intervals(value: Any) -> tuple[list[dict[str, int]], list[str]]:
             continue
         try:
             start, end = int(start), int(end)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             reasons.append(f"invalid:interval_{number}_coordinate")
             continue
         out.append({"start": start, "end": end})
