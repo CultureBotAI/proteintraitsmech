@@ -187,9 +187,12 @@ def test_bound_installed_release_combinations(tmp_path, monkeypatch):
         "uniprot_release_mismatch",
     }
     current = validate("combined-new-reference", all_traits, "combined", "new", roots=True)
-    assert [(f["trait_id"], f["code"]) for f in sorted(current, key=lambda f: f["trait_id"])] == [
-        ("CDD:cd01173", "uniprot_release_mismatch"),
-        ("PANTHER:PTHR10534", "uniprot_release_mismatch"),
+    # Moving the old occurrences to the newer registry invalidates each original
+    # release-dependent candidate ID as well as the occurrence's UniProt release.
+    assert sorted((f["trait_id"], f["code"]) for f in current) == [
+        (trait, code)
+        for trait in ("CDD:cd01173", "PANTHER:PTHR10534")
+        for code in ("binding_candidate_identity_mismatch", "uniprot_release_mismatch")
     ]
     mixed = validate("combined-duplicate-reference", all_traits, "combined", "mixed", roots=True)
     assert {f["code"] for f in mixed} == {f["code"] for f in previous} | {"duplicate_registry_key"}

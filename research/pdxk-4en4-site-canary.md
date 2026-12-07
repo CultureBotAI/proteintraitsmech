@@ -299,5 +299,6 @@ mechanical observation with `scientific_review: false`. The untouched
 decision=APPROVED rows`. A fixture decision can exercise the writer only in
 the isolated rehearsal. Production promotion requires the curator's explicit
 decision, reviewer, date and matching original candidate and resolution digest,
-plus specific owner authorization. The site evidence concerns coordination in
-reference PDXK. The effect of p.Thr148Met remains a separate scientific question.
+plus specific owner authorization. The release-reuse binding, ordinary CI approval lookup and production write guard
+are described in the [installed-state verification notes](pdxk-promotion-preflight.md).
+The site evidence concerns coordination in reference PDXK. The effect of p.Thr148Met remains a separate scientific question.

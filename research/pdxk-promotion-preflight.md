@@ -1,0 +1,23 @@
+# PDXK installed-state verification
+
+The [operator notes](pdxk-4en4-site-canary.md) give the acquisition pins, the original selection and the two commands run by hosted CI. The MetalPDB selection remains pending a curator decision. The independently sourced UniProt Thr148 feature is a bounded reproducibility control for #655.
+
+| PDXK identity | Native MetalPDB | Open control |
+| --- | --- | --- |
+| Complete original resolved.jsonl SHA-256 | `12c850a59411a05c91a20487f7badfd577f07a3de259dca14bc0d56d45d98732` | `ac362573a2e7fd401581441bf483b600dfe7ac8bbf84b2e9fb212736e784e3f2` |
+| Original 2026_04 candidate | `ug-aed514e8cff83b21f487b56727db14064f36ed016c0380967736bd56716fd49f` | `ug-7ccfd2dbbae139eda1559468cd5c7b2ef7ee9c1f35de466d635e321c015ca51c` |
+| Effective candidate with installed 2026_03 reference | `ug-742b8c46789a1e9fa610ff4e9d3560d0ad2afb2b66cb64d8a8c43d119dcf5896` | `ug-809a9f72011f0d79ecf2196054cca69de8133396113bd01829030e7fe917b2ba` |
+
+## What an installed binding proves
+
+The standalone validator and promoter reconstruct the installed scientific identity from the protein and occurrence registries. They compare both the top-level candidate ID and the complete projected candidate using canonical JSON, including numeric types. The PANTHER controls change an interval or change `sequence_length` from `312` to `312.0`, then regenerate the affected digests. The audit over the 24,026 existing bindings reconciles the historical InterPro whole-protein rows with their provider-entry interval digests. This verifies internal identity consistency. Those rows contain no independent ledger of earlier curator decisions. [Identity and tampering regressions](../tests/test_binding_scientific_identity.py)
+
+For the PDXK release pair, a version 2 binding also retains the original selected candidate, resolution digest and approved review. The complete original scientific review row must match the native renderer, with only the actual decision, reviewer, date and notes supplied. Future authorization can register the independently verified full TSV digest and reviewer fields against the selected candidate and resolution. The real register is empty. [Review verification](../scripts/qualifying_resolution.py)
+
+When the exact native occurrence appears in the durable registry, routine `validate-strict` obtains the eight pinned inputs through the single-unit anonymous fetcher. It uses the authenticated pre-installation YAML to reproduce the original selection, removes staging and reconstructs the separately registered approval TSV in temporary storage. It invokes the ordinary validator with the source, receipt, selected ledger and approval proof. An unavailable source, changed digest or absent approval fails the installed check. The ranking reader accepts the same verified inputs. Other data continue through the usual validator. [Workflow](../.github/workflows/validate-strict.yaml) · [Transient replay](../scripts/adhoc/check_pdxk_live.py)
+
+## Promotion boundary
+
+The unedited native review TSV stops `promote` before any writes. A future approved dry run uses the ordinary promoter with the original resolution, matching approval TSV and independent approval SHA-256, staged evidence and protein registry, and both native replay roots. The normal content gates apply. The disposable test exercises that dry run from a Git-marked copy without the fixture flag, followed by an explicitly isolated apply and repeat apply. It compares the complete durable file image across the repeat and validates all three bindings after removing staging. The fixture reviewer is labeled `AUTOMATED TEST FIXTURE ONLY`. An actual project write remains gated on source rights and an owner decision. [Native transaction and post-install CI test](../tests/test_pdxk_installed_preflight.py)
+
+CERM documents programmatic access by site code and requests citation of Andreini et al. (2013) and Putignano et al. (2018). These access and citation provisions do not establish a grant to redistribute CERM-specific assignments. The retained 889-byte UniProt HTTP capture contains public response headers and has been checked for user identifiers and secrets. The CORS fields list permitted header names. The archived response date and release accompany the original digest. Attribution and measurements for the separate open control are recorded with its public inputs. [CERM API](https://metalpdb.cerm.unifi.it/api_help) · [CERM citation request](https://metalpdb.cerm.unifi.it/) · [Open-source provenance and licenses](../data/grounding_snapshots/pdxk-4en4/public-thr148/README.md)

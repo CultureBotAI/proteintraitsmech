@@ -91,15 +91,28 @@ def catalog(root):
     return result
 
 
-def qualified_snapshot(root, traits=None):
+def qualified_snapshot(
+    root, traits=None, *, pdxk_source_root=None, pdxk_receipt_root=None,
+    binding_resolution_ledger=None, binding_approval_ledger=None, binding_approval_sha256=None,
+):
     """Use the native validators, including current YAML hashes and receipts."""
+    if (pdxk_source_root is None) != (pdxk_receipt_root is None):
+        raise ValueError("PDXK source and receipt roots must be supplied together")
+    if (binding_approval_ledger is None) != (binding_approval_sha256 is None):
+        raise ValueError("the approval ledger and its trusted digest must be supplied together")
+    replay = dict(pdxk_source_root=pdxk_source_root, pdxk_receipt_root=pdxk_receipt_root,
+                  binding_resolution_ledger=binding_resolution_ledger)
     grounding = root / "data/grounding"
     proteins, errors = validator.load_registry(grounding / "protein_registry.jsonl")
-    evidence, more = validator.load_evidence_registry(grounding / "occurrence_evidence.jsonl.d")
+    evidence, more = validator.load_evidence_registry(
+        grounding / "occurrence_evidence.jsonl.d", registry=proteins, **replay
+    )
     errors.extend(more)
     bindings, more = validator.load_qualified_record_bindings(
         grounding / "qualified_record_bindings.jsonl.d", evidence,
-        repo_root=root, traits_root=root / "data/traits",
+        registry=proteins, repo_root=root, traits_root=root / "data/traits",
+        binding_resolution_ledger=binding_resolution_ledger,
+        binding_approval_ledger=binding_approval_ledger, binding_approval_sha256=binding_approval_sha256,
     )
     errors.extend(more)
     if errors:
@@ -141,7 +154,7 @@ def qualified_snapshot(root, traits=None):
             raise ValueError(f"unqualified or mismatched sequence: {eid}")
         findings = validator._validate_occurrence(
             occurrence, record=record, example=example, reference=reference,
-            evidence_registry=evidence, hierarchy_index=hierarchy,
+            evidence_registry=evidence, hierarchy_index=hierarchy, **replay,
             file=str(path), example_index=0, occurrence_index=0,
         )
         findings.extend(validator._validate_qualified_example(
@@ -281,6 +294,7 @@ def build_index(proteins, occurrences, traits, candidates=(), domains=None,
 
 def parser():
     ap = argparse.ArgumentParser(description=__doc__)
+    validator.add_pdxk_replay_arguments(ap)
     ap.add_argument("--root", type=Path, default=ROOT)
     ap.add_argument("--candidates", type=Path, help="Optional immutable candidate JSONL; never counted as qualified")
     ap.add_argument("--taxon-domains", type=Path, help="JSON NCBITaxon-to-domain map derived from verified lineage; unmapped taxa stay unknown")
@@ -293,7 +307,11 @@ def generate(args):
     print("Reading trait catalog", file=sys.stderr)
     traits = catalog(args.root)
     print(f"Validating grounding snapshot against {len(traits)} traits", file=sys.stderr)
-    proteins, occurrences, pins = qualified_snapshot(args.root, traits)
+    proteins, occurrences, pins = qualified_snapshot(
+        args.root, traits, pdxk_source_root=args.pdxk_source_root, pdxk_receipt_root=args.pdxk_receipt_root,
+        binding_resolution_ledger=args.binding_resolution_ledger,
+        binding_approval_ledger=args.binding_approval_ledger, binding_approval_sha256=args.binding_approval_sha256,
+    )
     print(f"Indexing {len(occurrences)} receipt-backed occurrences", file=sys.stderr)
     candidates = read_rows(args.candidates) if args.candidates else []
     domains = json.loads(args.taxon_domains.read_text()) if args.taxon_domains else {}

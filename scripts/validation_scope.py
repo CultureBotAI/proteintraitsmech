@@ -32,6 +32,22 @@ FULL_VALIDATION_PATHS = frozenset(
         "scripts/validate_uniprot_grounding.py",
         # The grounding validator reads the durable registries through it (#801).
         "scripts/grounding_registry_layout.py",
+        "scripts/adhoc/check_pdxk_live.py",
+        "scripts/adhoc/pdxk_installed_preflight.py",
+        "scripts/fetch_pdxk_native_receipts.py",
+        "scripts/pdxk_reference_reuse.py",
+        "scripts/pdxk_public_site.py",
+        "scripts/pdxk_verified_receipt.py",
+        "scripts/pdxk_variant.py",
+        "scripts/pdxk_sifts.py",
+        "scripts/pdxk_metalpdb.py",
+        "scripts/pdxk_candidate.py",
+        "scripts/pdxk_fetch_generation.py",
+        "scripts/pdxk_fixture_promotion.py",
+        "scripts/pdxk_fixture_content_gate.py",
+        "scripts/stage_pdxk_site_canary.py",
+        "scripts/qualifying_resolution.py",
+        "scripts/ground_uniprot_examples.py",
         # The grounding validator imports its UniProt fact method and evidence policy
         # from here (#977).
         "scripts/uniprot_membership_snapshot.py",
@@ -53,7 +69,7 @@ FULL_VALIDATION_PATHS = frozenset(
 # that puts the schema above -- so it forces a full run. The workflow spells each
 # of these as ``<prefix>**``; tests/test_validation_scope.py holds the two
 # spellings to each other so neither can drift alone.
-FULL_VALIDATION_PREFIXES = frozenset({"data/grounding/"})
+FULL_VALIDATION_PREFIXES = frozenset({"data/grounding/", "data/grounding_snapshots/pdxk-4en4/"})
 
 TRIGGER_GLOB_SUFFIX = "**"
 

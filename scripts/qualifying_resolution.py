@@ -1,0 +1,190 @@
+"""Authenticate the two original, unadjudicated PDXK resolver generations (#858)."""
+
+import csv
+import hashlib
+import io
+import json
+from pathlib import Path
+
+
+# These are complete native resolved.jsonl images, each containing one 2026_04 row.
+# Neither a binding's claimed digest nor the file name establishes this trust anchor.
+RESOLUTION_SHA256 = frozenset(
+    {
+        "12c850a59411a05c91a20487f7badfd577f07a3de259dca14bc0d56d45d98732",
+        "ac362573a2e7fd401581441bf483b600dfe7ac8bbf84b2e9fb212736e784e3f2",
+    }
+)
+
+
+BINDING_V1_FIELDS = frozenset(
+    {
+        "schema_version",
+        "evidence_id",
+        "candidate_id",
+        "trait_id",
+        "record_path",
+        "record_sha256",
+        "content_gate_projection",
+        "content_gate_digest",
+    }
+)
+SELECTED_FIELDS = frozenset(
+    {"selected_candidate_id", "selected_resolution_digest", "selected_approval"}
+)
+
+# Only an independently authorized decision may add an entry here. Keys are
+# (selected candidate ID, original resolution digest). Values contain the verified
+# full TSV SHA-256, reviewer, reviewed_at, and review_notes. Both real rows are pending.
+REGISTERED_APPROVALS: dict[tuple[str, str], dict[str, str]] = {}
+
+
+def selected_approval_receipt(path: Path | None, sha256: str | None, selected: dict) -> dict:
+    """Verify the original approved reviewer TSV against a separately supplied trust anchor."""
+    from ground_uniprot_examples import _REVIEW_COLUMNS, _value_digest, render_review_tsv
+    from pdxk_fixture_promotion import verify_review
+
+    candidate = selected["candidate_id"]
+    registration = REGISTERED_APPROVALS.get((candidate, selected["resolution_digest"]))
+    if registration is not None:
+        sha256 = registration["ledger_sha256"]
+        fields = {key: registration[key] for key in ("reviewer", "reviewed_at", "review_notes")}
+        approval = dict(fields, decision="APPROVED")
+        raw = render_review_tsv([selected], interpro={}, approvals={candidate: approval}).encode()
+    elif path is not None and sha256 is not None:
+        raw = path.read_bytes()
+    else:
+        raise ValueError(
+            "original selected PDXK approval requires an independently pinned approved ledger"
+        )
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise ValueError("selected approval ledger SHA-256 does not match its independent pin")
+    try:
+        rows = list(
+            csv.DictReader(
+                io.StringIO(raw.decode("utf-8"), newline=""), delimiter="\t", strict=True
+            )
+        )
+    except csv.Error as exc:
+        raise ValueError(f"invalid selected approval TSV: {exc}") from exc
+    if len(rows) != 1:
+        raise ValueError("selected PDXK approval requires exactly one original review row")
+    (row,) = rows
+    if set(row) != set(_REVIEW_COLUMNS) or any(value is None for value in row.values()):
+        raise ValueError("selected approval ledger lacks the complete native review row")
+    verify_review(selected, row, raw)
+    return {"ledger_sha256": sha256, "row_sha256": _value_digest(row), "row": row}
+
+
+def binding_fields(version):
+    return BINDING_V1_FIELDS | SELECTED_FIELDS if version == 2 else BINDING_V1_FIELDS
+
+
+def verify_selected_resolution_ledger(
+    path: Path | None, *, evidence: dict, native_reference: dict
+) -> dict:
+    """Return the exact selected resolution, without implying curator approval."""
+    from ground_uniprot_examples import (
+        _canonical_json,
+        _resolution_digest,
+        _value_digest,
+        derive_candidate_id,
+    )
+
+    if path is None:
+        from pdxk_public_site import PROVIDER_SOURCE
+
+        if evidence.get("provider_source") != PROVIDER_SOURCE:
+            raise ValueError(
+                "release reuse requires the independently pinned original resolution ledger"
+            )
+        path = Path(__file__).resolve().parents[1] / Path(PROVIDER_SOURCE).with_name(
+            "resolved.jsonl"
+        )
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() not in RESOLUTION_SHA256:
+        raise ValueError("original resolution ledger SHA-256 does not match a trusted generation")
+    row = json.loads(raw)
+    if (
+        row["qualification_status"] != "QUALIFIED"
+        or row["reasons"]
+        or row["candidate_id"] != derive_candidate_id(row)
+        or row["resolution_digest"] != _resolution_digest(row)
+        or row["protein_reference_sha256"] != _value_digest(native_reference)
+        or row["uniprot_release"] != native_reference["uniprot_release"]
+        or row["protein_id"] != native_reference["protein_id"]
+        or _canonical_json(row["grounding_evidence"]) != _canonical_json(evidence)
+        or row["trait_occurrence"]["source_evidence_id"] != evidence["evidence_id"]
+    ):
+        raise ValueError(
+            "original resolution ledger disagrees with the native reference or evidence"
+        )
+    return row
+
+
+def pdxk_binding_coordinates(
+    binding, evidence, reference, *, ledger, approval_ledger, approval_sha256
+):
+    """Recover original producer coordinates without relying on a binding projection."""
+    from ground_uniprot_examples import _compress_positions
+    from pdxk_reference_reuse import check_reference, is_public_claim, native_reference_for
+    from pdxk_verified_receipt import PROVIDER_SOURCE_PREFIX
+
+    public = is_public_claim(evidence)
+    private = str(evidence.get("provider_source") or "").startswith(PROVIDER_SOURCE_PREFIX)
+    reused = binding.get("schema_version") == 2
+    if not (public or private):
+        if reused:
+            raise ValueError("unsupported release-reuse binding")
+        return None
+    native = native_reference_for(evidence)
+    check_reference(native, reference)
+    if (native != reference) != reused:
+        raise ValueError("PDXK binding version must distinguish original and reused references")
+    intervals = _compress_positions(evidence["residue_positions"])
+    if reused:
+        row = verify_selected_resolution_ledger(
+            None if public else ledger, evidence=evidence, native_reference=native
+        )
+        if (
+            row["candidate_id"] != binding.get("selected_candidate_id")
+            or row["resolution_digest"] != binding.get("selected_resolution_digest")
+            or row["intervals"] != intervals
+        ):
+            raise ValueError(
+                "binding disagrees with the independently verified selected resolution"
+            )
+        receipt = selected_approval_receipt(approval_ledger, approval_sha256, row)
+        if receipt != binding.get("selected_approval"):
+            raise ValueError(
+                "binding differs from the independently authenticated selected approval row"
+            )
+        return intervals, row.get("sifts_mapping_id")
+
+    if public:
+        from pdxk_public_site import verify_public_evidence
+
+        verify_public_evidence(evidence, native)
+        return intervals, None
+    # The native SIFTS producer ID includes its original 2026_03 anchor. The later
+    # portable evidence omits that mapping ID. Bind this exact known pair to the
+    # actual original 2026_04 resolver generation (first SHA-256 pin above).
+    from pdxk_fetch_generation import CAPTURE_DIR, PLAN, _capture_bundle
+    from validate_uniprot_grounding import compute_evidence_id
+
+    (target,) = json.loads(_capture_bundle(CAPTURE_DIR)[PLAN].raw)["target_rows"]
+    if (
+        evidence.get("evidence_id")
+        != "ug-evidence:72fba8beed277bd3df48073abb42ede3b6c92f568f937cce29622961967af456"
+        or compute_evidence_id(evidence) != evidence["evidence_id"]
+        or target["candidate_ids"] != [binding.get("candidate_id")]
+        or target["protein_id"] != evidence["protein_id"]
+        or target["trait_ids"] != [evidence["trait_id"]]
+        or target["expected_sequence_sha256"] != evidence["sequence_sha256"]
+        or target["expected_sequence_release"] != reference["uniprot_release"]
+    ):
+        raise ValueError("unknown native PDXK evidence for original producer mapping")
+    return (
+        intervals,
+        "metalpdb-sifts-mapping:479ad2cfd48524962c636fa8f499e933e938bb4c7f3ebbfa7fc4b5d77c789a66",
+    )
