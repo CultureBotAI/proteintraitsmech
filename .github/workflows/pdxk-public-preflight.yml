@@ -2,6 +2,8 @@ name: PDXK public preflight
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main, feat/pdxk-public-preflight]
   pull_request:
     paths:
       - ".github/workflows/pdxk-public-preflight.yml"
@@ -21,7 +23,8 @@ permissions:
   contents: read
 
 jobs:
-  pdxk:
+  offline:
+    name: Offline Thr148 control
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -51,5 +54,39 @@ jobs:
       - run: uv sync --locked --extra molecular
       - name: Rehearse the independently sourced reference site offline
         run: .venv/bin/python -B scripts/adhoc/pdxk_installed_preflight.py --scratch "$RUNNER_TEMP/open-pdxk"
+
+  native:
+    name: Original native PDXK selection
+    if: >-
+      github.repository == 'CultureBotAI/proteintraitsmech' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/pdxk-public-preflight')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /pyproject.toml
+            /uv.lock
+            /.python-version
+            /README.md
+            /src/
+            /scripts/
+            /data/grounding_snapshots/pdxk-4en4/site-capture-uniprot-2026_04/
+            /data/grounding_snapshots/pdxk-4en4/public-thr148/
+            /data/grounding/protein_registry.jsonl
+            /data/grounding/*jsonl.d/10.jsonl
+            /data/grounding/*jsonl.d/ca.jsonl
+            /data/traits/structure/metal_site/metal-binding-site.yaml
+            /data/traits/sequence/family/panther/pyridoxal-kinase-pthr10534.yaml
+            /data/traits/sequence/domain/cdd/pyridoxal-kinase-plays-a-key-role-in-the-synthesis-of-the-active-coenz-cd01173.yaml
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+          enable-cache: false
+      - run: uv sync --locked --extra molecular
       - name: Verify the original selected unit against anonymous pinned responses
         run: .venv/bin/python -B scripts/adhoc/check_pdxk_live.py

@@ -240,9 +240,10 @@ selections. [Broader provider release question, #821](https://github.com/Culture
 
 ### Run the two CI checks
 
-In the pull request's checks, open **PDXK public preflight** and inspect both
-steps for the commit under review. The same workflow supports manual dispatch
-when available from GitHub Actions. To run its two commands from the repository
+The **PDXK public preflight** workflow runs its offline control on pull requests.
+The **Original native PDXK selection** job runs on an upstream push or manual
+dispatch at `main` or `feat/pdxk-public-preflight`. Inspect the push or dispatch
+run for the exact reviewed commit to see the native result. To run its two commands from the repository
 root after `uv sync --locked --extra molecular`, set `RUNNER_TEMP` to a private,
 existing absolute directory outside the checkout. Use a fresh `open-pdxk`
 subdirectory for each offline rehearsal.

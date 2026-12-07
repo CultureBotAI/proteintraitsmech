@@ -47,6 +47,7 @@ FULL_VALIDATION_PATHS = frozenset(
         "scripts/pdxk_fixture_content_gate.py",
         "scripts/stage_pdxk_site_canary.py",
         "scripts/qualifying_resolution.py",
+        "scripts/pdxk_registered_approvals.py",
         "scripts/ground_uniprot_examples.py",
         # The grounding validator imports its UniProt fact method and evidence policy
         # from here (#977).

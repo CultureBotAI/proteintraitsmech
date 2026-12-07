@@ -46,6 +46,8 @@ def test_workflow_fetches_only_for_original_installed_evidence(tmp_path):
 
 
 def test_unavailable_fetch_discards_all_transient_work(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("CI", raising=False)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setattr(live, "prepare_sparse", lambda path: path.mkdir())
     monkeypatch.setattr(live, "restore_selected_target", lambda path: None)
@@ -89,3 +91,58 @@ def test_installed_mode_validates_after_stage_removed(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", validate)
     assert live.validate_installed(tmp_path, stage, *roots, []) == 1
+
+
+@pytest.mark.parametrize(
+    "repository,event,ref,permitted",
+    [
+        ("CultureBotAI/proteintraitsmech", "push", "refs/heads/feat/pdxk-public-preflight", True),
+        ("CultureBotAI/proteintraitsmech", "workflow_dispatch", "refs/heads/main", True),
+        ("CultureBotAI/proteintraitsmech", "pull_request", "refs/pull/42/merge", False),
+        ("CultureBotAI/proteintraitsmech", "pull_request_target", "refs/heads/main", False),
+        ("another/proteintraitsmech", "push", "refs/heads/main", False),
+        ("CultureBotAI/proteintraitsmech", "workflow_dispatch", "refs/heads/unreviewed", False),
+        (
+            "CultureBotAI/proteintraitsmech",
+            "merge_group",
+            "refs/heads/gh-readonly-queue/main",
+            False,
+        ),
+    ],
+)
+def test_hosted_native_policy_and_fail_closed_installed_gate(
+    monkeypatch, repository, event, ref, permitted
+):
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.setenv("GITHUB_REF", ref)
+    monkeypatch.setenv("GITHUB_REPOSITORY", repository)
+    assert live.trusted_native_execution() is permitted
+    if not permitted:
+        monkeypatch.delenv("RUNNER_TEMP", raising=False)
+        monkeypatch.setattr(live, "native_installed", lambda repo: True)
+        assert live.main([live.VALIDATOR]) == 1
+        assert live.main([]) == 1
+
+
+def test_workflow_places_native_fetch_only_in_trusted_ref_job():
+    import yaml
+
+    workflow = yaml.safe_load((ROOT / ".github/workflows/pdxk-public-preflight.yml").read_text())
+    events = workflow.get("on", workflow.get(True))
+    assert set(events["push"]["branches"]) == {"main", "feat/pdxk-public-preflight"}
+    assert "pull_request" in events and "pull_request_target" not in events
+    jobs = workflow["jobs"]
+    assert not any("check_pdxk_live.py" in s.get("run", "") for s in jobs["offline"]["steps"])
+    native = jobs["native"]
+    assert "github.repository == 'CultureBotAI/proteintraitsmech'" in native["if"]
+    assert (
+        "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')" in native["if"]
+    )
+    assert (
+        "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/pdxk-public-preflight')"
+        in native["if"]
+    )
+    assert any("check_pdxk_live.py" in s.get("run", "") for s in native["steps"])
+    assert all("upload-artifact" not in s.get("uses", "") for s in native["steps"])

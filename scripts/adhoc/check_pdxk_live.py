@@ -144,6 +144,21 @@ def validate_installed(area, stage, sources, receipts, args):
     ).returncode
 
 
+def trusted_native_execution():
+    """A hosted live read requires the upstream reviewed branch or the default branch."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return not os.environ.get("CI")
+    return (
+        os.environ.get("GITHUB_REPOSITORY", "").lower() == "culturebotai/proteintraitsmech"
+        and os.environ.get("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}
+        and os.environ.get("GITHUB_REF")
+        in {
+            "refs/heads/main",
+            "refs/heads/feat/pdxk-public-preflight",
+        }
+    )
+
+
 def main(argv):
     if argv:
         args = validator_args(argv, REPO)
@@ -152,6 +167,8 @@ def main(argv):
             return subprocess.run(
                 [sys.executable, "-B", VALIDATOR, *args], env=env, cwd=REPO
             ).returncode
+    if not trusted_native_execution():
+        return 1
     parent = Path(os.environ["RUNNER_TEMP"])
     if not parent.is_absolute() or not parent.is_dir() or parent.resolve().is_relative_to(REPO):
         raise ValueError("expected temporary storage outside the checkout")
