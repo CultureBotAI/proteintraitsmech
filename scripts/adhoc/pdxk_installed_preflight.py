@@ -63,6 +63,14 @@ PROVIDER_ENV = (
 )
 APPROVAL_ENV = ("PDXK_VERIFIED_APPROVAL_LEDGER", "PDXK_VERIFIED_APPROVAL_SHA256")
 REPLAY_ENV = (*PROVIDER_ENV, *APPROVAL_ENV)
+GOVERNANCE = Path("scripts/pdxk_registered_approvals.py")
+EMPTY_FIXTURE_GOVERNANCE = b'"""Disposable test checkout: no owner decisions are installed."""\nREGISTERED_APPROVALS = {}\n'
+# These pins attest solely to the generated, clearly labeled QA TSVs. Neither
+# is an owner registration or an approval for installing the original selection.
+FIXTURE_APPROVAL_SHA256 = {
+    "public": "129c0b78d94edc6e331f7d338d5d45ccca339438441f2e66b522cbb06801f0a0",
+    "native": "db419877dcd0883bd3fd4105cd6338667d2f23dd5e33afa9fff5d1cf64a47145",
+}
 REVIEW_GATE = "approval TSV contains no decision=APPROVED rows"
 
 
@@ -118,8 +126,12 @@ def prepare_sparse(checkout: Path) -> None:
     checkout.mkdir(parents=True, exist_ok=True)
     _require(not any(checkout.iterdir()), "sparse checkout must be empty")
     (checkout / "scripts").mkdir()
+    # Governance belongs to the real checkout. Future owner decisions must never
+    # participate in this generated test review, even for the same selected row.
     for src in (REPO / "scripts").glob("*.py"):
-        shutil.copyfile(src, checkout / "scripts" / src.name)
+        if src.name != GOVERNANCE.name:
+            shutil.copyfile(src, checkout / "scripts" / src.name)
+    (checkout / GOVERNANCE).write_bytes(EMPTY_FIXTURE_GOVERNANCE)
     for directory in (
         Path(PROVIDER_SOURCE).parent,
         Path("data/grounding_snapshots/pdxk-4en4/site-capture-uniprot-2026_04"),
@@ -267,7 +279,10 @@ def _fixture_review(review, destination):
         writer = csv.DictWriter(out, fieldnames=list(review), delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerow(row)
-    return hashlib.sha256(destination.read_bytes()).hexdigest()
+    return {
+        "ledger_sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+        "row_sha256": ground._value_digest(row),
+    }
 
 
 def _run(checkout, stage, *, source_root, receipt_root, promoter_fixture):
@@ -337,10 +352,17 @@ def _run(checkout, stage, *, source_root, receipt_root, promoter_fixture):
     )
     original_review = (stage / "review.tsv").read_bytes()
     fixture_tsv = report_dir / "automated-test-fixture-approval.tsv"
-    from qualifying_resolution import selected_approval_receipt
-
-    approval_sha = _fixture_review(review, fixture_tsv)
-    approved = selected_approval_receipt(fixture_tsv, approval_sha, selected)
+    governance = checkout / GOVERNANCE
+    _require(
+        not governance.is_symlink() and governance.read_bytes() == EMPTY_FIXTURE_GOVERNANCE,
+        "fixture approval requires a disposable copy without registered owner decisions",
+    )
+    approved = _fixture_review(review, fixture_tsv)
+    approval_sha = FIXTURE_APPROVAL_SHA256["public" if source_root is None else "native"]
+    _require(
+        approved["ledger_sha256"] == approval_sha,
+        "marked fixture review differs from its pinned TSV",
+    )
     replay.update(dict(zip(APPROVAL_ENV, (str(fixture_tsv), approval_sha), strict=True)))
     old_evidence = _old_rows(EVIDENCE)
     old_bindings = _old_rows(BINDINGS)
@@ -419,6 +441,8 @@ def _run(checkout, stage, *, source_root, receipt_root, promoter_fixture):
             stage / "resolved.jsonl",
             "--approved",
             fixture_tsv,
+            "--approved-sha256",
+            approval_sha,
             "--protein-registry",
             stage / "qualified-proteins.jsonl",
             "--evidence-registry",
@@ -584,21 +608,21 @@ def _run(checkout, stage, *, source_root, receipt_root, promoter_fixture):
             restored.returncode == 0 and "semantic findings: 0" in restored.stderr,
             "restored independent replay inputs failed",
         )
-        from rank_cooccurring_trait_proteins import qualified_snapshot
-
-        proteins, occurrences, _ = qualified_snapshot(
-            checkout,
-            pdxk_source_root=source_root,
-            pdxk_receipt_root=replay_receipts,
-            binding_resolution_ledger=ledger,
-            binding_approval_ledger=fixture_tsv,
-            binding_approval_sha256=approval_sha,
-        )
+        # Use the installed ranker process, including this checkout's independent
+        # governance. Nothing in the caller's production registration table can
+        # authorize, replace or conflict with a rehearsal's synthetic approval.
+        rank = _cli(checkout, "rank_cooccurring_trait_proteins.py", [], replay=replay)
+        _require(rank.returncode == 0, "rank could not validate the installed fixture")
+        ranked = json.loads(rank.stdout)
+        (protein,) = ranked["track_a"]
+        evidence_rows = {row["evidence_id"]: row for row in [evidence, *old_evidence]}
+        expected_sha = hashlib.sha256(ground._registry_text(evidence_rows).encode()).hexdigest()
         _require(
-            set(proteins) == {PROTEIN}
-            and len(occurrences) == 3
-            and {r["source_evidence_id"] for r in occurrences}
-            == {evidence["evidence_id"], *EXISTING.values()},
+            protein["protein_id"] == PROTEIN
+            and protein["n_whole_protein_traits"] == 1
+            and {row["source_evidence_id"] for row in protein["localized_occurrences"]}
+            == {eid for eid, row in evidence_rows.items() if row["scope"] == "LOCALIZED"}
+            and ranked["input_pins"]["occurrence_evidence_logical_sha256"] == expected_sha,
             "rank did not replay the three installed evidence identities",
         )
     _require((checkout / REGISTRY).read_bytes() == old_registry_bytes, "old registry bytes changed")

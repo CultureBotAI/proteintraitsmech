@@ -105,32 +105,15 @@ def stage_original(area):
     return checkout, stage, sources, receipts
 
 
-def materialize_registered_review(area, ledger):
-    """Reconstruct an independently registered future decision, without publishing its TSV."""
-    from ground_uniprot_examples import render_review_tsv
-    from qualifying_resolution import selected_approval_receipt
-
-    selected = json.loads(ledger.read_bytes())
-    receipt = selected_approval_receipt(None, None, selected)
-    approval = area / "verified-approval.tsv"
-    approval.write_bytes(
-        render_review_tsv(
-            [selected], interpro={}, approvals={selected["candidate_id"]: receipt["row"]}
-        ).encode()
-    )
-    return approval, receipt["ledger_sha256"]
-
-
 def validate_installed(area, stage, sources, receipts, args):
     # Keep only the original resolved generation and the independently rebuilt
     # provider receipt. The ordinary installed validator cannot consult the stage.
     ledger = area / "selected-resolution.jsonl"
     (stage / "resolved.jsonl").rename(ledger)
     shutil.rmtree(stage)
-    approval, approval_digest = materialize_registered_review(area, ledger)
+    # The child uses its independently governed approval register.
+    # A hosted provider fetch cannot create a reviewer decision.
     replay = {
-        "PDXK_VERIFIED_APPROVAL_LEDGER": str(approval),
-        "PDXK_VERIFIED_APPROVAL_SHA256": approval_digest,
         "PDXK_VERIFIED_SOURCE_ROOT": str(sources),
         "PDXK_VERIFIED_RECEIPT_ROOT": str(receipts),
         "PDXK_VERIFIED_RESOLUTION_LEDGER": str(ledger),

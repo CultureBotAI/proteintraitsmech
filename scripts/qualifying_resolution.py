@@ -1,21 +1,20 @@
 """Authenticate the two original, unadjudicated PDXK resolver generations (#858)."""
 
 import csv
+from datetime import date
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
+
+from pdxk_registered_approvals import REGISTERED_APPROVALS
 
 
 # These are complete native resolved.jsonl images, each containing one 2026_04 row.
 # Neither a binding's claimed digest nor the file name establishes this trust anchor.
-RESOLUTION_SHA256 = frozenset(
-    {
-        "12c850a59411a05c91a20487f7badfd577f07a3de259dca14bc0d56d45d98732",
-        "ac362573a2e7fd401581441bf483b600dfe7ac8bbf84b2e9fb212736e784e3f2",
-    }
-)
-
+NATIVE_RESOLUTION_SHA256 = "12c850a59411a05c91a20487f7badfd577f07a3de259dca14bc0d56d45d98732"
+PUBLIC_RESOLUTION_SHA256 = "ac362573a2e7fd401581441bf483b600dfe7ac8bbf84b2e9fb212736e784e3f2"
 
 BINDING_V1_FIELDS = frozenset(
     {
@@ -33,30 +32,47 @@ SELECTED_FIELDS = frozenset(
     {"selected_candidate_id", "selected_resolution_digest", "selected_approval"}
 )
 
-# Only an independently authorized decision may add an entry here. Keys are
-# (selected candidate ID, original resolution digest). Values contain the verified
-# full TSV SHA-256, reviewer, reviewed_at, and review_notes. Both real rows are pending.
-REGISTERED_APPROVALS: dict[tuple[str, str], dict[str, str]] = {}
+
+APPROVAL_DIGEST_FIELDS = frozenset({"ledger_sha256", "row_sha256"})
+_DECISION_FIELDS = frozenset({"decision", "reviewer", "reviewed_at"})
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
-def selected_approval_receipt(path: Path | None, sha256: str | None, selected: dict) -> dict:
-    """Verify the original approved reviewer TSV against a separately supplied trust anchor."""
-    from ground_uniprot_examples import _REVIEW_COLUMNS, _value_digest, render_review_tsv
-    from pdxk_fixture_promotion import verify_review
-
-    candidate = selected["candidate_id"]
-    registration = REGISTERED_APPROVALS.get((candidate, selected["resolution_digest"]))
-    if registration is not None:
-        sha256 = registration["ledger_sha256"]
-        fields = {key: registration[key] for key in ("reviewer", "reviewed_at", "review_notes")}
-        approval = dict(fields, decision="APPROVED")
-        raw = render_review_tsv([selected], interpro={}, approvals={candidate: approval}).encode()
-    elif path is not None and sha256 is not None:
-        raw = path.read_bytes()
-    else:
+def validate_approval_commitment(value: dict) -> None:
+    """The durable binding contains two hashes and no reviewable source material."""
+    if (
+        not isinstance(value, dict)
+        or set(value) != APPROVAL_DIGEST_FIELDS
+        or not all(isinstance(pin, str) and _SHA256.fullmatch(pin) for pin in value.values())
+    ):
         raise ValueError(
-            "original selected PDXK approval requires an independently pinned approved ledger"
+            "selected approval must contain only whole-ledger and canonical-row SHA-256 values"
         )
+
+
+def _registered_approval(selected):
+    registration = REGISTERED_APPROVALS.get(
+        (selected["candidate_id"], selected["resolution_digest"])
+    )
+    if registration is not None:
+        if (
+            not isinstance(registration, dict)
+            or set(registration) != _DECISION_FIELDS | APPROVAL_DIGEST_FIELDS
+            or registration["decision"] != "APPROVED"
+            or not isinstance(registration["reviewer"], str)
+            or not registration["reviewer"].strip()
+            or not isinstance(registration["reviewed_at"], str)
+            or date.fromisoformat(registration["reviewed_at"]).isoformat()
+            != registration["reviewed_at"]
+        ):
+            raise ValueError("invalid independently registered PDXK approval decision")
+        validate_approval_commitment({key: registration[key] for key in APPROVAL_DIGEST_FIELDS})
+    return registration
+
+
+def _read_approval(raw: bytes, sha256: str) -> dict:
+    from ground_uniprot_examples import _REVIEW_COLUMNS
+
     if hashlib.sha256(raw).hexdigest() != sha256:
         raise ValueError("selected approval ledger SHA-256 does not match its independent pin")
     try:
@@ -72,8 +88,69 @@ def selected_approval_receipt(path: Path | None, sha256: str | None, selected: d
     (row,) = rows
     if set(row) != set(_REVIEW_COLUMNS) or any(value is None for value in row.values()):
         raise ValueError("selected approval ledger lacks the complete native review row")
+    return row
+
+
+def _verified_approval(raw, sha256, row, selected):
+    from ground_uniprot_examples import _value_digest
+    from pdxk_fixture_promotion import verify_review
+
     verify_review(selected, row, raw)
-    return {"ledger_sha256": sha256, "row_sha256": _value_digest(row), "row": row}
+    receipt = {"ledger_sha256": sha256, "row_sha256": _value_digest(row)}
+    registration = _registered_approval(selected)
+    if registration is not None and registration != {
+        **receipt,
+        **{key: row[key] for key in _DECISION_FIELDS},
+    }:
+        raise ValueError(
+            "explicit approval differs from the independently registered PDXK decision"
+        )
+    return receipt
+
+
+def selected_approval_receipt(
+    path: Path | None, sha256: str | None, selected: dict, *, native_ledger: Path | None = None
+) -> dict:
+    """Verify an explicit approval and its pin, or replay the independently registered decision."""
+    from ground_uniprot_examples import _canonical_json
+
+    # Both selected generations use this exact canonical JSONL serialization.
+    generation = hashlib.sha256((_canonical_json(selected) + "\n").encode()).hexdigest()
+    if generation not in (NATIVE_RESOLUTION_SHA256, PUBLIC_RESOLUTION_SHA256):
+        raise ValueError("selected approval does not identify a trusted original PDXK resolution")
+    if (path is None) != (sha256 is None):
+        raise ValueError(
+            "selected approval ledger and independent SHA-256 must be supplied together"
+        )
+    if path is None:
+        registration = _registered_approval(selected)
+        if registration is None:
+            raise ValueError(
+                "original selected PDXK approval requires an independently pinned approved ledger"
+            )
+        # The authorized register attests these hashes for this exact selection.
+        # The original TSV, including any private notes, need not be reproduced.
+        return {key: registration[key] for key in APPROVAL_DIGEST_FIELDS}
+    raw = path.read_bytes()
+    row = _read_approval(raw, sha256)
+    if native_ledger is not None and row["candidate_id"] != selected["candidate_id"]:
+        # The caller validating a public row may also have a native installed row.
+        # Authenticate its explicit review before replaying the public registration.
+        from pdxk_public_site import PROVIDER_SOURCE
+
+        if selected["grounding_evidence"]["provider_source"] != PROVIDER_SOURCE:
+            raise ValueError("native approval override may only accompany a public binding")
+        other = _pinned_resolution(native_ledger, NATIVE_RESOLUTION_SHA256)
+        _verified_approval(raw, sha256, row, other)
+        return selected_approval_receipt(None, None, selected)
+    return _verified_approval(raw, sha256, row, selected)
+
+
+def _pinned_resolution(path: Path, expected_sha256: str) -> dict:
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ValueError("original resolution ledger SHA-256 does not match a trusted generation")
+    return json.loads(raw)
 
 
 def binding_fields(version):
@@ -91,20 +168,18 @@ def verify_selected_resolution_ledger(
         derive_candidate_id,
     )
 
-    if path is None:
-        from pdxk_public_site import PROVIDER_SOURCE
+    from pdxk_public_site import PROVIDER_SOURCE
 
-        if evidence.get("provider_source") != PROVIDER_SOURCE:
+    public = evidence.get("provider_source") == PROVIDER_SOURCE
+    if path is None:
+        if not public:
             raise ValueError(
                 "release reuse requires the independently pinned original resolution ledger"
             )
         path = Path(__file__).resolve().parents[1] / Path(PROVIDER_SOURCE).with_name(
             "resolved.jsonl"
         )
-    raw = path.read_bytes()
-    if hashlib.sha256(raw).hexdigest() not in RESOLUTION_SHA256:
-        raise ValueError("original resolution ledger SHA-256 does not match a trusted generation")
-    row = json.loads(raw)
+    row = _pinned_resolution(path, PUBLIC_RESOLUTION_SHA256 if public else NATIVE_RESOLUTION_SHA256)
     if (
         row["qualification_status"] != "QUALIFIED"
         or row["reasons"]
@@ -154,7 +229,9 @@ def pdxk_binding_coordinates(
             raise ValueError(
                 "binding disagrees with the independently verified selected resolution"
             )
-        receipt = selected_approval_receipt(approval_ledger, approval_sha256, row)
+        receipt = selected_approval_receipt(
+            approval_ledger, approval_sha256, row, native_ledger=ledger if public else None
+        )
         if receipt != binding.get("selected_approval"):
             raise ValueError(
                 "binding differs from the independently authenticated selected approval row"

@@ -83,3 +83,37 @@ def test_native_destination_guard_refuses_active_git_checkout():
     args = SimpleNamespace(pdxk_fixture_root=ROOT, pdxk_source_root=ROOT, pdxk_receipt_root=ROOT)
     with pytest.raises(ValueError, match="non-Git fixture"):
         check_fixture_destination(args, {})
+
+
+def test_promoter_checks_external_approval_digest_before_any_fallback(
+    tmp_path, test_review, capsys, monkeypatch
+):
+    import hashlib
+    import json
+
+    import qualifying_resolution
+
+    row, approval = test_review
+    ledger = tmp_path / "resolved.jsonl"
+    ledger.write_text(json.dumps(row) + "\n")
+    approved = tmp_path / "fixture-approved.tsv"
+    raw = as_tsv([approval])
+    approved.write_bytes(raw)
+    trusted = hashlib.sha256(raw).hexdigest()
+
+    captured, image, digest = ground._read_approvals(approved, expected_sha256=trusted)
+    assert image == raw and digest == trusted and captured[row["candidate_id"]] == approval
+
+    # A supplied bad pin must fail even if a decision could be found in a register.
+    monkeypatch.setattr(
+        qualifying_resolution,
+        "_registered_approval",
+        lambda *_: pytest.fail("registration fallback"),
+    )
+    args = ["promote", "--resolved", str(ledger), "--approved", str(approved), "--approved-sha256"]
+    assert ground.main([*args, "0" * 64]) == 2
+    assert "--approved-sha256 does not match" in capsys.readouterr().err
+    assert approved.read_bytes() == raw
+    args[4] = str(tmp_path / "missing.tsv")
+    assert ground.main([*args, trusted]) == 2
+    assert "explicit approval TSV does not exist" in capsys.readouterr().err

@@ -3040,10 +3040,18 @@ def _duf_review_fields(row: dict[str, Any], interpro: dict[str, Any]) -> dict[st
     }
 
 
-def _read_approvals(path: Path) -> dict[str, dict[str, str]]:
+def _read_approvals(
+    path: Path, *, expected_sha256: str | None = None
+) -> tuple[dict[str, dict[str, str]], bytes, str]:
+    from io import StringIO
+
     if not path.is_file():
         raise GroundingError(f"explicit approval TSV does not exist: {path}")
-    with path.open(encoding="utf-8", newline="") as handle:
+    raw = path.read_bytes()
+    observed_sha256 = hashlib.sha256(raw).hexdigest()
+    if expected_sha256 is not None and expected_sha256 != observed_sha256:
+        raise GroundingError(f"--approved-sha256 does not match the supplied approval TSV: {path}")
+    with StringIO(raw.decode("utf-8"), newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         required = {
             "candidate_id",
@@ -3077,7 +3085,7 @@ def _read_approvals(path: Path) -> dict[str, dict[str, str]]:
                         f"{path}:{line_number}: reviewed_at must have form YYYY-MM-DD"
                     )
             out[candidate_id] = {**row, "decision": decision}
-    return out
+    return out, raw, observed_sha256
 
 
 def _provider_projection(
@@ -3886,6 +3894,13 @@ def _qualified_record_binding(
             "release reuse requires the original selected identity, resolution digest and approval"
         )
 
+    if selected_approval is not None:
+        from qualifying_resolution import validate_approval_commitment
+
+        try:
+            validate_approval_commitment(selected_approval)
+        except ValueError as exc:
+            raise GroundingError(str(exc)) from exc
     selected = (
         {
             "selected_candidate_id": selected_candidate_id,
@@ -4797,7 +4812,7 @@ def _promotion_qualified_record_preflight(
                 raise GroundingError(
                     "binding differs from the pinned selected resolution or its installed identity"
                 )
-            if approval["row"] != approvals.get(original["candidate_id"]):
+            if approval["row_sha256"] != _value_digest(approvals.get(original["candidate_id"])):
                 raise GroundingError("approval ledger changed after native promotion preflight")
         receipt = _qualified_record_binding(
             evidence_id=evidence_id,
@@ -5011,8 +5026,9 @@ def promote(args: argparse.Namespace) -> int:
         if candidate_id in by_id:
             raise GroundingError(f"resolved ledger contains duplicate {candidate_id}")
         by_id[candidate_id] = row
-    args.selected_approval_sha256 = hashlib.sha256(args.approved.read_bytes()).hexdigest() if args.approved.is_file() else None
-    approvals = _read_approvals(args.approved)
+    approvals, approval_bytes, args.selected_approval_sha256 = _read_approvals(
+        args.approved, expected_sha256=getattr(args, "approved_sha256", None)
+    )
     approved = {key: value for key, value in approvals.items() if value["decision"] == "APPROVED"}
     unknown = sorted(set(approvals) - set(by_id))
     if unknown:
@@ -5165,7 +5181,7 @@ def promote(args: argparse.Namespace) -> int:
             from pdxk_fixture_promotion import verify_review
 
             try:
-                verify_review(row, approved[candidate_id], args.approved.read_bytes())
+                verify_review(row, approved[candidate_id], approval_bytes)
             except (OSError, ValueError) as exc:
                 reasons.append(f"invalid:pdxk_review:{exc}")
         reasons.extend(_verify_provider_evidence(row, args, provider_cache))
@@ -5618,6 +5634,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     promoter.add_argument("--resolved", type=Path, required=True)
     promoter.add_argument("--approved", type=Path, required=True)
+    promoter.add_argument(
+        "--approved-sha256", help="independently supplied SHA-256 of the complete --approved TSV"
+    )
     promoter.add_argument("--traits", type=Path, default=DEFAULT_TRAITS)
     promoter.add_argument("--pdxk-fixture-root", type=Path, help="separate three-record private rehearsal checkout")
     promoter.add_argument("--pdxk-source-root", type=Path, help="original native PDXK source captures")

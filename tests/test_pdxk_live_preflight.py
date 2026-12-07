@@ -73,16 +73,14 @@ def test_installed_mode_validates_after_stage_removed(tmp_path, monkeypatch):
     (stage / "resolved.jsonl").write_bytes(b"test-only path marker")
     roots = [tmp_path / name for name in ("sources", "receipts")]
 
-    approval = tmp_path / "independently-pinned.tsv"
-    monkeypatch.setattr(
-        live, "materialize_registered_review", lambda area, ledger: (approval, "a" * 64)
-    )
+    monkeypatch.setenv("PDXK_VERIFIED_APPROVAL_LEDGER", "external-review")
+    monkeypatch.setenv("PDXK_VERIFIED_APPROVAL_SHA256", "a" * 64)
 
     def validate(argv, **options):
         assert argv[2:] == [live.VALIDATOR, "--out", live.os.devnull, "--quiet"]
         assert not stage.exists()
-        assert options["env"]["PDXK_VERIFIED_APPROVAL_LEDGER"] == str(approval)
-        assert options["env"]["PDXK_VERIFIED_APPROVAL_SHA256"] == "a" * 64
+        assert "PDXK_VERIFIED_APPROVAL_LEDGER" not in options["env"]
+        assert "PDXK_VERIFIED_APPROVAL_SHA256" not in options["env"]
         assert options["env"]["PDXK_VERIFIED_SOURCE_ROOT"] == str(roots[0])
         assert options["env"]["PDXK_VERIFIED_RECEIPT_ROOT"] == str(roots[1])
         ledger = Path(options["env"]["PDXK_VERIFIED_RESOLUTION_LEDGER"])

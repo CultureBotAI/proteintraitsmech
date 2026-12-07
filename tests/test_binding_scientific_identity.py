@@ -2,8 +2,10 @@
 
 from collections import Counter
 import copy
+import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -27,6 +29,15 @@ DATA = ROOT / "data/grounding"
 PANTHER = "ug-evidence:104649c1068f6288a583f9bb8840cb7cc121267c9786ecea9faef74df1489604"
 BINDINGS = DATA / "qualified_record_bindings.jsonl.d"
 EVIDENCE = DATA / "occurrence_evidence.jsonl.d"
+
+
+def _registration(raw):
+    (row,) = csv.DictReader(raw.decode().splitlines(), delimiter="\t")
+    return {
+        **{key: row[key] for key in ("decision", "reviewer", "reviewed_at")},
+        "ledger_sha256": hashlib.sha256(raw).hexdigest(),
+        "row_sha256": ground._value_digest(row),
+    }
 
 
 def _row(directory, identifier):
@@ -166,16 +177,16 @@ def test_reused_public_binding_authenticates_original_and_installed_id(tmp_path,
     del missing["selected_approval"]
     with pytest.raises(ground.GroundingError, match="authenticated selected approval"):
         ground._durable_gate_candidate(missing, evidence, registry, **proof)
+    assert set(binding["selected_approval"]) == {"ledger_sha256", "row_sha256"}
+    assert "Sacrificial QA only" not in ground._canonical_json(binding)
     for field, value in (
-        ("decision", "REJECTED"),
-        ("reviewer", "forged name"),
-        ("reviewed_at", "2026-12-07"),
+        ("row", {"decision": "APPROVED"}),
+        ("review_notes", "private note"),
+        ("ledger_sha256", "0" * 64),
+        ("row_sha256", "0" * 64),
     ):
         altered = copy.deepcopy(binding)
-        altered["selected_approval"]["row"][field] = value
-        altered["selected_approval"]["row_sha256"] = ground._value_digest(
-            altered["selected_approval"]["row"]
-        )
+        altered["selected_approval"][field] = value
         with pytest.raises(ground.GroundingError, match="authenticated selected approval"):
             ground._durable_gate_candidate(altered, evidence, registry, **proof)
     foreign_resolution = tmp_path / "private-resolution.jsonl"
@@ -191,10 +202,7 @@ def test_reused_public_binding_authenticates_original_and_installed_id(tmp_path,
     monkeypatch.setitem(
         REGISTERED_APPROVALS,
         (selected["candidate_id"], selected["resolution_digest"]),
-        {
-            **{k: v for k, v in decision.items() if k != "decision"},
-            "ledger_sha256": sha,
-        },
+        _registration(signed.read_bytes()),
     )
     assert ground._durable_gate_candidate(binding, evidence, registry) == effective_projection
     for changes in (
@@ -292,3 +300,180 @@ def test_independent_approval_input_must_adjudicate_original_science(tmp_path, f
         selected_approval_receipt(source, raw_pin, selected)
     with pytest.raises(ValueError):
         selected_approval_receipt(source, hashlib.sha256(source.read_bytes()).hexdigest(), selected)
+
+
+@pytest.fixture
+def registered_public_approval(tmp_path, monkeypatch):
+    native = public.public_reference()
+    evidence = public.public_evidence(native)
+    selected = verify_selected_resolution_ledger(None, evidence=evidence, native_reference=native)
+    decision = {
+        "decision": "APPROVED",
+        "reviewer": "Independent registration test",
+        "reviewed_at": "2026-12-06",
+        "review_notes": "Test decision",
+    }
+    raw = ground.render_review_tsv(
+        [selected], interpro={}, approvals={selected["candidate_id"]: decision}
+    ).encode()
+    pin = hashlib.sha256(raw).hexdigest()
+    path = tmp_path / "registered-review.tsv"
+    path.write_bytes(raw)
+    monkeypatch.setitem(
+        REGISTERED_APPROVALS,
+        (selected["candidate_id"], selected["resolution_digest"]),
+        _registration(raw),
+    )
+    return selected, path, pin
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "absent",
+        "wrong hash",
+        "missing hash",
+        "missing path",
+        "changed reviewer",
+        "changed candidate",
+        "changed resolution",
+    ],
+)
+def test_registration_does_not_hide_bad_explicit_approval(registered_public_approval, problem):
+    selected, path, pin = registered_public_approval
+    expected = selected_approval_receipt(None, None, selected)
+    assert selected_approval_receipt(path, pin, selected) == expected
+    if problem == "absent":
+        path.unlink()
+    elif problem == "wrong hash":
+        pin = "0" * 64
+    elif problem == "missing hash":
+        pin = None
+    elif problem == "missing path":
+        path = None
+    else:
+        substitutions = {
+            "changed reviewer": (b"Independent registration test", b"A different reviewer"),
+            "changed candidate": (selected["candidate_id"].encode(), b"ug-" + b"0" * 64),
+            "changed resolution": (selected["resolution_digest"].encode(), b"0" * 64),
+        }
+        old, new = substitutions[problem]
+        raw = path.read_bytes()
+        assert old in raw
+        raw = raw.replace(old, new)
+        path.write_bytes(raw)
+        pin = hashlib.sha256(raw).hexdigest()
+    with pytest.raises((ValueError, OSError)):
+        selected_approval_receipt(path, pin, selected)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("PDXK_NATIVE_SOURCE_ROOT"),
+    reason="requires the eight native source captures",
+)
+def test_mixed_native_and_registered_public_approvals(
+    registered_public_approval, tmp_path, monkeypatch
+):
+    from adhoc import pdxk_installed_preflight as fixture
+
+    public_selected, _, _ = registered_public_approval
+    checkout = tmp_path / "native-checkout"
+    fixture.prepare_sparse(checkout)
+    fixture.restore_selected_target(checkout)
+    receipt_root = tmp_path / "native-receipts"
+    receipt_root.mkdir()
+    source_root = Path(os.environ["PDXK_NATIVE_SOURCE_ROOT"]).resolve()
+    result = fixture._cli(
+        checkout,
+        "stage_pdxk_site_canary.py",
+        ["--apply", "--evidence-dir", source_root, "--pdxk-receipt-root", receipt_root],
+    )
+    assert result.returncode == 0, result.stderr
+    native_ledger = checkout / fixture.STAGE / "resolved.jsonl"
+    native = json.loads(native_ledger.read_bytes())
+    assert native["candidate_id"] != public_selected["candidate_id"]
+    decision = {
+        "decision": "APPROVED",
+        "reviewer": "Independent native fixture",
+        "reviewed_at": "2026-12-06",
+        "review_notes": "Test decision",
+    }
+    native_bytes = ground.render_review_tsv(
+        [native], interpro={}, approvals={native["candidate_id"]: decision}
+    ).encode()
+    source = tmp_path / "native-approved.tsv"
+    source.write_bytes(native_bytes)
+    pin = hashlib.sha256(native_bytes).hexdigest()
+    monkeypatch.setitem(
+        REGISTERED_APPROVALS,
+        (native["candidate_id"], native["resolution_digest"]),
+        _registration(native_bytes),
+    )
+    expected_public = selected_approval_receipt(None, None, public_selected)
+    assert selected_approval_receipt(source, pin, native) != expected_public
+    assert (
+        selected_approval_receipt(source, pin, public_selected, native_ledger=native_ledger)
+        == expected_public
+    )
+
+    for other in (
+        tmp_path / "missing.jsonl",
+        ROOT / public.PROVIDER_SOURCE.replace("manifest.json", "resolved.jsonl"),
+    ):
+        with pytest.raises((OSError, ValueError)):
+            selected_approval_receipt(source, pin, public_selected, native_ledger=other)
+    with pytest.raises(ValueError):
+        selected_approval_receipt(source, pin, public_selected)
+    source.write_bytes(
+        native_bytes.replace(b"Independent native fixture", b"Different test reviewer")
+    )
+    with pytest.raises(ValueError, match="registered PDXK decision"):
+        selected_approval_receipt(
+            source,
+            hashlib.sha256(source.read_bytes()).hexdigest(),
+            public_selected,
+            native_ledger=native_ledger,
+        )
+
+
+def test_note_free_registration_commits_only_verified_hashes(
+    registered_public_approval, monkeypatch
+):
+    selected, path, pin = registered_public_approval
+    key = (selected["candidate_id"], selected["resolution_digest"])
+    registration = REGISTERED_APPROVALS[key]
+    assert set(registration) == {
+        "decision",
+        "reviewer",
+        "reviewed_at",
+        "row_sha256",
+        "ledger_sha256",
+    }
+    assert set(selected_approval_receipt(None, None, selected)) == {"row_sha256", "ledger_sha256"}
+    assert b"Test decision" in path.read_bytes()
+    for altered in (
+        dict(registration, decision="REJECTED"),
+        dict(registration, reviewer=""),
+        dict(registration, reviewed_at="2026-02-31"),
+        dict(registration, row_sha256="bad digest"),
+        dict(registration, review_notes="raw notes must stay private"),
+    ):
+        monkeypatch.setitem(REGISTERED_APPROVALS, key, altered)
+        with pytest.raises(ValueError):
+            selected_approval_receipt(None, None, selected)
+    for field, value in (
+        ("ledger_sha256", "0" * 64),
+        ("row_sha256", "0" * 64),
+        ("reviewer", "different reviewer"),
+        ("reviewed_at", "2026-12-05"),
+    ):
+        monkeypatch.setitem(REGISTERED_APPROVALS, key, dict(registration, **{field: value}))
+        with pytest.raises(ValueError, match="registered PDXK decision"):
+            selected_approval_receipt(path, pin, selected)
+    monkeypatch.setitem(REGISTERED_APPROVALS, key, registration)
+    for changed in (
+        dict(selected, candidate_id="ug-" + "0" * 64),
+        dict(selected, resolution_digest="0" * 64),
+    ):
+        with pytest.raises(ValueError, match="trusted original PDXK resolution"):
+            selected_approval_receipt(path, pin, changed)
