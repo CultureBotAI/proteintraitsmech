@@ -3766,12 +3766,11 @@ def _durable_gate_candidate(
             for item in intervals
         ]
     sifts_mapping_id = evidence.get("sifts_mapping_id")
-    receipt_intervals = (
+    if (
         intervals is None
         and evidence.get("mapping_method") == "INTERPRO_MATCH"
         and evidence.get("scope") == "WHOLE_PROTEIN"
-    )
-    if receipt_intervals:
+    ):
         # The occurrence has no interval claim. Its provider entry hashes the native
         # match intervals, independently authenticating this part of the projection.
         intervals = stored_candidate.get("intervals")
@@ -3828,10 +3827,20 @@ def _durable_gate_candidate(
             f"{binding['evidence_id']}: qualified-record binding candidate_id does not "
             "match its durable scientific identity"
         )
-    if receipt_intervals and _value_digest(intervals) != evidence.get("provider_entry_sha256"):
-        raise GroundingError(
-            f"{binding['evidence_id']}: candidate intervals differ from the native InterPro provider entry"
-        )
+    if evidence.get("mapping_method") == "INTERPRO_MATCH":
+        # The flat frame and the selected grouped location both hash their
+        # normalized coordinates. The grouped locator also binds the protein and signature.
+        if _value_digest(normalized_intervals) != evidence.get("provider_entry_sha256"):
+            raise GroundingError(
+                f"{binding['evidence_id']}: candidate intervals differ from the native InterPro provider entry"
+            )
+        location_id = evidence.get("interpro_location_id")
+        if location_id is not None and location_id != derive_interpro_location_id(
+            protein_id, evidence.get("source_trait_id") or "", normalized_intervals
+        ):
+            raise GroundingError(
+                f"{binding['evidence_id']}: InterPro location ID differs from its protein, source trait, and intervals"
+            )
     return {
         "candidate_id": binding["candidate_id"],
         "trait_id": evidence.get("trait_id"),

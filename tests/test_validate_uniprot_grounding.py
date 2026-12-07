@@ -24,7 +24,7 @@ from validate_strict import validate_one  # noqa: E402
 
 SEQUENCE = "MSTACDEFGHIKLMNPQRSTVWY"
 CHECKSUM = hashlib.sha256(SEQUENCE.encode("ascii")).hexdigest()
-PROVIDER_ENTRY_CHECKSUM = hashlib.sha256(b"exact-provider-entry").hexdigest()
+PROVIDER_ENTRY_CHECKSUM = V._value_digest([{"start": 2, "end": 4}])
 EVIDENCE_REGISTRY: dict[str, dict] = {}
 
 
