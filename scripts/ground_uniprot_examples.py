@@ -3209,7 +3209,7 @@ def _verify_provider_evidence(
 ) -> list[str]:
     from pdxk_reference_reuse import is_public_claim, native_reference_for, verify_public
 
-    if getattr(args, "pdxk_source_root", None) is not None:
+    if _is_native_pdxk_selection(row):
         from pdxk_reference_reuse import verify_private
 
         evidence = row.get("grounding_evidence") or {}
@@ -4289,17 +4289,18 @@ def _same_protein_reference_except_release(
     } == {key: value for key, value in second.items() if key != "uniprot_release"}
 
 
-def _requires_same_release_protein_reference(row: dict[str, Any]) -> bool:
-    """Whether promotion must keep the selected ProteinReference release byte-exact."""
-
-    if row.get("mapping_method") in _UNIPROT_FACT_METHODS:
-        return True
+def _is_native_pdxk_selection(row: dict[str, Any]) -> bool:
     from pdxk_verified_receipt import PROVIDER_SOURCE_PREFIX
 
     evidence = row.get("grounding_evidence")
     return isinstance(evidence, dict) and str(evidence.get("provider_source", "")).startswith(
         PROVIDER_SOURCE_PREFIX
     )
+
+
+def _requires_same_release_protein_reference(row: dict[str, Any]) -> bool:
+    """Whether promotion must keep the selected ProteinReference release byte-exact."""
+    return row.get("mapping_method") in _UNIPROT_FACT_METHODS or _is_native_pdxk_selection(row)
 
 
 def _verified_pdxk_release_reuse(
@@ -4462,10 +4463,17 @@ def _validate_durable_paths(args: argparse.Namespace, traits_root: Path) -> None
         args.pfam_types,
         args.panther_classifications,
         args.go_obo,
+        getattr(args, "binding_resolution_ledger", None),
+        getattr(args, "binding_approval_ledger", None),
     ):
         if optional is not None:
             protected_input_keys.add(_physical_path_key(optional))
     for name, output in outputs.items():
+        for proof_root in (args.pdxk_source_root, args.pdxk_receipt_root):
+            if proof_root is not None and _path_is_under(output, proof_root):
+                raise GroundingError(
+                    f"durable registry output overlaps a native proof directory: {output}"
+                )
         if output_keys[name] in protected_input_keys:
             raise GroundingError(
                 f"durable registry output must differ from staging/review input: {output}"
@@ -4629,6 +4637,7 @@ def _load_bound_durable_records(
     binding_resolution_ledger: Path | None = None,
     binding_approval_ledger: Path | None = None,
     binding_approval_sha256: str | None = None,
+    selected_reviews: dict[tuple[str, str], tuple[Path, str]] | None = None,
 ) -> tuple[
     dict[Path, dict[str, Any]],
     dict[Path, str],
@@ -4706,13 +4715,17 @@ def _load_bound_durable_records(
                 f"{evidence_id}: qualified-record binding occurrence disagrees with durable "
                 f"evidence fields {mismatched_fields[:5]}"
             )
+        decision = (binding_approval_ledger, binding_approval_sha256)
+        if binding_approval_ledger is None and selected_reviews:
+            key = (binding.get("selected_candidate_id"), binding.get("selected_resolution_digest"))
+            decision = selected_reviews.get(key, decision)
         candidate = _durable_gate_candidate(
             binding,
             evidence,
             durable_registry,
             binding_resolution_ledger=binding_resolution_ledger,
-            binding_approval_ledger=binding_approval_ledger,
-            binding_approval_sha256=binding_approval_sha256,
+            binding_approval_ledger=decision[0],
+            binding_approval_sha256=decision[1],
         )
         stored_candidate = (
             binding.get("content_gate_projection", {}).get("candidate")
@@ -5109,18 +5122,21 @@ def promote(args: argparse.Namespace) -> int:
             "integrated into durable resolution; no registry or trait write was "
             "attempted (candidate(s): " + ", ".join(prints_candidates[:5]) + ")"
         )
-    private_proof = {}
-    if any(
-        getattr(args, name, None) is not None
-        for name in ("pdxk_fixture_root", "pdxk_source_root", "pdxk_receipt_root")
-    ):
+    if (args.pdxk_source_root is None) != (args.pdxk_receipt_root is None):
+        raise GroundingError("--pdxk-source-root and --pdxk-receipt-root must be supplied together")
+    if (args.binding_approval_ledger is None) != (args.binding_approval_sha256 is None):
+        raise GroundingError("installed approval replay requires both its ledger and SHA-256")
+    selected_native_proof = {}
+    if args.pdxk_fixture_root is not None or any(_is_native_pdxk_selection(row) for row in selected):
         from pdxk_fixture_promotion import native_promotion_context
 
         try:
-            private_proof = native_promotion_context(args, selected)
+            selected_native_proof = native_promotion_context(args, selected)
         except (ValueError, OSError) as exc:
             raise GroundingError(f"invalid native PDXK rehearsal: {exc}") from exc
-    if not private_proof and any(row.get("mapping_method") == "SIFTS_RESIDUE_MAPPING" for row in selected):
+    if not selected_native_proof and any(
+        row.get("mapping_method") == "SIFTS_RESIDUE_MAPPING" for row in selected
+    ):
         raise GroundingError(
             "SIFTS promotion is disabled until a durable mapping registry and "
             "standalone semantic replay bind each mapping to a pinned ECOD raw line "
@@ -5179,14 +5195,14 @@ def promote(args: argparse.Namespace) -> int:
             "review protocol leaves flagged special case(s) undecided: "
             + ", ".join(unreviewed_special[:5])
         )
-    provider_cache = {} if private_proof else _provider_cache(selected, args)
+    from pdxk_reference_reuse import is_public_claim
+
+    provider_cache = {} if selected_native_proof else _provider_cache(selected, args)
     preflight_errors: list[str] = []
     for row in selected:
         candidate_id = row["candidate_id"]
         reasons = _validate_resolved_row(row, approved[candidate_id])
-        from pdxk_reference_reuse import is_public_claim
-
-        if private_proof or is_public_claim(row):
+        if selected_native_proof or is_public_claim(row):
             from pdxk_fixture_promotion import verify_review
 
             try:
@@ -5199,13 +5215,28 @@ def promote(args: argparse.Namespace) -> int:
     if preflight_errors:
         raise GroundingError("promotion preflight rejected:\n  " + "\n  ".join(preflight_errors))
     _validate_durable_paths(args, traits_root)
+    # An installed native row has its own resolver generation and curator decision.
+    # The selected batch supplies these only when replaying that same PDXK selection.
+    installed_proof = {
+        "pdxk_source_root": args.pdxk_source_root,
+        "pdxk_receipt_root": args.pdxk_receipt_root,
+        "binding_resolution_ledger": args.binding_resolution_ledger
+        or selected_native_proof.get("binding_resolution_ledger"),
+    }
+    selected_reviews = {
+        (row["candidate_id"], row["resolution_digest"]): (args.approved, args.selected_approval_sha256)
+        for row in selected
+        if _is_native_pdxk_selection(row) or is_public_claim(row)
+    }
     staging_registry = _semantic_registry(args.protein_registry.resolve())
-    staging_evidence = _semantic_evidence_registry(args.evidence_registry.resolve(), registry=staging_registry, **private_proof)
+    staging_evidence = _semantic_evidence_registry(
+        args.evidence_registry.resolve(), registry=staging_registry, **installed_proof
+    )
     existing_registry, durable_registry_digest = _load_durable_registry(
         args.durable_protein_registry.resolve()
     )
     existing_evidence, durable_evidence_digest = _load_durable_evidence_registry(
-        args.durable_evidence_registry.resolve(), registry=existing_registry, **private_proof
+        args.durable_evidence_registry.resolve(), registry=existing_registry, **installed_proof
     )
     existing_bindings, durable_bindings_digest = _load_durable_qualified_record_bindings(
         args.durable_qualified_record_bindings.resolve(), existing_evidence
@@ -5219,8 +5250,10 @@ def promote(args: argparse.Namespace) -> int:
         existing_evidence,
         existing_registry,
         traits_root,
-        binding_resolution_ledger=getattr(args, "binding_resolution_ledger", None) or args.resolved,
-        binding_approval_ledger=args.approved, binding_approval_sha256=args.selected_approval_sha256,
+        binding_resolution_ledger=installed_proof["binding_resolution_ledger"],
+        binding_approval_ledger=args.binding_approval_ledger,
+        binding_approval_sha256=args.binding_approval_sha256,
+        selected_reviews=selected_reviews,
     )
     selected_references, selected_evidence = _selected_registry_rows(
         selected, staging_registry, staging_evidence
@@ -5259,7 +5292,7 @@ def promote(args: argparse.Namespace) -> int:
             raise GroundingError(f"durable membership merge conflict: {exc}") from exc
         _require_installed_uniprot_facts(selected, selected_references, merged_memberships)
         membership_changed = durable_membership_digest != _text_digest(membership_text)
-    reuse_proof = private_proof or {"binding_resolution_ledger": args.resolved}
+    reuse_proof = selected_native_proof or {"binding_resolution_ledger": args.resolved}
     registry = _merge_protein_reference_rows(existing_registry, selected_references, selected, **reuse_proof)
     effective_selected = _selected_rows_for_merged_protein_references(
         selected, selected_references, registry, **reuse_proof
@@ -5268,7 +5301,9 @@ def promote(args: argparse.Namespace) -> int:
         existing_evidence, selected_evidence, kind="GroundingEvidence"
     )
     _validate_registry_mapping(registry, args.durable_protein_registry.resolve())
-    _validate_evidence_mapping(evidence_registry, args.durable_evidence_registry.resolve(), registry=registry, **private_proof)
+    _validate_evidence_mapping(
+        evidence_registry, args.durable_evidence_registry.resolve(), registry=registry, **installed_proof
+    )
     _validate_registry_links(registry, evidence_registry)
     registry_text = _registry_text(registry)
     evidence_text = _registry_text(evidence_registry)
@@ -5373,7 +5408,7 @@ def promote(args: argparse.Namespace) -> int:
             path,
             evidence_registry=evidence_registry,
             hierarchy_index=hierarchy_index,
-            **private_proof,
+            **installed_proof,
         )
         if semantic_errors:
             detail = "; ".join(
@@ -5648,8 +5683,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     promoter.add_argument("--traits", type=Path, default=DEFAULT_TRAITS)
     promoter.add_argument("--pdxk-fixture-root", type=Path, help="separate three-record private rehearsal checkout")
-    promoter.add_argument("--pdxk-source-root", type=Path, help="original native PDXK source captures")
-    promoter.add_argument("--pdxk-receipt-root", type=Path, help="verified native PDXK receipt directory")
+    from validate_uniprot_grounding import add_pdxk_replay_arguments
+
+    add_pdxk_replay_arguments(promoter)
     promoter.add_argument(
         "--protein-registry",
         type=Path,
@@ -5727,8 +5763,6 @@ def _parser() -> argparse.ArgumentParser:
             f"(default: {DEFAULT_DURABLE_QUALIFIED_RECORD_BINDINGS})"
         ),
     )
-    promoter.add_argument("--binding-resolution-ledger", type=Path,
-                          help="original pinned PDXK resolution for release-reuse binding replay")
     promoter.add_argument("--residue-frame", type=Path)
     promoter.add_argument("--interpro-frame", type=Path)
     promoter.add_argument("--interpro-grouped-frame", type=Path)
