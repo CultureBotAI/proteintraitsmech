@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import zlib
 
 from build_ecod_sifts_candidates import SIFTS_XML_ROOT
@@ -25,6 +26,8 @@ from pdxk_variant import DISMECH_SHA256, DISMECH_URL, HEADERS_SHA256, UNIPROT_SH
 from pdxk_verified_receipt import ARCHIVE_URL, CIF_SHA256, PDB_SHA256, SOURCE_FILES
 
 MAX_BYTES = 4 * 1024 * 1024
+# DNS, connect, partial transfer, empty reply, send and receive errors from curl.
+TRANSIENT_CONNECTION_ERRORS = {6, 7, 18, 52, 55, 56}
 SOURCES = {
     "4en4_2.json": (SITE_SHA256, (SITE_URL,)),
     "metalpdb-summary.html": (SUMMARY_SHA256, (SUMMARY_URL,)),
@@ -32,6 +35,8 @@ SOURCES = {
         SIFTS_SHA256,
         (
             f"{SIFTS_XML_ROOT}/4en4.xml.gz",
+            # PDBe serves the same pinned compressed SIFTS file on a separate HTTPS host.
+            "https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz",
             "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/en/4en4.xml.gz",
         ),
     ),
@@ -88,35 +93,40 @@ class ReceiptFetchError(FetchError):
 
 def _download(url: str, wire: Path) -> None:
     # Only internal, fixed URLs reach curl. No user curlrc, redirects or HTTP bodies in logs.
+    command = [
+        "curl",
+        "--disable",
+        "--silent",
+        "--proto",
+        "=https",
+        "--fail",
+        "--connect-timeout",
+        "12",
+        "--max-time",
+        "45",
+        "--max-filesize",
+        str(MAX_BYTES),
+        "--output",
+        str(wire),
+        "--write-out",
+        "%{http_code}",
+    ]
+    streams = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
+    deadline = time.monotonic() + 100
     result = subprocess.run(
-        [
-            "curl",
-            "--disable",
-            "--silent",
-            "--proto",
-            "=https",
-            "--fail",
-            "--connect-timeout",
-            "12",
-            "--max-time",
-            "45",
-            "--retry",
-            "1",
-            "--retry-max-time",
-            "50",
-            "--max-filesize",
-            str(MAX_BYTES),
-            "--output",
-            str(wire),
-            "--write-out",
-            "%{http_code}",
-            "--",
-            url,
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        [*command, "--retry", "1", "--retry-max-time", "50", "--", url],
         timeout=100,
+        **streams,
     )
+    # curl's ordinary retry handles transient HTTP failures. Give a transient
+    # connection error one additional attempt within the original 100-second
+    # deadline. The second curl has no internal retry loop.
+    if result.returncode in TRANSIENT_CONNECTION_ERRORS and result.stdout in {b"000", b"200"}:
+        if deadline - time.monotonic() > 2:
+            time.sleep(1)
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                result = subprocess.run([*command, "--", url], timeout=remaining, **streams)
     http_code = result.stdout
     if result.returncode == 23:  # curl could not write its local output file
         raise ReceiptFetchError("local-io")

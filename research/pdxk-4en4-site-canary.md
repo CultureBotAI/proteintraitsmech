@@ -271,6 +271,11 @@ row contains the project-derived 4EN4 assignment. The underlying captures and
 private review notes are excluded from CI logs, caches and uploaded artifacts.
 The project owner's clearance is specific to this assignment. [Release scope](pdxk-promotion-preflight.md) · [CERM API help](https://metalpdb.cerm.unifi.it/api_help) · [Repository source assessment](protein-trait-sources-round3.md)
 
+For the 4EN4 residue mapping, the fetcher can also retrieve the same compressed
+SIFTS XML from the PDBe web server if the EMBL-EBI FTP host is unavailable.
+The two HTTPS endpoints returned the same 37,879 bytes. The verifier checks the
+original SIFTS SHA-256 on every download. [PDBe 4EN4 SIFTS XML](https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz) · [SIFTS distribution paths](https://www.ebi.ac.uk/pdbe/docs/sifts/quick.html)
+
 ### Historical controls and curator decision
 
 At `3804a2e4b3d`, the validator accepted a nonempty binding candidate ID.

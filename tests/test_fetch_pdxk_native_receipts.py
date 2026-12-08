@@ -26,6 +26,9 @@ def test_native_input_contract_and_historical_header():
     assert native.UNIPROT_HEADERS.startswith(b"HTTP/2 200 \r\n")
     assert b"date: Sun, 06 Dec 2026 02:32:01 GMT\r\n" in native.UNIPROT_HEADERS
     assert b"x-uniprot-release: 2026_04\r\n" in native.UNIPROT_HEADERS
+    digest, urls = native.SOURCES["4en4.xml.gz"]
+    assert digest == "b2aa96ac07335ba0858f2ba344ec0881e4b5be0fdc4b61edd635e4a9c47238a9"
+    assert urls[1] == "https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz"
 
 
 def test_local_write_failure_keeps_source_label_and_skips_mirror(tmp_path, monkeypatch):
@@ -137,6 +140,7 @@ def test_destination_is_fresh_and_confined(tmp_path, monkeypatch):
         (b"503", 22, "http-503"),
         (b"000", 28, "timeout"),
         (b"000", 6, "transport"),
+        (b"000", 60, "transport"),
         (b"200", 23, "local-io"),
         (b"200", 63, "size-limit"),
     ],
@@ -144,7 +148,11 @@ def test_destination_is_fresh_and_confined(tmp_path, monkeypatch):
 def test_transport_reports_fixed_categories_without_following_redirects(
     tmp_path, monkeypatch, status, exit_code, category
 ):
+    calls = []
+    monkeypatch.setattr(native.time, "sleep", lambda seconds: None)
+
     def run(command, **kwargs):
+        calls.append(command)
         assert command[:2] == ["curl", "--disable"]
         assert "--location" not in command
         assert command[command.index("--proto") + 1] == "=https"
@@ -155,6 +163,79 @@ def test_transport_reports_fixed_categories_without_following_redirects(
     with pytest.raises(native.ReceiptFetchError) as failure:
         native._download(native.SITE_URL, tmp_path / "unused")
     assert failure.value.category == category
+    assert len(calls) == (2 if exit_code == 6 else 1)
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_transient_connection_retry_verifies_the_actual_response(
+    tmp_path, monkeypatch, capsys, valid
+):
+    expected_bytes = b"pinned original response"
+    wire, output = tmp_path / "wire", tmp_path / "4en4.xml.gz"
+    calls, pauses = [], []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        assert kwargs["stderr"] == subprocess.DEVNULL
+        if len(calls) == 1:
+            wire.write_bytes(b"partial response containing private marker")
+            return subprocess.CompletedProcess(command, 56, b"200")
+        assert command[-1] == calls[0][-1]
+        assert "--retry" not in command and 0 < kwargs["timeout"] < 100
+        wire.write_bytes(expected_bytes if valid else b"different revision")
+        return subprocess.CompletedProcess(command, 0, b"200")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(native.time, "sleep", pauses.append)
+    args = (output, sha(expected_bytes), ("https://example.test/4en4.xml.gz",), wire)
+    if valid:
+        native._fetch_file(*args)
+        assert output.read_bytes() == expected_bytes
+    else:
+        with pytest.raises(native.ReceiptFetchError) as failure:
+            native._fetch_file(*args)
+        assert failure.value.category == "checksum"
+    assert len(calls) == 2 and pauses == [1]
+    assert capsys.readouterr() == ("", "")
+
+
+def test_transient_error_exhausting_deadline_is_not_retried(tmp_path, monkeypatch):
+    clock = iter([0, 99])
+    calls = []
+
+    def unavailable(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 7, b"000")
+
+    monkeypatch.setattr(subprocess, "run", unavailable)
+    monkeypatch.setattr(native.time, "monotonic", lambda: next(clock))
+    with pytest.raises(native.ReceiptFetchError, match="transport"):
+        native._download(native.SITE_URL, tmp_path / "wire")
+    assert len(calls) == 1
+
+
+@pytest.mark.skipif(
+    os.environ.get("PDXK_LIVE_NATIVE") != "1", reason="explicit live SIFTS mirror verification"
+)
+def test_live_pdbe_fallback_recovers_the_pinned_compressed_sifts(tmp_path, monkeypatch):
+    digest, urls = native.SOURCES["4en4.xml.gz"]
+    download = native._download
+    attempts = []
+
+    def primary_unavailable(url, wire):
+        attempts.append(url)
+        if url == urls[0]:
+            raise native.ReceiptFetchError("transport")
+        assert url == "https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz"
+        download(url, wire)
+
+    monkeypatch.setattr(native, "_download", primary_unavailable)
+    with TemporaryDirectory(dir=tmp_path) as area:
+        target = Path(area) / "4en4.xml.gz"
+        native._fetch_file(target, digest, urls, Path(area) / "wire")
+        assert sha(target.read_bytes()) == digest
+        assert target.stat().st_size == 37_879
+    assert attempts == list(urls[:2])
 
 
 def test_late_destination_collision_preserves_empty_directory(tmp_path, monkeypatch):
