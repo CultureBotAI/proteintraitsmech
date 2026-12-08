@@ -8,9 +8,9 @@ from native source bytes. The candidate and the original proposed evidence
 retain their identifiers. The qualified evidence has its own identifier.
 On 2026-12-08 UTC, Codex (AI curator) approved the complete native selection for
 the metal site in reference PDXK after checking the private assignment. The owner
-cleared the decision for public release and subsequently confirmed redistribution
-of the reviewed 4EN4 assignment. The production writer authenticates those two
-decisions independently. [Full-site curator review](../reviews/structured/20261208T005226Z-pdxk-native-site-curation/review.md) · [Decision and release registers](../scripts/pdxk_registered_approvals.py)
+cleared the decision, the project-derived resolver row and its installed evidence
+for public release. The production writer checks scientific approval and release
+permission independently. [Full-site curator review](../reviews/structured/20261208T005226Z-pdxk-native-site-curation/review.md) · [Decision and release registers](../scripts/pdxk_registered_approvals.py)
 
 ## What intersects at Thr148
 
@@ -232,10 +232,10 @@ selections. [Broader provider release question, #821](https://github.com/Culture
 ### Run the two CI checks
 
 The **PDXK public preflight** workflow runs its offline control on pull requests.
-The **Original native PDXK selection** job runs for same-repository pull requests
-and for upstream pushes or manual dispatches at `main` or
-`feat/pdxk-public-preflight`. Inspect the check for the reviewed revision to
-see the native replay result. To run its two commands from the repository
+The **Original native PDXK selection** job runs on the upstream `main` merge
+queue, on pushes to `main` and on manual dispatches at `main`. Its result
+identifies the commit that passed live source verification. Pull requests verify
+the published evidence offline. To run both commands from the repository
 root after `uv sync --locked --extra molecular`, set `RUNNER_TEMP` to a private,
 existing absolute directory outside the checkout. Use a fresh `open-pdxk`
 subdirectory for each offline rehearsal.
@@ -267,9 +267,9 @@ subdirectory for each offline rehearsal.
 
 The workflow keeps raw responses and the reconstructed receipt in temporary
 runner storage and removes that directory after replay. The released resolver
-row contains the project-derived 4EN4 assignment. The underlying captures and
-private review notes are excluded from CI logs, caches and uploaded artifacts.
-The project owner's clearance is specific to this assignment. [Release scope](pdxk-promotion-preflight.md) · [CERM API help](https://metalpdb.cerm.unifi.it/api_help) · [Repository source assessment](protein-trait-sources-round3.md)
+row identifies the reviewed candidate and its three mapped protein residues.
+Keep the full MetalPDB assignment, source receipt and curator approval TSV
+private, including in CI logs, caches and uploaded artifacts. [Release scope](pdxk-promotion-preflight.md) · [CERM API help](https://metalpdb.cerm.unifi.it/api_help) · [Repository source assessment](protein-trait-sources-round3.md)
 
 For the 4EN4 residue mapping, the fetcher can also retrieve the same compressed
 SIFTS XML from the PDBe web server if the EMBL-EBI FTP host is unavailable.

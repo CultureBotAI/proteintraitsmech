@@ -18,8 +18,9 @@ REGISTERED_APPROVALS: dict[tuple[str, str], dict[str, str]] = {
     }
 }
 
-# The owner confirmed redistribution of the approved native 4EN4 assignment
-# on 2026-12-08 UTC. The receipt identifies the assignment covered by that decision.
+# On 2026-12-08 UTC the owner cleared the project-derived resolver row and its
+# installed evidence. The full MetalPDB assignment, source receipt and approval
+# TSV stay private. Their provenance is verified using the registered digests.
 REGISTERED_REDISTRIBUTIONS = {
     _NATIVE_4EN4: {
         "receipt_sha256": "c98e733953751985b2fbd89f0a083f6a0bf6faea30c85ee500dc8f1603335404",
