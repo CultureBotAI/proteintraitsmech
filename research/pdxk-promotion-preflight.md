@@ -18,6 +18,8 @@ When the exact native occurrence appears in the durable registry, routine `valid
 
 ## Promotion boundary
 
+On 2026-12-08 UTC, the ordinary promoter on M5 verified the genuine approval against the original resolution, receipt and pinned source files. Its dry run reported one approved candidate, one proposed trait-record write and zero already present. The trait records and durable registries were unchanged after verification.
+
 The unedited native review TSV stops `promote` before any writes. The ordinary dry run takes the original resolution, the approved TSV and its independent SHA-256, staged registries, and both native replay roots. The disposable test also exercises an isolated apply and repeat apply. It compares durable file contents across both runs and validates all three bindings after removing staging. The fixture reviewer is labeled `AUTOMATED TEST FIXTURE ONLY`. Public installation of the CERM-derived site still requires a documented basis for redistributing those assignments. [Native transaction and post-install CI test](../tests/test_pdxk_installed_preflight.py)
 
 On an authorized machine, set `approved_sha256` to the public register's `ledger_sha256`. The first command verifies the genuine private approval and prints the public decision fields. The second runs the promoter in dry-run mode.

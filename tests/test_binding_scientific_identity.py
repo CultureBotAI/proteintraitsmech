@@ -352,6 +352,34 @@ def registered_public_approval(tmp_path, monkeypatch):
     return selected, path, pin
 
 
+def test_native_approval_cli_requires_registration(registered_public_approval, monkeypatch, capsys):
+    from adhoc import verify_pdxk_native_approval as verifier
+    from qualifying_resolution import PUBLIC_RESOLUTION_SHA256
+
+    selected, path, pin = registered_public_approval
+    ledger = (ROOT / public.PROVIDER_SOURCE).with_name("resolved.jsonl")
+    # Exercise the CLI with a publishable generation and its matching test approval.
+    monkeypatch.setattr(verifier, "NATIVE_RESOLUTION_SHA256", PUBLIC_RESOLUTION_SHA256)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["verify", "--resolved", str(ledger), "--approved", str(path), "--approved-sha256", pin],
+    )
+    key = selected["candidate_id"], selected["resolution_digest"]
+    assert verifier.main() == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "candidate_id": key[0],
+        "resolution_digest": key[1],
+        **REGISTERED_APPROVALS[key],
+    }
+
+    monkeypatch.delitem(REGISTERED_APPROVALS, key)
+    assert verifier.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "Native PDXK approval verification failed.\n"
+
+
 @pytest.mark.parametrize(
     "problem",
     [

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from qualifying_resolution import (  # noqa: E402
     NATIVE_RESOLUTION_SHA256,
     _pinned_resolution,
-    _read_approval,
+    _registered_approval,
     selected_approval_receipt,
 )
 
@@ -28,17 +28,15 @@ def main() -> int:
 
     try:
         selected = _pinned_resolution(args.resolved, NATIVE_RESOLUTION_SHA256)
-        receipt = selected_approval_receipt(args.approved, args.approved_sha256, selected)
-        # Authenticate this read against the same pin before exposing decision metadata.
-        row = _read_approval(args.approved.read_bytes(), args.approved_sha256)
+        registered = _registered_approval(selected)
+        if registered is None:
+            raise ValueError("No public registration for the native decision")
+        # The explicit TSV path verifies the scientific row and all five registered fields.
+        selected_approval_receipt(args.approved, args.approved_sha256, selected)
         registration = {
             "candidate_id": selected["candidate_id"],
             "resolution_digest": selected["resolution_digest"],
-            "reviewer": row["reviewer"],
-            "reviewed_at": row["reviewed_at"],
-            "decision": row["decision"],
-            "ledger_sha256": receipt["ledger_sha256"],
-            "row_sha256": receipt["row_sha256"],
+            **registered,
         }
     except Exception:
         # Parser and verifier exceptions can include private source values.
