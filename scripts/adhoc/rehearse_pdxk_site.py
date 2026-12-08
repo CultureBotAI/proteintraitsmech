@@ -19,13 +19,15 @@ import shutil
 import subprocess
 import sys
 
+from pdxk_installed_preflight import TARGET, restore_selected_target
 from pdxk_report_aliases import run_report_aliases
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 from pdxk_verified_receipt import SOURCE_FILES, _directory  # noqa: E402
+from pdxk_public_site import PROVIDER_SOURCE  # noqa: E402
+from qualifying_resolution import NATIVE_RESOLUTION_SHA256  # noqa: E402
 
-TARGET = Path("data/traits/structure/metal_site/metal-binding-site.yaml")
 STAGE = Path("reports/uniprot-grounding/pdxk-site-canary")
 CAPTURE = Path("data/grounding_snapshots/pdxk-4en4/site-capture-uniprot-2026_04")
 REVIEWED_HEAD = "c94ccefe9503ad1a888fc3ff3f8d8000f47732a1"
@@ -67,7 +69,7 @@ def prepare_checkout(dest: Path) -> None:
             "-z",
             "--",
             ":(glob)scripts/*.py",
-            str(TARGET),
+            str(Path(PROVIDER_SOURCE).parent),
             "data/grounding/protein_registry.jsonl",
             str(CAPTURE),
         ],
@@ -78,6 +80,8 @@ def prepare_checkout(dest: Path) -> None:
             name = Path(raw.decode())
             (dest / name.parent).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / name, dest / name)
+    (dest / TARGET.parent).mkdir(parents=True, exist_ok=True)
+    restore_selected_target(dest)
 
 
 def rehearse(evidence: Path, scratch: Path, compare: Path | None, baseline: bool) -> dict:
@@ -114,6 +118,7 @@ def rehearse(evidence: Path, scratch: Path, compare: Path | None, baseline: bool
     require(not stage.exists() and not list(receipts.iterdir()), "cold stage must start empty")
     run("cold", stage_args)
     cold = stage_hashes(stage)
+    require(cold["resolved.jsonl"] == NATIVE_RESOLUTION_SHA256, "historical resolution changed")
     disposition = json.loads((stage / "disposition.json").read_bytes())
     require(
         disposition["qualification_status"] == "QUALIFIED"

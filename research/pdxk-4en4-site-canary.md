@@ -73,27 +73,25 @@ connection. [wwPDB legacy coordinate file](https://files.rcsb.org/download/4EN4.
 
 ## Replay and disposition
 
-From the repository root, set `evidence_dir` to a private directory holding
-all eight named files. On M5 the two wwPDB files are in the same evidence
-directory as the six other captures. Use direct paths with regular files.
-The staging command builds a digest-named receipt in the specified existing
-directory. Keep the receipt and the stage private because they contain provider
-assignments.
+From the repository root, set `PDXK_EVIDENCE_DIR` to the private directory
+holding the eight original files. The rehearsal restores the checksum-verified
+4,090-byte preinstallation trait in a new scratch checkout and runs the native
+stager there. The release checkout contains the subsequently installed example.
+Keep the generated stage, receipt and source copies private.
 
 ```sh
 evidence_dir="${PDXK_EVIDENCE_DIR:?Set the path to the private eight-file directory}"
-receipts="$PWD/.temp/pdxk-receipts"
-mkdir -p -m 700 "$receipts"
-just stage-pdxk-site-canary --evidence-dir "$evidence_dir" --pdxk-receipt-root "$receipts" --apply
-just stage-pdxk-site-canary --evidence-dir "$evidence_dir" --pdxk-receipt-root "$receipts"
+replay="$PWD/.temp/pdxk-qa-replay"  # choose a new directory for each run
+uv run --extra molecular python scripts/adhoc/rehearse_pdxk_site.py \
+  --evidence-dir "$evidence_dir" --scratch "$replay" --reproduce-historical-aliases
+stage="$replay/checkout/reports/uniprot-grounding/pdxk-site-canary"
+historical_trait="$replay/checkout/data/traits/structure/metal_site/metal-binding-site.yaml"
 ```
 
-The second command verifies the existing receipt read-only. Omitting the receipt
-root retains the original workflow. Its applied disposition is **REJECTED** with
-`invalid:sifts_grounding_evidence:metalpdb_provider_receipt_required` and zero
-qualified rows.
+The rehearsal verifies both cold and warm staging and then rechecks the receipt
+read-only. The original proposal without a verified receipt is tested below.
 
-The private worktree output directory is `reports/uniprot-grounding/pdxk-site-canary/`.
+The private staging output directory is `$stage` in the scratch checkout.
 An empty stage replays the retained `UNIPROT_REST` generation offline. A fresh
 one-accession request bound the corrected candidate to UniProt release `2026_04`.
 The active snapshot's manifest SHA-256 is
@@ -119,27 +117,22 @@ Cold and warm offline replays reproduced every staging file and the receipt byte
 
 ### Reproducing the QA rehearsal
 
-The tracked rehearsal creates a checkout-shaped directory under fresh private
-scratch, runs the normal stage cold and warm, then moves its stage and roots
-aside for standalone validation. Its diagnostic tests operate on disposable
-copies. It records the command exits, source and stage hashes, and receipt
-identifier in `proof.json`. The optional historical comparison runs the
-validator from the reviewed Git object on another set of copies.
+The preceding command records the source hashes, stage hashes, receipt identifier
+and command exits in `$replay/proof.json`. To compare a prior completed native
+stage, add `--compare-stage /absolute/path/to/prior/stage` to a fresh rehearsal.
+The optional `--reproduce-historical-aliases` comparison reads Git commit
+`c94ccefe950`. Omit that option in a shallow checkout without that commit.
+The mechanical inspection can then record the original blank review and the
+exact historical trait used by the resolver.
 
 ```sh
-replay=.temp/pdxk-qa-replay  # must be new
-uv run --extra molecular python scripts/adhoc/rehearse_pdxk_site.py \
-  --evidence-dir "$evidence_dir" --scratch "$replay" \
-  --compare-stage reports/uniprot-grounding/pdxk-site-canary \
-  --reproduce-historical-aliases
 uv run --extra molecular python scripts/adhoc/inspect_pdxk_staging.py \
-  --stage "$replay/checkout/reports/uniprot-grounding/pdxk-site-canary" \
-  --pdxk-source-root "$evidence_dir" --pdxk-receipt-root "$replay/receipts" \
+  --stage "$stage" \
+  --pdxk-source-root "$replay/sources" --pdxk-receipt-root "$replay/receipts" \
   --scratch .temp/pdxk-qa-observation
 ```
 
-Omit `--compare-stage` on a checkout without a prior completed stage. The
-inspection writes a private, unadjudicated mechanical observation and checks
+The inspection writes a private, unadjudicated mechanical observation and checks
 the promoter's blank-review dry-run gate. The committed pytest cases exercise
 changes to the review fields and headers, recovery, and diagnostic destination
 aliases independently of that observation.
@@ -152,19 +145,17 @@ uv run --extra molecular pytest -q \
 
 ### Standalone verification
 
-Copy `qualified-proteins.jsonl`, `qualified-evidence.jsonl`, the digest-named
-receipt and all eight sources to independently located private directories.
-Only these inputs and the checkout are needed for the following staging check.
-The qualified protein row already has the standalone registry projection.
+Use the historical trait and the isolated registries from the rehearsal above.
+The staged protein reference is from release `2026_04`.
 
 ```sh
-check="$PWD/.temp/independent"
+check="$replay/standalone"
 uv run --extra molecular python scripts/validate_uniprot_grounding.py \
-  data/traits/structure/metal_site/metal-binding-site.yaml \
+  "$historical_trait" \
   --registry "$check/qualified-proteins.jsonl" \
   --evidence-registry "$check/qualified-evidence.jsonl" \
-  --pdxk-source-root "$check/sources" --pdxk-receipt-root "$check/receipts" \
-  --out "$check/private.tsv"
+  --pdxk-source-root "$replay/sources" --pdxk-receipt-root "$replay/receipts" \
+  --out "$check/manual-private.tsv"
 ```
 
 The expected exit is 0 with zero findings. This checks staging evidence. The
@@ -176,18 +167,16 @@ omitting both roots produces a receipt finding and exit 1.
 
 ### Reproducing the original proposal hold
 
-Run from the repository root after a successful private stage. The proposed
+Continue with the same scratch checkout. The proposed
 evidence lives in the selected candidate. The fetcher's `fragment` field is a
 staging input, so the standalone ProteinReference projection drops it.
 
 ```sh
-stage=reports/uniprot-grounding/pdxk-site-canary
-check=.temp/pdxk-semantic-check
-mkdir -p "$check"
+check="$replay/standalone"
 jq -ce '.grounding_evidence' "$stage/selected.jsonl" > "$check/proposed-evidence.jsonl"
 jq -ce 'del(.fragment)' "$stage/fetched-protein.jsonl" > "$check/protein.jsonl"
 uv run python scripts/validate_uniprot_grounding.py \
-  data/traits/structure/metal_site/metal-binding-site.yaml \
+  "$historical_trait" \
   --registry "$check/protein.jsonl" \
   --evidence-registry "$check/proposed-evidence.jsonl" \
   --out "$check/findings.tsv"

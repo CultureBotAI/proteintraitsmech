@@ -15,6 +15,25 @@ sys.path.insert(0, str(ROOT / "scripts" / "adhoc"))
 import pdxk_installed_preflight as preflight  # noqa: E402
 
 
+def test_historical_staging_checkout_restores_original_trait(tmp_path):
+    import rehearse_pdxk_site as historical
+    from qualifying_resolution import (
+        NATIVE_RESOLUTION_SHA256,
+        RELEASED_NATIVE_RESOLUTION,
+        _pinned_resolution,
+    )
+
+    installed = ROOT / preflight.TARGET
+    before = installed.read_bytes()
+    checkout = tmp_path / "historical"
+    historical.prepare_checkout(checkout)
+    selected = _pinned_resolution(RELEASED_NATIVE_RESOLUTION, NATIVE_RESOLUTION_SHA256)
+    restored = (checkout / preflight.TARGET).read_bytes()
+    assert restored == selected["record_preimage"].encode()
+    assert hashlib.sha256(restored).hexdigest() == selected["record_sha256"]
+    assert installed.read_bytes() == before
+
+
 def future_owner_decision(monkeypatch, selected):
     """Simulate a distinct future decision in the host process, never the real repository."""
     from qualifying_resolution import REGISTERED_APPROVALS
