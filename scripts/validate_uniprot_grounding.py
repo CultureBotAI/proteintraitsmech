@@ -1965,6 +1965,8 @@ def load_evidence_registry(
     dereference an object with unknown/missing fields or a bad digest.  A
     ``.jsonl.d`` path is a sharded registry (#801): each layout defect is a finding
     with its own code, and row findings name the shard file and line.
+    The installed evidence registry uses its paired protein registry by default.
+    Callers reading other evidence paths supply their own reference mapping.
     """
 
     evidence_registry: dict[str, dict[str, Any]] = {}
@@ -1980,6 +1982,9 @@ def load_evidence_registry(
         _evidence_finding(issue.code, issue.message, issue.file, issue.line)
         for issue in image.issues
     )
+    if registry is None and path.resolve() == DEFAULT_EVIDENCE_REGISTRY.resolve():
+        registry, reference_findings = load_registry(DEFAULT_REGISTRY)
+        findings.extend(reference_findings)
     for source, line_number, raw in image.lines:
         if not raw.strip():
             continue

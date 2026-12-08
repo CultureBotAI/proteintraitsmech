@@ -219,3 +219,27 @@ def test_released_native_evidence_authenticates_original_selection_and_clearance
         with monkeypatch.context() as context:
             context.delitem(register, key)
             assert expected in codes()
+
+
+def test_evidence_reader_uses_only_the_paired_or_explicit_protein_registry(tmp_path, monkeypatch):
+    import validate_uniprot_grounding as validator
+    from qualifying_resolution import RELEASED_NATIVE_RESOLUTION
+
+    evidence = json.loads(RELEASED_NATIVE_RESOLUTION.read_bytes())["grounding_evidence"]
+    installed = tmp_path / "evidence.jsonl"
+    installed.write_text(json.dumps(evidence) + "\n")
+    proteins = tmp_path / "proteins.jsonl"
+    proteins.write_text(json.dumps(read_reference()) + "\n")
+    monkeypatch.setattr(validator, "DEFAULT_EVIDENCE_REGISTRY", installed)
+    monkeypatch.setattr(validator, "DEFAULT_REGISTRY", proteins)
+    assert validator.load_evidence_registry(installed) == ({evidence["evidence_id"]: evidence}, [])
+
+    other = tmp_path / "other" / installed.name
+    other.parent.mkdir()
+    other.write_bytes(installed.read_bytes())
+    for rows, findings in (
+        validator.load_evidence_registry(installed, registry={}),
+        validator.load_evidence_registry(other),
+    ):
+        assert rows == {}
+        assert {finding.code for finding in findings} == {"metalpdb_provider_receipt_required"}
