@@ -34,6 +34,76 @@ def test_historical_staging_checkout_restores_original_trait(tmp_path):
     assert installed.read_bytes() == before
 
 
+@pytest.fixture
+def comparison_stages(tmp_path):
+    current = tmp_path / "current"
+    frozen = tmp_path / "frozen"
+    copied = tmp_path / "sources"
+    for directory in (current, frozen):
+        directory.mkdir()
+        (directory / "inputs.json").write_text(json.dumps({"evidence_dir": str(copied)}))
+        (directory / "outputs.json").write_text("{}\n")
+    return current, frozen, copied
+
+
+def test_historical_compare_permits_relocation_only(comparison_stages):
+    import rehearse_pdxk_site as historical
+
+    current, frozen, copied = comparison_stages
+    cold = historical.stage_hashes(current)
+    assert historical.compare_stage(current, copied, cold, frozen) == []
+    prior = frozen / "different historical captures"
+    (frozen / "inputs.json").write_text(json.dumps({"evidence_dir": str(prior)}))
+    before = historical.stage_hashes(frozen)
+    assert historical.compare_stage(current, copied, cold, frozen) == ["inputs.json"]
+    assert not prior.exists() and historical.stage_hashes(frozen) == before
+    (frozen / "outputs.json").write_text('{"changed":true}\n')
+    with pytest.raises(ValueError, match="frozen stage differs"):
+        historical.compare_stage(current, copied, cold, frozen)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "{",
+        "[]",
+        "{}",
+        '{"evidence_dir":null}',
+        '{"evidence_dir":""}',
+        '{"evidence_dir":"relative/path"}',
+        '{"evidence_dir":"/a/../b"}',
+        r'{"evidence_dir":"/a/\u0000"}',
+        '{"evidence_dir":"/one","other":true}',
+        '{"evidence_dir":"/one","evidence_dir":"/two"}',
+    ],
+)
+def test_historical_compare_rejects_invalid_prior_inputs(comparison_stages, raw):
+    import rehearse_pdxk_site as historical
+
+    current, frozen, copied = comparison_stages
+    (frozen / "inputs.json").write_text(raw)
+    before = historical.stage_hashes(frozen)
+    with pytest.raises(ValueError):
+        historical.compare_stage(current, copied, historical.stage_hashes(current), frozen)
+    assert historical.stage_hashes(frozen) == before
+
+
+def test_historical_compare_checks_identical_and_current_input_metadata(comparison_stages):
+    import rehearse_pdxk_site as historical
+
+    current, frozen, copied = comparison_stages
+    for directory in (current, frozen):
+        (directory / "inputs.json").write_text(
+            json.dumps({"evidence_dir": str(copied), "extra": 1})
+        )
+    cold = historical.stage_hashes(current)
+    assert cold == historical.stage_hashes(frozen)
+    with pytest.raises(ValueError, match="inputs.json"):
+        historical.compare_stage(current, copied, cold, frozen)
+    with pytest.raises(ValueError, match="inputs.json"):
+        historical.compare_stage(current, copied, cold, None)
+
+
 def future_owner_decision(monkeypatch, selected):
     """Simulate a distinct future decision in the host process, never the real repository."""
     from qualifying_resolution import REGISTERED_APPROVALS

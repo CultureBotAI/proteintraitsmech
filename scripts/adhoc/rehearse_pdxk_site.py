@@ -46,6 +46,47 @@ def require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def stage_evidence_dir(stage: Path) -> Path:
+    def locator_fields(pairs):
+        # Inspect the pair count before a JSON decoder can collapse duplicate keys.
+        require(len(pairs) == 1 and pairs[0][0] == "evidence_dir", "invalid inputs.json fields")
+        return dict(pairs)
+
+    locator = json.loads((stage / "inputs.json").read_bytes(), object_pairs_hook=locator_fields)
+    require(
+        isinstance(locator, dict) and isinstance(locator["evidence_dir"], str),
+        "invalid inputs.json locator",
+    )
+    value = locator["evidence_dir"]
+    path = Path(value)
+    # The stager writes the direct absolute spelling. A historical directory can
+    # belong to another host, so validate its syntax without resolving or opening it.
+    require(
+        path.is_absolute()
+        and ".." not in path.parts
+        and "\x00" not in value
+        and str(path) == value,
+        "invalid inputs.json evidence directory",
+    )
+    return path
+
+
+def compare_stage(
+    stage: Path, copied: Path, cold: dict[str, str], frozen: Path | None
+) -> list[str] | None:
+    require(
+        stage_evidence_dir(stage) == copied, "stage source locator differs from supplied copies"
+    )
+    if frozen is None:
+        return None
+    stage_evidence_dir(frozen)
+    old = stage_hashes(frozen)
+    require(set(old) == set(cold), "frozen and current stage have different output files")
+    differences = sorted(name for name in cold if cold[name] != old[name])
+    require(set(differences) <= {"inputs.json"}, f"frozen stage differs: {differences}")
+    return differences
+
+
 def copy_inputs(evidence: Path, dest: Path) -> dict[str, str]:
     dest.mkdir(mode=0o700)
     digests = {}
@@ -133,18 +174,7 @@ def rehearse(evidence: Path, scratch: Path, compare: Path | None, baseline: bool
     run("warm", stage_args)
     require(stage_hashes(stage) == cold and sha256(receipt) == receipt_sha, "warm replay changed")
 
-    differences = None
-    if compare:
-        old = stage_hashes(compare)
-        require(set(old) == set(cold), "frozen and current stage have different output files")
-        differences = sorted(name for name in cold if cold[name] != old[name])
-        # Only this locator is machine-specific. The native fetch and resolution
-        # include their original digests and the review is included byte-for-byte.
-        require(set(differences) <= {"inputs.json"}, f"frozen stage differs: {differences}")
-    require(
-        json.loads((stage / "inputs.json").read_bytes())["evidence_dir"] == str(copied),
-        "stage source locator differs from supplied copies",
-    )
+    differences = compare_stage(stage, copied, cold, compare)
 
     standalone = scratch / "standalone"
     standalone.mkdir(mode=0o700)
