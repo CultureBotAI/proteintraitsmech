@@ -4697,15 +4697,20 @@ def test_promoter_refuses_stale_durable_record_receipt_without_any_write(local_s
     assert all(local_sources[key].read_bytes() == value for key, value in before.items())
 
 
+@pytest.mark.parametrize("change", ["source pin", "numeric type"])
 def test_promoter_refuses_stale_content_gate_projection_with_valid_receipt_digest(
-    local_sources, capsys
+    local_sources, capsys, change
 ):
     assert ground.main(_resolve_args(local_sources)) == 0
     approved = local_sources["review"].with_name("stale-gate-binding-approved.tsv")
     _approve(local_sources["review"], approved)
     assert ground.main(_promote_args(local_sources, approved, apply=True)) == 0
     receipt = _jsonl_rows(local_sources["durable_bindings"])[0]
-    receipt["content_gate_projection"]["source_artifact_sha256"]["interpro_xml"] = "0" * 64
+    if change == "source pin":
+        receipt["content_gate_projection"]["source_artifact_sha256"]["interpro_xml"] = "0" * 64
+    else:
+        assert receipt["content_gate_projection"]["schema_version"] == 1
+        receipt["content_gate_projection"]["schema_version"] = 1.0
     receipt["content_gate_digest"] = ground._value_digest(receipt["content_gate_projection"])
     _jsonl(local_sources["durable_bindings"], [receipt])
     before = {

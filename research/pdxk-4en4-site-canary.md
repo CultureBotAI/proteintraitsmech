@@ -1,10 +1,16 @@
 # Human PDXK Thr148 and the 4EN4 metal site
 
-For issue #1393, the normal grounding resolver processed one candidate for
-`proteintraitsmech:METAL_BINDING_SITE` (`STRUCT_METAL_SITE`). Its disposition was
-**REJECTED**, with the single reason
-`invalid:sifts_grounding_evidence:metalpdb_provider_receipt_required`.
-Both qualified staging registries had zero rows.
+For issues #1393 and #1401 the normal resolver produced **one QUALIFIED
+reference-site staging row** for human O00764 and
+`proteintraitsmech:METAL_BINDING_SITE` (`STRUCT_METAL_SITE`). A private
+content-addressed receipt lets the standalone validator reproduce that row
+from native source bytes. The candidate and the original proposed evidence
+retain their identifiers. The qualified evidence has its own identifier.
+On 2026-12-08 UTC, Codex (AI curator) approved the complete native selection for
+the metal site in reference PDXK after checking the private assignment. The owner
+cleared the decision, the project-derived resolver row and its installed evidence
+for public release. The production writer checks scientific approval and release
+permission independently. [Full-site curator review](../reviews/structured/20261208T005226Z-pdxk-native-site-curation/review.md) · [Decision and release registers](../scripts/pdxk_registered_approvals.py)
 
 ## What intersects at Thr148
 
@@ -41,8 +47,8 @@ Thr148Met on coordination or disease mechanism would require variant-specific ev
 
 ## Source pins
 
-The six files below were captured on 2026-12-06 UTC and are in the private M5 directory
-`/Users/marcin/agent-work/ProteinTraitsMech/p1-pdxk-20261205/evidence`.
+The six files below were captured on 2026-12-06 UTC and are held in the private M5
+evidence directory.
 The mapping and crosswalk store the GET URLs and byte digests. On an authorized
 machine, request each historical artifact with
 `literature get --id ID --kind artifact --sha256 DIGEST` and place the verified
@@ -57,15 +63,35 @@ bytes under the filename in the table. The coordinator tracks library availabili
 | `uniprot.headers` | `source:uniprot:O00764-release-headers` | `1c648924631215d1bd2f6abce7c568dffc89a3f478ce390a99e5d97d95c01cbe` | HTTP 200 and `X-UniProt-Release: 2026_04` for the entry |
 | `dismech.yaml` | `source:dismech:MONDO-0032792-yaml` | `cbf51693624ae23ec9ff62d2d7e98f36c705120594e112e3ff3dc17f9ac3a647` | Commit `b59041c85843a7bdde1591dbf31dd37608d4e714`, blob `615f397336c785b43345caf2a4a650e797492b86`. [Pinned DisMech record](https://github.com/monarch-initiative/dismech/blob/b59041c85843a7bdde1591dbf31dd37608d4e714/kb/disorders/Neuropathy_Hereditary_Motor_And_Sensory_Type_VIc_With_Optic_Atrophy.yaml) |
 
+The verified receipt also requires the two CC0 wwPDB deposition files. Use
+the existing `4EN4.cif` capture identified above. For `4EN4.pdb` the raw
+SHA-256 is `f34d4b4c4cb9849298fccad2f946079d4c34cacc6d39b05db0c1c8eb5c7bf23e`.
+MetalPDB reports legacy PDB atom serials. The mmCIF uses a different atom ID
+for the sodium ion. The verifier resolves each assigned serial in the legacy
+file, matches the atom and coordinates in the mmCIF and checks the deposited
+connection. [wwPDB legacy coordinate file](https://files.rcsb.org/download/4EN4.pdb) · [wwPDB mmCIF coordinate file](https://files.rcsb.org/download/4EN4.cif)
+
 ## Replay and disposition
 
+From the repository root, set `PDXK_EVIDENCE_DIR` to the private directory
+holding the eight original files. The rehearsal restores the checksum-verified
+4,090-byte preinstallation trait in a new scratch checkout and runs the native
+stager there. The release checkout contains the subsequently installed example.
+Keep the generated stage, receipt and source copies private.
+
 ```sh
-evidence_dir=/Users/marcin/agent-work/ProteinTraitsMech/p1-pdxk-20261205/evidence
-just stage-pdxk-site-canary --evidence-dir "$evidence_dir"          # read-only crosswalk
-just stage-pdxk-site-canary --evidence-dir "$evidence_dir" --apply  # cold or repeated offline replay
+evidence_dir="${PDXK_EVIDENCE_DIR:?Set the path to the private eight-file directory}"
+replay="$PWD/.temp/pdxk-qa-replay"  # choose a new directory for each run
+uv run --extra molecular python scripts/adhoc/rehearse_pdxk_site.py \
+  --evidence-dir "$evidence_dir" --scratch "$replay" --reproduce-historical-aliases
+stage="$replay/checkout/reports/uniprot-grounding/pdxk-site-canary"
+historical_trait="$replay/checkout/data/traits/structure/metal_site/metal-binding-site.yaml"
 ```
 
-The private worktree output directory is `reports/uniprot-grounding/pdxk-site-canary/`.
+The rehearsal verifies both cold and warm staging and then rechecks the receipt
+read-only. The original proposal without a verified receipt is tested below.
+
+The private staging output directory is `$stage` in the scratch checkout.
 An empty stage replays the retained `UNIPROT_REST` generation offline. A fresh
 one-accession request bound the corrected candidate to UniProt release `2026_04`.
 The active snapshot's manifest SHA-256 is
@@ -78,27 +104,79 @@ derive from UniProt Consortium data under CC BY 4.0. [Retained generations](../d
 An applied retry acquires the stage lock, invalidates `disposition.json` and
 verifies any installed fetch generation before writing its bound files. At
 completion the stager reconstructs the crosswalk from pinned inputs and checks
-the staged bytes, IDs and digest. Read-only inspection preserves the previous stage.
+the staged bytes, IDs and digest. It also renders the native review TSV from
+the persisted resolution and requires an exact byte match,
+including the header, displayed scientific fields and blank decision fields,
+before writing the disposition. Read-only inspection preserves the previous stage.
 
 `crosswalk.json` binds the disease row and canonical feature to the observed contact.
 `mapping.jsonl` contains both complete shells and the three residue mappings.
 `resolved.jsonl`, `review.tsv` and `disposition.json` record the resolver decision.
 The live request selected one canonical accession and discarded both unrequested isoforms.
-A second run reproduced every staging file byte for byte.
-### Standalone semantic check
+Cold and warm offline replays reproduced every staging file and the receipt byte for byte.
 
-Run from the repository root after a successful private stage. The proposed
+### Reproducing the QA rehearsal
+
+The preceding command records the source hashes, stage hashes, receipt identifier
+and command exits in `$replay/proof.json`. To compare a prior completed native
+stage, add `--compare-stage /absolute/path/to/prior/stage` to a fresh rehearsal.
+The optional `--reproduce-historical-aliases` comparison reads Git commit
+`c94ccefe950`. Omit that option in a shallow checkout without that commit.
+The mechanical inspection can then record the original blank review and the
+exact historical trait used by the resolver.
+
+```sh
+uv run --extra molecular python scripts/adhoc/inspect_pdxk_staging.py \
+  --stage "$stage" \
+  --pdxk-source-root "$replay/sources" --pdxk-receipt-root "$replay/receipts" \
+  --scratch .temp/pdxk-qa-observation
+```
+
+The inspection writes a private, unadjudicated mechanical observation and checks
+the promoter's blank-review dry-run gate. The committed pytest cases exercise
+changes to the review fields and headers, recovery, and diagnostic destination
+aliases independently of that observation.
+
+```sh
+uv run --extra molecular pytest -q \
+  tests/test_stage_pdxk_site_canary.py::test_changed_review_template_blocks_completion_and_recovers \
+  tests/test_validate_uniprot_grounding.py::test_validator_refuses_private_report_alias
+```
+
+### Standalone verification
+
+Use the historical trait and the isolated registries from the rehearsal above.
+The staged protein reference is from release `2026_04`.
+
+```sh
+check="$replay/standalone"
+uv run --extra molecular python scripts/validate_uniprot_grounding.py \
+  "$historical_trait" \
+  --registry "$check/qualified-proteins.jsonl" \
+  --evidence-registry "$check/qualified-evidence.jsonl" \
+  --pdxk-source-root "$replay/sources" --pdxk-receipt-root "$replay/receipts" \
+  --out "$check/manual-private.tsv"
+```
+
+The expected exit is 0 with zero findings. This checks staging evidence. The
+validator prints `qualified record bindings: NOT CHECKED` for the flat staging
+registry. Choose an independent findings path. The validator rejects a diagnostic
+path that aliases a protected source or receipt file, including through a
+symlink or hard link. Removing a required source, changing its bytes or
+omitting both roots produces a receipt finding and exit 1.
+
+### Reproducing the original proposal hold
+
+Continue with the same scratch checkout. The proposed
 evidence lives in the selected candidate. The fetcher's `fragment` field is a
 staging input, so the standalone ProteinReference projection drops it.
 
 ```sh
-stage=reports/uniprot-grounding/pdxk-site-canary
-check=.temp/pdxk-semantic-check
-mkdir -p "$check"
+check="$replay/standalone"
 jq -ce '.grounding_evidence' "$stage/selected.jsonl" > "$check/proposed-evidence.jsonl"
 jq -ce 'del(.fragment)' "$stage/fetched-protein.jsonl" > "$check/protein.jsonl"
 uv run python scripts/validate_uniprot_grounding.py \
-  data/traits/structure/metal_site/metal-binding-site.yaml \
+  "$historical_trait" \
   --registry "$check/protein.jsonl" \
   --evidence-registry "$check/proposed-evidence.jsonl" \
   --out "$check/findings.tsv"
@@ -113,11 +191,109 @@ The expected validator exit status is **1**. The TSV contains exactly one
 | Candidate | `ug-aed514e8cff83b21f487b56727db14064f36ed016c0380967736bd56716fd49f` |
 | MetalPDB site capture | `metalpdb-site-capture:sha256:fb5c5b0b5f531ebcd58e58ce2a3a7d9d451767ec813434a51aa415b4e7129018` |
 | UniProt fetch receipt | `uniprot-registry-fetch-receipt:fc4059580321efbc26edfcd01ec839b3540fc1faf375d092e3865b620fe47c0d` |
-| Site mapping | `metalpdb-sifts-mapping:479ad2cfd48524962c636fa8f499e933e938bb4c7f3ebbfa7fc4b5d77c789a66` |
+| Original candidate mapping (2026_03 protein anchor) | `metalpdb-sifts-mapping:479ad2cfd48524962c636fa8f499e933e938bb4c7f3ebbfa7fc4b5d77c789a66` |
 | Proposed evidence | `ug-evidence:35f5f43fcba95c697115b4058e4c8b57bb7b6a3803189f81b11553c5c6c621ad` |
+| Portable mapping (2026_04 reference) | `metalpdb-sifts-mapping:697ab575139a2711f93330055068eb900fb3590d0e4496df739e52937e8ba51f` |
+| Private receipt SHA-256 | `c98e733953751985b2fbd89f0a083f6a0bf6faea30c85ee500dc8f1603335404` |
+| Qualified evidence | `ug-evidence:72fba8beed277bd3df48073abb42ede3b6c92f568f937cce29622961967af456` |
+| Qualified resolution digest in the canary stage | `40a82fc12efc2d4a321eeee80e064f6ec254e894bc5b383022933e283c1576ac` |
 
-Qualification requires the semantic validator to recognize and verify a MetalPDB
-source-site receipt and its complete SIFTS donor mapping. The promoter also
-requires a durable SIFTS mapping registry with standalone replay. The pinned
-captures and private staging rows are available for that work. Promotion requires
-specific owner approval and curator review.
+The evidence uses `provider_kind=SIFTS`, `evidence_source=MetalPDB` and
+`provider_source=urn:proteintraitsmech:metalpdb-sifts-receipt:sha256:<receipt SHA-256>`.
+The verifier checks the complete receipt bytes, rebuilds both provider shells
+and all donor mappings, and reconstructs the exact canonical evidence projection.
+The source release identifies the site capture. The provider release records the
+SIFTS entry date and its normalized UniProt release. The wwPDB deposition,
+SIFTS version fields and UniProt HTTP release retain their native provenance.
+
+## Installed-state preflight
+
+`CDD:cd01173` and `PANTHER:PTHR10534` both use the one durable
+`UniProtKB:O00764` reference at release `2026_03`. The preflight copies
+their YAML, evidence rows and qualified-record bindings and checks them byte for
+byte after adding the PDXK example to the copied metal-site record. That record
+also retains its PDB:2CBA carbonic-anhydrase structural exemplar.
+
+The native receipt still describes the protein at `2026_04`. The release-reuse
+check requires the pinned `2026_03` registry row and equality of every protein
+reference field except the release, including the complete sequence, sequence
+version, taxon and reviewed status. The original candidate and resolution digest
+in the table above belong to the selection at `2026_04`. In the version-2
+record binding, `selected_candidate_id` and `selected_resolution_digest` point
+back to that exact resolver output. The binding's `candidate_id` is derived
+separately using the installed `2026_03` reference. Both derivations use the
+original candidate's SIFTS mapping ID. The portable mapping ID belongs to the
+independently rebuilt `2026_04` receipt. The standalone validator checks the
+installed evidence and the pinned original resolution. The selected row
+identifies the native candidate the curator approved.
+Release reuse here applies to this specific O00764 reference pair and the pinned
+selections. [Broader provider release question, #821](https://github.com/CultureBotAI/proteintraitsmech/issues/821) · [Binding identity, #858](https://github.com/CultureBotAI/proteintraitsmech/issues/858)
+
+### Run the two CI checks
+
+The **PDXK public preflight** workflow runs its offline control on pull requests.
+The **Live native PDXK source verification** job runs on the upstream `main` merge
+queue, on pushes to `main` and on manual dispatches at `main`. Its result
+identifies the commit that passed live source verification. Pull requests verify
+the published evidence offline. To run both commands from the repository
+root after `uv sync --locked --extra molecular`, set `RUNNER_TEMP` to a private,
+existing absolute directory outside the checkout. Use a fresh `open-pdxk`
+subdirectory for each offline rehearsal.
+
+```sh
+.venv/bin/python -B scripts/adhoc/pdxk_installed_preflight.py --scratch "$RUNNER_TEMP/open-pdxk"
+.venv/bin/python -B scripts/adhoc/check_pdxk_live.py
+```
+
+1. **Offline UniProt control.** The first command uses the checked-in
+   `2026_04` UniProt response, its single Thr148 sodium-binding feature, and
+   pinned wwPDB and SIFTS excerpts for that contact. It exercises a separate
+   `UNIPROT_FEATURE` selection and the release-reuse binding for that one
+   residue. Its passing condition after staging is removed is three records,
+   one registry protein, three evidence rows, three bindings and zero semantic
+   findings. MetalPDB's provider-defined two-metal site and complete donor
+   assignments require the native check below. The general producer work for
+   other UniProt features belongs to [issue #655](https://github.com/CultureBotAI/proteintraitsmech/issues/655).
+2. **Native MetalPDB/SIFTS replay.** The second command anonymously fetches the
+   two CERM responses, the SIFTS XML, the UniProt entry, the pinned DisMech YAML
+   and both wwPDB coordinate files. The eighth file is the original UniProt HTTP
+   header capture from 2026-12-06. The fetcher verifies each file against its
+   historical SHA-256. The local live fetch test read back all eight files and
+   matched their names and digests. The wrapper rebuilds the original native
+   selection, verifies its candidate, evidence ID, receipt hash and resolution
+   digest, and rehearses installed replay after removing staging. Acquisition
+   fails if the configured sources cannot reproduce the historical bytes. Read
+   the hosted result for the specific commit before recording a CI pass.
+
+The workflow keeps raw responses and the reconstructed receipt in temporary
+runner storage and removes that directory after replay. The released resolver
+row identifies the reviewed candidate and its three mapped protein residues.
+Keep the full MetalPDB assignment, source receipt and curator approval TSV
+private, including in CI logs, caches and uploaded artifacts. [Release scope](pdxk-promotion-preflight.md) · [CERM API help](https://metalpdb.cerm.unifi.it/api_help) · [Repository source assessment](protein-trait-sources-round3.md)
+
+For the 4EN4 residue mapping, the fetcher can also retrieve the same compressed
+SIFTS XML from the PDBe web server if the EMBL-EBI FTP host is unavailable.
+The two HTTPS endpoints returned the same 37,879 bytes. The verifier checks the
+original SIFTS SHA-256 on every download. [PDBe 4EN4 SIFTS XML](https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz) · [SIFTS distribution paths](https://www.ebi.ac.uk/pdbe/docs/sifts/quick.html)
+
+### Historical controls and curator decision
+
+At `3804a2e4b3d`, the validator accepted a nonempty binding candidate ID.
+The earlier rehearsal passed each release in isolation. Combining all three
+records under `2026_04` invalidated both InterPro example releases, using only
+`2026_03` failed the native PDXK check, and adding a second accession row
+produced `duplicate_registry_key`. These cases remain regression controls for
+the original, unmodified rows. The test takes the eight private sources.
+
+```sh
+PDXK_NATIVE_SOURCE_ROOT="$evidence_dir" uv run --extra molecular pytest -q tests/test_pdxk_installed_state.py
+```
+
+The native `record_review.py inspect` and `validate` accepted a private
+mechanical observation with `scientific_review: false`. The untouched
+`review.tsv` gives promoter exit 2 with `approval TSV contains no
+decision=APPROVED rows`. The genuine decision is recorded in a separate private
+approval TSV. The public register binds its checksums to the original candidate
+and resolution digest. Fixture decisions exercise the writer only in the
+isolated rehearsal. [Installed-state verification and public release scope](pdxk-promotion-preflight.md)
+The site evidence concerns coordination in reference PDXK. The effect of p.Thr148Met remains a separate scientific question.

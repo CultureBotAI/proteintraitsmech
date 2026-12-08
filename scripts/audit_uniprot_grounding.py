@@ -566,7 +566,7 @@ def scan_records(
                     if not semantic_loaded:
                         protein_registry, protein_findings = load_registry(protein_registry_path)
                         evidence_registry, evidence_findings = load_evidence_registry(
-                            evidence_registry_path
+                            evidence_registry_path, registry=protein_registry
                         )
                         semantic_input_findings = [
                             *protein_findings,

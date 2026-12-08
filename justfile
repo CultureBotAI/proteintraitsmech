@@ -641,7 +641,14 @@ stage-biolip-sifts-mappings *args:
 
 # Reproduce the single PDXK variant/site candidate from private, pinned inputs.
 stage-pdxk-site-canary *args:
-    uv run python scripts/stage_pdxk_site_canary.py {{args}}
+    #!/usr/bin/env bash
+    extra=()
+    for arg in "$@"; do
+        case "$arg" in
+            --pdxk-receipt-root|--pdxk-receipt-root=*) extra=(--extra molecular);;
+        esac
+    done
+    exec uv run "${extra[@]}" python scripts/stage_pdxk_site_canary.py "$@"
 
 # Fetch release-pinned UniProt references for BioLiP/SIFTS mapping candidates.
 fetch-biolip-sifts-uniprot *args:

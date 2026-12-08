@@ -29,6 +29,24 @@ on:
       - "scripts/validate_uniprot_grounding.py"
       # the sharded-registry reader the grounding validator imports (#801)
       - "scripts/grounding_registry_layout.py"
+      - "scripts/adhoc/check_pdxk_live.py"
+      - "scripts/adhoc/pdxk_installed_preflight.py"
+      - "scripts/fetch_pdxk_native_receipts.py"
+      - "scripts/pdxk_reference_reuse.py"
+      - "scripts/pdxk_public_site.py"
+      - "scripts/pdxk_verified_receipt.py"
+      - "scripts/pdxk_variant.py"
+      - "scripts/pdxk_sifts.py"
+      - "scripts/pdxk_metalpdb.py"
+      - "scripts/pdxk_candidate.py"
+      - "scripts/pdxk_fetch_generation.py"
+      - "scripts/pdxk_fixture_promotion.py"
+      - "scripts/pdxk_fixture_content_gate.py"
+      - "scripts/stage_pdxk_site_canary.py"
+      - "scripts/qualifying_resolution.py"
+      - "scripts/pdxk_registered_approvals.py"
+      - "scripts/ground_uniprot_examples.py"
+      - "data/grounding_snapshots/pdxk-4en4/**"
       # the UniProt fact method and evidence policy the grounding validator imports (#977)
       - "scripts/uniprot_membership_snapshot.py"
       # the GO true-path edge reader the grounding validator imports, and its OBO helper (#1002)
@@ -100,7 +118,7 @@ jobs:
         if: steps.scope.outputs.mode == 'changed' && steps.scope.outputs.changed_count != '0'
         run: |
           mapfile -t files < changed_traits.txt
-          uv run python scripts/validate_uniprot_grounding.py --allow-missing "${files[@]}"
+          uv run --extra molecular python scripts/adhoc/check_pdxk_live.py scripts/validate_uniprot_grounding.py --allow-missing "${files[@]}"
 
       - name: Structural audit (changed files)
         if: steps.scope.outputs.mode == 'changed' && steps.scope.outputs.changed_count != '0'
@@ -108,13 +126,15 @@ jobs:
           mapfile -t files < changed_traits.txt
           uv run python scripts/audit_causal_graphs.py "${files[@]}"
 
+      # Check the pinned source inputs at the start of the full scan so an
+      # unavailable input is reported before the independent schema scan.
+      - name: UniProt grounding validation (full corpus)
+        if: steps.scope.outputs.mode == 'full'
+        run: uv run --extra molecular python scripts/adhoc/check_pdxk_live.py scripts/validate_uniprot_grounding.py
+
       - name: Strict validation (full corpus)
         if: steps.scope.outputs.mode == 'full'
         run: uv run python scripts/validate_strict.py
-
-      - name: UniProt grounding validation (full corpus)
-        if: steps.scope.outputs.mode == 'full'
-        run: uv run python scripts/validate_uniprot_grounding.py
 
       - name: Structural audit (full corpus)
         if: steps.scope.outputs.mode == 'full'
