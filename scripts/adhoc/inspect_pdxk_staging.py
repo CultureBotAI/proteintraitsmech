@@ -7,6 +7,7 @@ in a new .temp subdirectory. Run from the repository with its Python environment
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import shlex
@@ -18,6 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from pdxk_verified_receipt import SOURCE_FILES, receipt_path  # noqa: E402
+from qualifying_resolution import NATIVE_RESOLUTION_SHA256, _pinned_resolution  # noqa: E402
 from stage_pdxk_site_canary import verified_review_resolution  # noqa: E402
 
 STAGE_FILES = (
@@ -137,7 +139,7 @@ def observation(inspection, checks, row, resolved, start, finish):
         "findings": [],
         "actions": [],
         "limitations": [
-            "Independent scientific assessment and curator approval remain outstanding.",
+            "This observation covers the original blank review template. The subsequent curator decision is recorded separately.",
             "The structural observation covers the reference protein. Variant effect needs separate evidence.",
         ],
     }
@@ -175,6 +177,13 @@ def main():
         ROOT / stage, disposition, source_root=ROOT / source, receipt_root=ROOT / receipts
     )
     resolved = stage / "resolved.jsonl"
+    if row != _pinned_resolution(ROOT / resolved, NATIVE_RESOLUTION_SHA256):
+        raise ValueError("stage differs from the pinned historical PDXK selection")
+    preimage = row["record_preimage"].encode("utf-8")
+    if hashlib.sha256(preimage).hexdigest() != row["record_sha256"]:
+        raise ValueError("historical record differs from the selected record digest")
+    historical_record = scratch / "metal-binding-site.yaml"
+    historical_record.write_bytes(preimage)
     review = stage / "review.tsv"
     before = (ROOT / review).read_bytes()
     target = {
@@ -196,7 +205,7 @@ def main():
     inputs += [source / f for f in SOURCE_FILES]
     inputs += [
         receipts / name,
-        row["record_path"],
+        historical_record.relative_to(ROOT),
         "schema/record_review.yaml",
         "src/proteintraitsmech/schema/proteintraitsmech.yaml",
     ]

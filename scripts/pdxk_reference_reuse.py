@@ -65,6 +65,21 @@ def native_reference_for(evidence: dict) -> dict:
     return _staged_reference(json.loads(_capture_bundle(CAPTURE_DIR)["fetched-protein.jsonl"].raw))
 
 
+def verify_released_native(evidence: dict, reference: dict, ledger) -> None:
+    """Match the installed row to the reviewed, byte-pinned native selection."""
+    from pdxk_fixture_promotion import verify_registered_redistribution
+    from qualifying_resolution import RELEASED_NATIVE_RESOLUTION, verify_selected_resolution_ledger
+
+    if reference.get("uniprot_release") != "2026_03":
+        raise ValueError("expected the installed PDXK reference for released evidence")
+    native = native_reference_for(evidence)
+    check_reference(native, reference)
+    selected = verify_selected_resolution_ledger(
+        ledger or RELEASED_NATIVE_RESOLUTION, evidence=evidence, native_reference=native
+    )
+    verify_registered_redistribution(selected)
+
+
 def verify_private(
     evidence, reference, *, source_root, receipt_root, binding_resolution_ledger=None
 ):

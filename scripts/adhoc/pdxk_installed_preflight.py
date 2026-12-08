@@ -64,7 +64,10 @@ PROVIDER_ENV = (
 APPROVAL_ENV = ("PDXK_VERIFIED_APPROVAL_LEDGER", "PDXK_VERIFIED_APPROVAL_SHA256")
 REPLAY_ENV = (*PROVIDER_ENV, *APPROVAL_ENV)
 GOVERNANCE = Path("scripts/pdxk_registered_approvals.py")
-EMPTY_FIXTURE_GOVERNANCE = b'"""Disposable test checkout: no owner decisions are installed."""\nREGISTERED_APPROVALS = {}\n'
+EMPTY_FIXTURE_GOVERNANCE = (
+    b'"""Disposable test checkout: no owner decisions are installed."""\n'
+    b"REGISTERED_APPROVALS = {}\nREGISTERED_REDISTRIBUTIONS = {}\n"
+)
 # These pins attest solely to the generated, clearly labeled QA TSVs. Neither
 # is an owner registration or an approval for installing the original selection.
 FIXTURE_APPROVAL_SHA256 = {
@@ -467,6 +470,13 @@ def _run(checkout, stage, *, source_root, receipt_root, promoter_fixture):
                 in ordinary.stdout
                 and _durable_image(checkout) == original_image,
                 "ordinary attended native dry-run failed or mutated durable bytes",
+            )
+            uncleared = _cli(checkout, "ground_uniprot_examples.py", [*args[:-2], "--apply"])
+            _require(
+                uncleared.returncode == 2
+                and "no redistribution clearance" in uncleared.stderr
+                and _durable_image(checkout) == original_image,
+                "ordinary native apply must reject a fixture decision before writing",
             )
         finally:
             marker.rmdir()
