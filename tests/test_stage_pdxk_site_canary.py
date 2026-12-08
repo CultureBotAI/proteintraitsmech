@@ -444,14 +444,15 @@ def test_selector_relocation_rejects_changed_selection(relocated_selection, forg
 
 
 @pytest.mark.parametrize("verified", [False, True], ids=["original-hold", "verified-receipt"])
-def test_cold_offline_resolution_with_only_source_captures(tmp_path, monkeypatch, verified):
-    import shutil
+def test_cold_offline_resolution_with_only_source_captures(
+    tmp_path, monkeypatch, verified, pdxk_preinstallation_record
+):
     import socket
 
     checkout = tmp_path.resolve() / "relocated"
     trait = Path("data/traits/structure/metal_site/metal-binding-site.yaml")
     (checkout / trait.parent).mkdir(parents=True)
-    shutil.copyfile(REPO / trait, checkout / trait)
+    (checkout / trait).write_text(pdxk_preinstallation_record)
     stage_path = checkout / "reports/uniprot-grounding/pdxk-site-canary"
     monkeypatch.setattr(stage, "STAGE", stage_path)
     monkeypatch.setattr(stage.grounding, "REPO_ROOT", checkout)

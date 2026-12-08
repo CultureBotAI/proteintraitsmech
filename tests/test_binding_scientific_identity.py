@@ -352,6 +352,40 @@ def registered_public_approval(tmp_path, monkeypatch):
     return selected, path, pin
 
 
+def test_redistribution_binds_native_assignment_and_review(registered_public_approval, monkeypatch):
+    from pdxk_fixture_promotion import verify_redistribution
+    from pdxk_registered_approvals import REGISTERED_REDISTRIBUTIONS
+
+    # Give the public control a temporary release grant to exercise the gate offline.
+    selected, path, pin = registered_public_approval
+    key = selected["candidate_id"], selected["resolution_digest"]
+    receipt = selected["grounding_evidence"]["provider_entry_sha256"]
+    with pytest.raises(ValueError, match="no redistribution clearance"):
+        verify_redistribution(selected, path, pin)
+    release = {"receipt_sha256": receipt, "ledger_sha256": pin}
+    monkeypatch.setitem(REGISTERED_REDISTRIBUTIONS, key, release)
+    verify_redistribution(selected, path, pin)
+
+    with pytest.raises(ValueError, match="cleared --approved-sha256"):
+        verify_redistribution(selected, path, None)
+    with pytest.raises(ValueError, match="cleared --approved-sha256"):
+        verify_redistribution(selected, path, "0" * 64)
+    monkeypatch.setitem(REGISTERED_REDISTRIBUTIONS, key, dict(release, receipt_sha256="0" * 64))
+    with pytest.raises(ValueError, match="no redistribution clearance"):
+        verify_redistribution(selected, path, pin)
+    monkeypatch.setitem(REGISTERED_REDISTRIBUTIONS, key, release)
+    path.write_bytes(path.read_bytes().replace(b"Test decision", b"Changed decision"))
+    with pytest.raises(ValueError, match="independent pin"):
+        verify_redistribution(selected, path, pin)
+    other_approval = dict(REGISTERED_APPROVALS[key], ledger_sha256="0" * 64)
+    monkeypatch.setitem(REGISTERED_APPROVALS, key, other_approval)
+    with pytest.raises(ValueError, match="registered scientific approval"):
+        verify_redistribution(selected, path, pin)
+    monkeypatch.delitem(REGISTERED_APPROVALS, key)
+    with pytest.raises(ValueError, match="registered scientific approval"):
+        verify_redistribution(selected, path, pin)
+
+
 def test_native_approval_cli_requires_registration(registered_public_approval, monkeypatch, capsys):
     from adhoc import verify_pdxk_native_approval as verifier
     from qualifying_resolution import PUBLIC_RESOLUTION_SHA256

@@ -1,4 +1,4 @@
-"""Verify native PDXK promotion inputs and keep private writes inside isolated rehearsals."""
+"""Verify native PDXK promotion inputs, owner clearance and fixture isolation."""
 
 from datetime import date
 import os
@@ -77,6 +77,29 @@ def check_fixture_destination(args, row):
         raise ValueError("use a separate approved review copy in the fixture")
 
 
+def verify_registered_redistribution(row):
+    """Return the registered approval hash for the cleared native assignment."""
+    from pdxk_registered_approvals import REGISTERED_REDISTRIBUTIONS
+    from qualifying_resolution import _registered_approval
+
+    release = REGISTERED_REDISTRIBUTIONS.get((row["candidate_id"], row["resolution_digest"]))
+    evidence = row["grounding_evidence"]
+    if release is None or release["receipt_sha256"] != evidence["provider_entry_sha256"]:
+        raise ValueError("no redistribution clearance for this native PDXK assignment")
+    registration = _registered_approval(row)
+    if registration is None or registration["ledger_sha256"] != release["ledger_sha256"]:
+        raise ValueError("redistribution requires the cleared registered scientific approval")
+    return registration["ledger_sha256"]
+
+
+def verify_redistribution(row, approved, approved_sha256):
+    from qualifying_resolution import selected_approval_receipt
+
+    if approved_sha256 != verify_registered_redistribution(row):
+        raise ValueError("durable PDXK promotion requires the cleared --approved-sha256")
+    selected_approval_receipt(approved, approved_sha256, row)
+
+
 def native_promotion_context(args, selected):
     """Scientific preflight is identical in the project and in the disposable destination."""
     import ground_uniprot_examples as ground
@@ -86,24 +109,22 @@ def native_promotion_context(args, selected):
 
     if args.pdxk_source_root is None or args.pdxk_receipt_root is None:
         raise ValueError("supply both native PDXK source and receipt roots")
-    if args.apply and args.pdxk_fixture_root is None:
-        raise ValueError(
-            "durable project installation of private PDXK evidence requires a rights decision"
-        )
     if len(selected) != 1:
-        raise ValueError("the native PDXK rehearsal requires exactly one selected resolution")
+        raise ValueError("native PDXK promotion requires exactly one selected resolution")
     row = selected[0]
     evidence = row.get("grounding_evidence") or {}
     if not str(evidence.get("provider_source", "")).startswith(PROVIDER_SOURCE_PREFIX):
-        raise ValueError("expected the original private PDXK evidence")
+        raise ValueError("expected the original native PDXK evidence")
     native = native_reference_for(evidence)
     original = verify_selected_resolution_ledger(
         args.resolved, evidence=evidence, native_reference=native
     )
     if ground._canonical_json(original) != ground._canonical_json(row):
-        raise ValueError("private PDXK selected row differs from the pinned resolver generation")
+        raise ValueError("native PDXK selected row differs from the pinned resolver generation")
     if args.pdxk_fixture_root is not None:
         check_fixture_destination(args, row)
+    elif args.apply:
+        verify_redistribution(row, args.approved, getattr(args, "approved_sha256", None))
     return {
         "pdxk_source_root": args.pdxk_source_root,
         "pdxk_receipt_root": args.pdxk_receipt_root,
