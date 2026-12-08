@@ -42,6 +42,7 @@ import tempfile
 import threading
 import unicodedata
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1147,6 +1148,7 @@ def _provider_context(
             sifts_path,
             allow_offline_fixtures=args.allow_offline_sifts_fixtures,
             pdxk_source_root=pdxk_source_root,
+            resolve_outputs=_resolve_outputs(args),
         )
     prints_manifest_path: Path | None = None
     prints_manifest: dict[str, Any] | None = None
@@ -1284,16 +1286,19 @@ def _physical_path_key(path: Path) -> tuple[Any, ...]:
         )
 
 
-def _validate_resolve_output_paths(args: argparse.Namespace) -> None:
-    """Keep staging ledgers disjoint from source inputs and protected durable data."""
-
-    outputs = {
+def _resolve_outputs(args: argparse.Namespace) -> dict[str, Path]:
+    return {
         "--out": args.out,
         "--review": args.review,
         "--registry-out": args.registry_out,
         "--evidence-out": args.evidence_out,
     }
-    resolved_outputs = {name: path.resolve() for name, path in outputs.items()}
+
+
+def _validate_resolve_output_paths(args: argparse.Namespace) -> None:
+    """Keep staging ledgers disjoint from source inputs and protected durable data."""
+
+    outputs = _resolve_outputs(args)
     output_keys = {name: _physical_path_key(path) for name, path in outputs.items()}
     if len(set(output_keys.values())) != len(output_keys):
         raise GroundingError("resolve staging outputs must be four distinct paths")
@@ -1336,20 +1341,27 @@ def _validate_resolve_output_paths(args: argparse.Namespace) -> None:
         "durable_membership_registry",
         "go_obo",
     )
-    protected_input_keys = {
-        _physical_path_key(value)
+    inputs = [
+        value
         for name in input_names
         if isinstance((value := getattr(args, name, None)), Path)
-    }
-    for name, resolved in resolved_outputs.items():
-        for root in protected_roots:
-            if _path_is_under(resolved, root):
+    ]
+    _protect_resolve_inputs(outputs, roots=protected_roots, inputs=inputs)
+
+
+def _protect_resolve_inputs(
+    outputs: dict[str, Path], *, roots: Collection[Path], inputs: Iterable[Path]
+) -> None:
+    protected_input_keys = {_physical_path_key(path) for path in inputs}
+    for name, output in outputs.items():
+        for root in roots:
+            if _path_is_under(output, root):
                 raise GroundingError(
                     f"{name} staging output must be outside protected trait/grounding data and source roots: "
-                    f"{outputs[name]}"
+                    f"{output}"
                 )
-        if output_keys[name] in protected_input_keys:
-            raise GroundingError(f"{name} staging output aliases a resolver input: {outputs[name]}")
+        if _physical_path_key(output) in protected_input_keys:
+            raise GroundingError(f"{name} staging output aliases a resolver input: {output}")
 
 
 def _record_facts(path: Path, context: ProviderContext) -> tuple[dict, str, str]:
@@ -1614,7 +1626,11 @@ def _sifts_mapping_family(mapping: dict[str, Any]) -> str | None:
 
 
 def _load_sifts_mapping_registry(
-    path: Path, *, allow_offline_fixtures: bool = False, pdxk_source_root: Path | None = None
+    path: Path,
+    *,
+    allow_offline_fixtures: bool = False,
+    pdxk_source_root: Path | None = None,
+    resolve_outputs: dict[str, Path] | None = None,
 ) -> dict[str, dict[str, Any]]:
     try:
         first_row: dict[str, Any] | None = None
@@ -1667,10 +1683,18 @@ def _load_sifts_mapping_registry(
         except (BioLipSiftsError, OSError) as exc:
             raise GroundingError(f"invalid SIFTS mapping registry: {exc}") from exc
     if family == "metalpdb":
-        from pdxk_sifts import load_mapping_registry
+        from pdxk_sifts import load_mapping_registry, located_source_root
 
         try:
+            if pdxk_source_root is None and resolve_outputs is not None:
+                locator = path.with_name("inputs.json")
+                pdxk_source_root = located_source_root(locator)
+                _protect_resolve_inputs(
+                    resolve_outputs, roots=(pdxk_source_root,), inputs=(locator,)
+                )
             return load_mapping_registry(path, source_root=pdxk_source_root)
+        except GroundingError:
+            raise
         except (ValueError, OSError) as exc:
             raise GroundingError(f"invalid SIFTS mapping registry: {exc}") from exc
     raise GroundingError(

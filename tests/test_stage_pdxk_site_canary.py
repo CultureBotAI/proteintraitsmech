@@ -71,6 +71,47 @@ def test_registry_replays_one_row(registry):
 
 
 @pytest.mark.parametrize(
+    ("role", "aliased_input"),
+    [
+        ("--review", "locator"),
+        ("--out", "source"),
+        ("--registry-out", "locator-link"),
+        ("--evidence-out", "source-directory-link"),
+    ],
+)
+def test_resolver_protects_implicit_mapping_inputs(registry, tmp_path, capsys, role, aliased_input):
+    mapping, _, source = registry
+    locator = mapping.with_name("inputs.json")
+    protected = {path: path.read_bytes() for path in (mapping, locator, source)}
+    target = locator if aliased_input.startswith("locator") else source
+    if aliased_input == "locator-link":
+        target = tmp_path / "locator-alias"
+        target.hardlink_to(locator)
+    if aliased_input == "source-directory-link":
+        alias = tmp_path / "source-alias"
+        alias.symlink_to(source.parent, target_is_directory=True)
+        target = alias / source.name
+    queue = tmp_path / "queue.jsonl"
+    queue.touch()
+    args = [
+        "resolve",
+        "--queue", str(queue),
+        "--batch", stage.BATCH,
+        "--providers", "sifts-mapping",
+        "--sifts-registry", str(mapping),
+        "--allow-unreceipted-inputs",
+    ]
+    flags = ("--out", "--review", "--registry-out", "--evidence-out")
+    outputs = {flag: tmp_path / flag[2:] for flag in flags}
+    for flag, path in outputs.items():
+        args.extend([flag, str(target if flag == role else path)])
+    assert stage.grounding.main(args) == 2
+    assert capsys.readouterr().err.startswith(f"ERROR: {role} staging output")
+    assert all(path.read_bytes() == before for path, before in protected.items())
+    assert all(not path.exists() for path in outputs.values())
+
+
+@pytest.mark.parametrize(
     ("field", "change"),
     [
         ("metal_atom_number", 51),
@@ -280,6 +321,21 @@ def test_incomplete_run_cannot_retain_a_previous_disposition(tmp_path, monkeypat
     monkeypatch.setattr(stage, "resolve", changed_receipt)
     assert stage.main(["--evidence-dir", str(tmp_path), "--apply"]) == 2
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("stage_exists", [False, True])
+def test_linked_staging_directory_leaves_destination_untouched(tmp_path, monkeypatch, stage_exists):
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    marker = destination / "disposition.json"
+    original = b"original disposition\n"
+    marker.write_bytes(original)
+    link = tmp_path / "link"
+    link.symlink_to(destination, target_is_directory=True)
+    monkeypatch.setattr(stage, "STAGE", link if stage_exists else link / "new-stage")
+    assert stage.main(["--evidence-dir", str(tmp_path), "--apply"]) == 2
+    assert list(destination.iterdir()) == [marker]
+    assert marker.read_bytes() == original
 
 
 @pytest.fixture

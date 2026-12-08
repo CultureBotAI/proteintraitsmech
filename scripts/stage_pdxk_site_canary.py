@@ -8,7 +8,9 @@ import fcntl
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import stat
 import sys
 from tempfile import TemporaryDirectory
 
@@ -341,6 +343,32 @@ def _project_crosswalk(directory: Path) -> tuple[dict, dict, dict]:
     return mapping, candidate, crosswalk(directory, reference, mapping, candidate)
 
 
+def _lock_stage(stage: Path, stack: ExitStack) -> int:
+    """Create and lock the private stage through direct directory descriptors."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(stage.anchor, flags)
+    stack.callback(os.close, parent)
+    for component in stage.parts[1:]:
+        try:
+            child = os.open(component, flags, dir_fd=parent)
+        except FileNotFoundError:
+            try:
+                os.mkdir(component, mode=0o700, dir_fd=parent)
+            except FileExistsError:
+                pass  # A concurrent stager may have created the directory.
+            child = os.open(component, flags, dir_fd=parent)
+        stack.callback(os.close, child)
+        parent = child
+    lock = os.open(
+        ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=parent
+    )
+    stack.callback(os.close, lock)
+    if not stat.S_ISREG(os.fstat(lock).st_mode):
+        raise ValueError("expected a regular PDXK stage lock")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return parent
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, required=True)
@@ -362,11 +390,12 @@ def main(argv: list[str] | None = None) -> int:
         with ExitStack() as stack:
             marker = STAGE / "disposition.json"
             if args.apply:
-                STAGE.mkdir(mode=0o700, parents=True, exist_ok=True)
-                lock = stack.enter_context((STAGE / ".lock").open("a"))
-                fcntl.flock(lock, fcntl.LOCK_EX)
+                stage_fd = _lock_stage(STAGE, stack)
                 # Every applied run invalidates the prior disposition before reading its inputs.
-                marker.unlink(missing_ok=True)
+                try:
+                    os.unlink(marker.name, dir_fd=stage_fd)
+                except FileNotFoundError:
+                    pass
                 preflight_generation(STAGE)
             directory = (
                 args.evidence_dir.resolve()
