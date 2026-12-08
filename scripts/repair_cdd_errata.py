@@ -260,7 +260,7 @@ def _prepare_qualified_rebindings(
 
     existing_registry, reg_digest = gu._load_durable_registry(durable_protein_registry)
     existing_evidence, ev_digest = gu._load_durable_evidence_registry(
-        durable_evidence_registry
+        durable_evidence_registry, registry=existing_registry
     )
     existing_bindings, bind_digest = gu._load_durable_qualified_record_bindings(
         durable_qualified_record_bindings,

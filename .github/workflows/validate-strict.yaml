@@ -126,13 +126,15 @@ jobs:
           mapfile -t files < changed_traits.txt
           uv run python scripts/audit_causal_graphs.py "${files[@]}"
 
-      - name: Strict validation (full corpus)
-        if: steps.scope.outputs.mode == 'full'
-        run: uv run python scripts/validate_strict.py
-
+      # Check the pinned source inputs at the start of the full scan so an
+      # unavailable input is reported before the independent schema scan.
       - name: UniProt grounding validation (full corpus)
         if: steps.scope.outputs.mode == 'full'
         run: uv run --extra molecular python scripts/adhoc/check_pdxk_live.py scripts/validate_uniprot_grounding.py
+
+      - name: Strict validation (full corpus)
+        if: steps.scope.outputs.mode == 'full'
+        run: uv run python scripts/validate_strict.py
 
       - name: Structural audit (full corpus)
         if: steps.scope.outputs.mode == 'full'

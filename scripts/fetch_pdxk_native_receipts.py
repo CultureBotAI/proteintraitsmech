@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import zlib
 
 from build_ecod_sifts_candidates import SIFTS_XML_ROOT
@@ -22,9 +23,11 @@ from fetch_source import FetchError, validate_download
 from pdxk_metalpdb import SITE_SHA256, SITE_URL, SUMMARY_SHA256, SUMMARY_URL
 from pdxk_sifts import SIFTS_SHA256
 from pdxk_variant import DISMECH_SHA256, DISMECH_URL, HEADERS_SHA256, UNIPROT_SHA256, UNIPROT_URL
-from pdxk_verified_receipt import ARCHIVE_URL, CIF_SHA256, PDB_SHA256
+from pdxk_verified_receipt import ARCHIVE_URL, CIF_SHA256, PDB_SHA256, SOURCE_FILES
 
 MAX_BYTES = 4 * 1024 * 1024
+# DNS, connect, partial transfer, empty reply, send and receive errors from curl.
+TRANSIENT_CONNECTION_ERRORS = {6, 7, 18, 52, 55, 56}
 SOURCES = {
     "4en4_2.json": (SITE_SHA256, (SITE_URL,)),
     "metalpdb-summary.html": (SUMMARY_SHA256, (SUMMARY_URL,)),
@@ -32,6 +35,8 @@ SOURCES = {
         SIFTS_SHA256,
         (
             f"{SIFTS_XML_ROOT}/4en4.xml.gz",
+            # PDBe serves the same pinned compressed SIFTS file on a separate HTTPS host.
+            "https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz",
             "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/en/4en4.xml.gz",
         ),
     ),
@@ -77,42 +82,73 @@ UNIPROT_HEADERS = base64.b64decode(
 )
 
 
+class ReceiptFetchError(FetchError):
+    """Only fixed failure classes and known input names may reach the CI wrapper."""
+
+    def __init__(self, category: str, source: str = "setup"):
+        super().__init__(category)
+        self.category = category
+        self.source = source if source in SOURCE_FILES else "setup"
+
+
 def _download(url: str, wire: Path) -> None:
     # Only internal, fixed URLs reach curl. No user curlrc, redirects or HTTP bodies in logs.
+    command = [
+        "curl",
+        "--disable",
+        "--silent",
+        "--proto",
+        "=https",
+        "--fail",
+        "--connect-timeout",
+        "12",
+        "--max-time",
+        "45",
+        "--max-filesize",
+        str(MAX_BYTES),
+        "--output",
+        str(wire),
+        "--write-out",
+        "%{http_code}",
+    ]
+    streams = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
+    deadline = time.monotonic() + 100
     result = subprocess.run(
-        [
-            "curl",
-            "--disable",
-            "--silent",
-            "--proto",
-            "=https",
-            "--fail",
-            "--connect-timeout",
-            "12",
-            "--max-time",
-            "45",
-            "--retry",
-            "1",
-            "--retry-max-time",
-            "50",
-            "--max-filesize",
-            str(MAX_BYTES),
-            "--output",
-            str(wire),
-            "--write-out",
-            "%{http_code}",
-            "--",
-            url,
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        [*command, "--retry", "1", "--retry-max-time", "50", "--", url],
         timeout=100,
+        **streams,
     )
-    if result.returncode or result.stdout != b"200" or wire.stat().st_size > MAX_BYTES:
-        raise FetchError("source transfer failed")
+    # curl's ordinary retry handles transient HTTP failures. Give a transient
+    # connection error one additional attempt within the original 100-second
+    # deadline. The second curl has no internal retry loop.
+    if result.returncode in TRANSIENT_CONNECTION_ERRORS and result.stdout in {b"000", b"200"}:
+        if deadline - time.monotonic() > 2:
+            time.sleep(1)
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                result = subprocess.run([*command, "--", url], timeout=remaining, **streams)
+    http_code = result.stdout
+    if result.returncode == 23:  # curl could not write its local output file
+        raise ReceiptFetchError("local-io")
+    if (
+        len(http_code) == 3
+        and http_code.isdigit()
+        and 100 <= int(http_code) <= 599
+        and http_code != b"200"
+    ):
+        raise ReceiptFetchError(f"http-{int(http_code)}")
+    if result.returncode == 63:
+        raise ReceiptFetchError("size-limit")
+    if result.returncode == 28:
+        raise ReceiptFetchError("timeout")
+    if result.returncode or http_code != b"200":
+        raise ReceiptFetchError("transport")
+    if wire.stat().st_size > MAX_BYTES:
+        raise ReceiptFetchError("size-limit")
 
 
 def _fetch_file(target: Path, digest: str, urls: tuple[str, ...], wire: Path) -> None:
+    failure = "transport"
     for url in urls:
         try:
             _download(url, wire)
@@ -121,15 +157,26 @@ def _fetch_file(target: Path, digest: str, urls: tuple[str, ...], wire: Path) ->
                 with gzip.open(wire) as stream:
                     data = stream.read(MAX_BYTES + 1)
                 if len(data) > MAX_BYTES:
-                    raise FetchError("archive exceeds size limit")
+                    raise ReceiptFetchError("size-limit")
                 target.write_bytes(data)
             else:
                 target.write_bytes(wire.read_bytes())
             validate_download(target, expected_sha256=digest)
             return
-        except (FetchError, OSError, EOFError, zlib.error, subprocess.TimeoutExpired):
-            continue
-    raise FetchError(f"{target.name}: could not obtain the pinned source bytes")
+        except ReceiptFetchError as exc:
+            if exc.category == "local-io":
+                raise ReceiptFetchError("local-io", target.name) from None
+            failure = exc.category
+        except FetchError:
+            # The completed response failed validate_download's byte/identity check.
+            failure = "checksum"
+        except (gzip.BadGzipFile, EOFError, zlib.error):
+            failure = "archive"
+        except subprocess.TimeoutExpired:
+            failure = "timeout"
+        except OSError:
+            raise ReceiptFetchError("local-io", target.name) from None
+    raise ReceiptFetchError(failure, target.name)
 
 
 def _destination(path: Path) -> Path:
@@ -172,7 +219,10 @@ def fetch_native_receipts(path: Path) -> None:
         headers = bundle / "uniprot.headers"
         headers.touch(mode=0o600)
         headers.write_bytes(UNIPROT_HEADERS)
-        validate_download(headers, expected_sha256=HEADERS_SHA256)
+        try:
+            validate_download(headers, expected_sha256=HEADERS_SHA256)
+        except FetchError:
+            raise ReceiptFetchError("checksum", "uniprot.headers") from None
         # Reserve the name exclusively, including against a concurrent empty directory.
         destination.mkdir(mode=0o700)
         try:
@@ -194,11 +244,17 @@ def main() -> int:
     args = parser.parse_args()
     try:
         fetch_native_receipts(args.destination)
-    except FetchError as exc:
-        print(str(exc), file=sys.stderr)
+    except ReceiptFetchError as exc:
+        print(f"PDXK_FETCH {exc.source} {exc.category}", file=sys.stderr)
+        return 1
+    except FetchError:
+        print("PDXK_FETCH setup destination", file=sys.stderr)
         return 1
     except OSError:
-        print("Could not create or access the private replay directory", file=sys.stderr)
+        print("PDXK_FETCH setup local-io", file=sys.stderr)
+        return 1
+    except Exception:
+        print("PDXK_FETCH setup unexpected-exit", file=sys.stderr)
         return 1
     print("Verified eight pinned PDXK source files")
     return 0

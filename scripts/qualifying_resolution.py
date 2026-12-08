@@ -14,6 +14,9 @@ from pdxk_registered_approvals import REGISTERED_APPROVALS
 # These are complete native resolved.jsonl images, each containing one 2026_04 row.
 # Neither a binding's claimed digest nor the file name establishes this trust anchor.
 NATIVE_RESOLUTION_SHA256 = "12c850a59411a05c91a20487f7badfd577f07a3de259dca14bc0d56d45d98732"
+RELEASED_NATIVE_RESOLUTION = Path(__file__).resolve().parents[1] / (
+    "data/grounding_snapshots/pdxk-4en4/reviewed-native/resolved.jsonl"
+)
 PUBLIC_RESOLUTION_SHA256 = "ac362573a2e7fd401581441bf483b600dfe7ac8bbf84b2e9fb212736e784e3f2"
 
 BINDING_V1_FIELDS = frozenset(
@@ -171,13 +174,12 @@ def verify_selected_resolution_ledger(
     from pdxk_public_site import PROVIDER_SOURCE
 
     public = evidence.get("provider_source") == PROVIDER_SOURCE
+    released_native = path is None and not public
     if path is None:
-        if not public:
-            raise ValueError(
-                "release reuse requires the independently pinned original resolution ledger"
-            )
-        path = Path(__file__).resolve().parents[1] / Path(PROVIDER_SOURCE).with_name(
-            "resolved.jsonl"
+        path = (
+            Path(__file__).resolve().parents[1] / Path(PROVIDER_SOURCE).with_name("resolved.jsonl")
+            if public
+            else RELEASED_NATIVE_RESOLUTION
         )
     row = _pinned_resolution(path, PUBLIC_RESOLUTION_SHA256 if public else NATIVE_RESOLUTION_SHA256)
     if (
@@ -194,6 +196,10 @@ def verify_selected_resolution_ledger(
         raise ValueError(
             "original resolution ledger disagrees with the native reference or evidence"
         )
+    if released_native:
+        from pdxk_fixture_promotion import verify_registered_redistribution
+
+        verify_registered_redistribution(row)
     return row
 
 
