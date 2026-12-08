@@ -165,15 +165,19 @@ def build_mapping(evidence_dir: Path, reference: dict) -> dict:
     return row
 
 
+def located_source_root(locator_path: Path) -> Path:
+    locator = json.loads(locator_path.read_bytes())
+    if not isinstance(locator, dict) or not isinstance(locator.get("evidence_dir"), str):
+        raise ValueError("invalid PDXK evidence directory locator")
+    return Path(locator["evidence_dir"])
+
+
 def load_mapping_registry(path: Path, *, source_root: Path | None = None) -> dict[str, dict]:
     """Replay the source bytes even when the supplied row has a consistent self-hash."""
     # A single JSON object is also a one-row JSONL ledger. Extra rows are invalid JSON.
     supplied = json.loads(path.read_bytes())
     if source_root is None:
-        locator = json.loads(path.with_name("inputs.json").read_text())
-        if not isinstance(locator, dict) or not isinstance(locator.get("evidence_dir"), str):
-            raise ValueError("invalid PDXK evidence directory locator")
-        source_root = Path(locator["evidence_dir"])
+        source_root = located_source_root(path.with_name("inputs.json"))
     expected = build_mapping(source_root, read_reference())
     if canonical_json(supplied) != canonical_json(expected):
         raise ValueError("PDXK mapping differs from replay of the pinned sources")

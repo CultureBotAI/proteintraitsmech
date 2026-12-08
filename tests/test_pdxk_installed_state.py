@@ -45,7 +45,7 @@ def write_shards(directory, name, rows):
 @pytest.mark.skipif(
     not os.environ.get("PDXK_NATIVE_SOURCE_ROOT"), reason="private PDXK inputs required"
 )
-def test_bound_installed_release_combinations(tmp_path, monkeypatch):
+def test_bound_installed_release_combinations(tmp_path, monkeypatch, pdxk_preinstallation_record):
     checkout = tmp_path.resolve() / "private-checkout"
     sources = Path(os.environ["PDXK_NATIVE_SOURCE_ROOT"]).absolute()
     receipts = checkout / "private-receipts"
@@ -55,10 +55,13 @@ def test_bound_installed_release_combinations(tmp_path, monkeypatch):
     assert {r["trait_id"] for r in evidence} == {"PANTHER:PTHR10534", "CDD:cd01173"}
     assert {r["evidence_source"] for r in evidence} == {"InterPro"}
     old_traits = [Path(b["record_path"]) for b in bindings]
-    for relpath in [*old_traits, TARGET]:
+    for relpath in old_traits:
         path = checkout / relpath
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO / relpath, path)
+    target = checkout / TARGET
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(pdxk_preinstallation_record)
 
     stage_path = checkout / "reports/uniprot-grounding/pdxk-site-canary"
     monkeypatch.setattr(stage, "STAGE", stage_path)
@@ -87,7 +90,6 @@ def test_bound_installed_release_combinations(tmp_path, monkeypatch):
     assert old_ref["sequence_sha256"] == new_ref["sequence_sha256"]
 
     # Exercise the normal example, content-gate projection, and binding constructors only on copies.
-    target = checkout / TARGET
     prior_text = target.read_text()
     prior = yaml.safe_load(prior_text)
     installed, changed = grounding._install_example(prior, row)
@@ -187,9 +189,12 @@ def test_bound_installed_release_combinations(tmp_path, monkeypatch):
         "uniprot_release_mismatch",
     }
     current = validate("combined-new-reference", all_traits, "combined", "new", roots=True)
-    assert [(f["trait_id"], f["code"]) for f in sorted(current, key=lambda f: f["trait_id"])] == [
-        ("CDD:cd01173", "uniprot_release_mismatch"),
-        ("PANTHER:PTHR10534", "uniprot_release_mismatch"),
+    # Moving the old occurrences to the newer registry invalidates each original
+    # release-dependent candidate ID as well as the occurrence's UniProt release.
+    assert sorted((f["trait_id"], f["code"]) for f in current) == [
+        (trait, code)
+        for trait in ("CDD:cd01173", "PANTHER:PTHR10534")
+        for code in ("binding_candidate_identity_mismatch", "uniprot_release_mismatch")
     ]
     mixed = validate("combined-duplicate-reference", all_traits, "combined", "mixed", roots=True)
     assert {f["code"] for f in mixed} == {f["code"] for f in previous} | {"duplicate_registry_key"}

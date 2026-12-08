@@ -24,7 +24,7 @@ from validate_strict import validate_one  # noqa: E402
 
 SEQUENCE = "MSTACDEFGHIKLMNPQRSTVWY"
 CHECKSUM = hashlib.sha256(SEQUENCE.encode("ascii")).hexdigest()
-PROVIDER_ENTRY_CHECKSUM = hashlib.sha256(b"exact-provider-entry").hexdigest()
+PROVIDER_ENTRY_CHECKSUM = V._value_digest([{"start": 2, "end": 4}])
 EVIDENCE_REGISTRY: dict[str, dict] = {}
 
 
@@ -197,17 +197,21 @@ def qualified_record_binding(
     record_text: str,
     **changes: object,
 ) -> dict:
+    from ground_uniprot_examples import derive_candidate_id
+
+    evidence = EVIDENCE_REGISTRY[evidence_id]
+    candidate_id = derive_candidate_id({**evidence, "uniprot_release": reference()["uniprot_release"]})
     projection = {
         "schema_version": 1,
         "record_identifier": "PROSITE:PS00001",
         "candidate": {
-            "candidate_id": "ug-" + "1" * 64,
+            "candidate_id": candidate_id,
             "trait_id": "PROSITE:PS00001",
             "source_trait_id": "PROSITE:PS00001",
             "mapping_method": "INTERPRO_MATCH",
             "scope": "LOCALIZED",
             "sequence_length": len(SEQUENCE),
-            "intervals": [{"start": 2, "end": 4, "expected_sequence": "STA"}],
+            "intervals": [{"start": 2, "end": 4}],
         },
         "findings": [],
     }
@@ -243,6 +247,8 @@ def qualified_binding_fixture(tmp_path: Path) -> dict[str, object]:
     )
     binding_path = repo / "data" / "grounding" / "qualified_record_bindings.jsonl"
     binding_path.parent.mkdir(parents=True)
+    (binding_path.parent / "protein_registry.jsonl").write_text(json.dumps(reference()) + "\n")
+
     binding_path.write_text(json.dumps(binding) + "\n", encoding="utf-8")
     return {
         "repo": repo,
@@ -3383,3 +3389,53 @@ def test_private_regular_report_swapped_to_fifo_during_serialization_stays_fifo(
     assert V.main([*args, "--out", str(report)]) == 2
     assert stat.S_ISFIFO(report.stat().st_mode)
     assert os.path.samestat(replacement, report.stat())
+
+
+@pytest.mark.parametrize("source", ["manifest.json", "O00764.json.gz", "resolved.jsonl", "explicit", "approval"])
+@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink"])
+def test_report_protects_public_proofs_without_private_roots(tmp_path, monkeypatch, source, alias):
+    import pdxk_public_site as public
+
+    monkeypatch.setattr(public, "PINS_DIR", tmp_path / "snapshot")
+    public.PINS_DIR.mkdir()
+    ledger = tmp_path / "selected.jsonl"
+    proof = ledger if source in {"explicit", "approval"} else public.PINS_DIR / source
+    proof.write_bytes(b"captured proof fixture")
+    output = tmp_path / "report.tsv"
+    if alias == "direct":
+        output = proof
+    elif alias == "symlink":
+        output.symlink_to(proof)
+    else:
+        output.hardlink_to(proof)
+    args = [str(tmp_path / "absent.yaml"), "--allow-missing", "--out", str(output)]
+    if source == "explicit":
+        args.extend(["--binding-resolution-ledger", str(ledger)])
+    elif source == "approval":
+        args.extend(["--binding-approval-ledger", str(ledger), "--binding-approval-sha256", "a" * 64])
+    monkeypatch.setattr(V, "iter_yaml_files", lambda _: pytest.fail("preflight ran too late"))
+    assert V.main(args) == 2
+    assert proof.read_bytes() == b"captured proof fixture"
+    assert output.samefile(proof)
+
+
+def test_report_rechecks_default_public_proof_after_open(tmp_path, monkeypatch):
+    import os
+    import pdxk_public_site as public
+
+    monkeypatch.setattr(public, "PINS_DIR", tmp_path)
+    proof = tmp_path / "manifest.json"
+    proof.write_bytes(b"untouched public proof")
+    output = tmp_path / "report.tsv"
+    open_file = os.open
+
+    def redirect_at_open(path, flags, *args, **kwargs):
+        if path == output:
+            output.hardlink_to(proof)
+        return open_file(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", redirect_at_open)
+    with pytest.raises(ValueError, match="protected PDXK"):
+        V._write_findings(output, [])
+    assert output.samefile(proof)
+    assert proof.read_bytes() == b"untouched public proof"

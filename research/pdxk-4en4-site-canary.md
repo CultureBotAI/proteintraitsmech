@@ -6,7 +6,11 @@ reference-site staging row** for human O00764 and
 content-addressed receipt lets the standalone validator reproduce that row
 from native source bytes. The candidate and the original proposed evidence
 retain their identifiers. The qualified evidence has its own identifier.
-The review template is awaiting adjudication and durable promotion is held.
+On 2026-12-08 UTC, Codex (AI curator) approved the complete native selection for
+the metal site in reference PDXK after checking the private assignment. The owner
+cleared the decision, the project-derived resolver row and its installed evidence
+for public release. The production writer checks scientific approval and release
+permission independently. [Full-site curator review](../reviews/structured/20261208T005226Z-pdxk-native-site-curation/review.md) · [Decision and release registers](../scripts/pdxk_registered_approvals.py)
 
 ## What intersects at Thr148
 
@@ -69,27 +73,25 @@ connection. [wwPDB legacy coordinate file](https://files.rcsb.org/download/4EN4.
 
 ## Replay and disposition
 
-From the repository root, set `evidence_dir` to a private directory holding
-all eight named files. On M5 the two wwPDB files are in the same evidence
-directory as the six other captures. Use direct paths with regular files.
-The staging command builds a digest-named receipt in the specified existing
-directory. Keep the receipt and the stage private because they contain provider
-assignments.
+From the repository root, set `PDXK_EVIDENCE_DIR` to the private directory
+holding the eight original files. The rehearsal restores the checksum-verified
+4,090-byte preinstallation trait in a new scratch checkout and runs the native
+stager there. The release checkout contains the subsequently installed example.
+Keep the generated stage, receipt and source copies private.
 
 ```sh
 evidence_dir="${PDXK_EVIDENCE_DIR:?Set the path to the private eight-file directory}"
-receipts="$PWD/.temp/pdxk-receipts"
-mkdir -p -m 700 "$receipts"
-just stage-pdxk-site-canary --evidence-dir "$evidence_dir" --pdxk-receipt-root "$receipts" --apply
-just stage-pdxk-site-canary --evidence-dir "$evidence_dir" --pdxk-receipt-root "$receipts"
+replay="$PWD/.temp/pdxk-qa-replay"  # choose a new directory for each run
+uv run --extra molecular python scripts/adhoc/rehearse_pdxk_site.py \
+  --evidence-dir "$evidence_dir" --scratch "$replay" --reproduce-historical-aliases
+stage="$replay/checkout/reports/uniprot-grounding/pdxk-site-canary"
+historical_trait="$replay/checkout/data/traits/structure/metal_site/metal-binding-site.yaml"
 ```
 
-The second command verifies the existing receipt read-only. Omitting the receipt
-root retains the original workflow. Its applied disposition is **REJECTED** with
-`invalid:sifts_grounding_evidence:metalpdb_provider_receipt_required` and zero
-qualified rows.
+The rehearsal verifies both cold and warm staging and then rechecks the receipt
+read-only. The original proposal without a verified receipt is tested below.
 
-The private worktree output directory is `reports/uniprot-grounding/pdxk-site-canary/`.
+The private staging output directory is `$stage` in the scratch checkout.
 An empty stage replays the retained `UNIPROT_REST` generation offline. A fresh
 one-accession request bound the corrected candidate to UniProt release `2026_04`.
 The active snapshot's manifest SHA-256 is
@@ -115,27 +117,22 @@ Cold and warm offline replays reproduced every staging file and the receipt byte
 
 ### Reproducing the QA rehearsal
 
-The tracked rehearsal creates a checkout-shaped directory under fresh private
-scratch, runs the normal stage cold and warm, then moves its stage and roots
-aside for standalone validation. Its diagnostic tests operate on disposable
-copies. It records the command exits, source and stage hashes, and receipt
-identifier in `proof.json`. The optional historical comparison runs the
-validator from the reviewed Git object on another set of copies.
+The preceding command records the source hashes, stage hashes, receipt identifier
+and command exits in `$replay/proof.json`. To compare a prior completed native
+stage, add `--compare-stage /absolute/path/to/prior/stage` to a fresh rehearsal.
+The optional `--reproduce-historical-aliases` comparison reads Git commit
+`c94ccefe950`. Omit that option in a shallow checkout without that commit.
+The mechanical inspection can then record the original blank review and the
+exact historical trait used by the resolver.
 
 ```sh
-replay=.temp/pdxk-qa-replay  # must be new
-uv run --extra molecular python scripts/adhoc/rehearse_pdxk_site.py \
-  --evidence-dir "$evidence_dir" --scratch "$replay" \
-  --compare-stage reports/uniprot-grounding/pdxk-site-canary \
-  --reproduce-historical-aliases
 uv run --extra molecular python scripts/adhoc/inspect_pdxk_staging.py \
-  --stage "$replay/checkout/reports/uniprot-grounding/pdxk-site-canary" \
-  --pdxk-source-root "$evidence_dir" --pdxk-receipt-root "$replay/receipts" \
+  --stage "$stage" \
+  --pdxk-source-root "$replay/sources" --pdxk-receipt-root "$replay/receipts" \
   --scratch .temp/pdxk-qa-observation
 ```
 
-Omit `--compare-stage` on a checkout without a prior completed stage. The
-inspection writes a private, unadjudicated mechanical observation and checks
+The inspection writes a private, unadjudicated mechanical observation and checks
 the promoter's blank-review dry-run gate. The committed pytest cases exercise
 changes to the review fields and headers, recovery, and diagnostic destination
 aliases independently of that observation.
@@ -148,19 +145,17 @@ uv run --extra molecular pytest -q \
 
 ### Standalone verification
 
-Copy `qualified-proteins.jsonl`, `qualified-evidence.jsonl`, the digest-named
-receipt and all eight sources to independently located private directories.
-Only these inputs and the checkout are needed for the following staging check.
-The qualified protein row already has the standalone registry projection.
+Use the historical trait and the isolated registries from the rehearsal above.
+The staged protein reference is from release `2026_04`.
 
 ```sh
-check="$PWD/.temp/independent"
+check="$replay/standalone"
 uv run --extra molecular python scripts/validate_uniprot_grounding.py \
-  data/traits/structure/metal_site/metal-binding-site.yaml \
+  "$historical_trait" \
   --registry "$check/qualified-proteins.jsonl" \
   --evidence-registry "$check/qualified-evidence.jsonl" \
-  --pdxk-source-root "$check/sources" --pdxk-receipt-root "$check/receipts" \
-  --out "$check/private.tsv"
+  --pdxk-source-root "$replay/sources" --pdxk-receipt-root "$replay/receipts" \
+  --out "$check/manual-private.tsv"
 ```
 
 The expected exit is 0 with zero findings. This checks staging evidence. The
@@ -172,18 +167,16 @@ omitting both roots produces a receipt finding and exit 1.
 
 ### Reproducing the original proposal hold
 
-Run from the repository root after a successful private stage. The proposed
+Continue with the same scratch checkout. The proposed
 evidence lives in the selected candidate. The fetcher's `fragment` field is a
 staging input, so the standalone ProteinReference projection drops it.
 
 ```sh
-stage=reports/uniprot-grounding/pdxk-site-canary
-check=.temp/pdxk-semantic-check
-mkdir -p "$check"
+check="$replay/standalone"
 jq -ce '.grounding_evidence' "$stage/selected.jsonl" > "$check/proposed-evidence.jsonl"
 jq -ce 'del(.fragment)' "$stage/fetched-protein.jsonl" > "$check/protein.jsonl"
 uv run python scripts/validate_uniprot_grounding.py \
-  data/traits/structure/metal_site/metal-binding-site.yaml \
+  "$historical_trait" \
   --registry "$check/protein.jsonl" \
   --evidence-registry "$check/proposed-evidence.jsonl" \
   --out "$check/findings.tsv"
@@ -213,47 +206,94 @@ The source release identifies the site capture. The provider release records the
 SIFTS entry date and its normalized UniProt release. The wwPDB deposition,
 SIFTS version fields and UniProt HTTP release retain their native provenance.
 
-## Installed-state and promotion boundary
+## Installed-state preflight
 
-The installed-state regression uses copies of the real target and both InterPro
-records, native sharded evidence and explicit qualified-record bindings. It
-preserves the separate PDB:2CBA carbonic-anhydrase exemplar on the copied target.
-Passing the rehearsal verifies the copied record, source evidence, occurrence
-and binding checks implemented by the standalone validator. For a binding's
-`candidate_id`, that validator checks only that the string is nonempty. The
-promoter separately re-derives the identity during durable replay. The rehearsal
-therefore leaves that identity check open. [Issue #858](https://github.com/CultureBotAI/proteintraitsmech/issues/858)
+`CDD:cd01173` and `PANTHER:PTHR10534` both use the one durable
+`UniProtKB:O00764` reference at release `2026_03`. The preflight copies
+their YAML, evidence rows and qualified-record bindings and checks them byte for
+byte after adding the PDXK example to the copied metal-site record. That record
+also retains its PDB:2CBA carbonic-anhydrase structural exemplar.
 
-| Copied O00764 state | Standalone result |
-| --- | --- |
-| Two installed InterPro occurrences, 2026_03 | Passes with both bindings |
-| PDXK occurrence alone, 2026_04, private roots | Passes with its binding |
-| PDXK occurrence alone, 2026_04, no private roots | Fails receipt and binding checks |
-| All three occurrences, 2026_04 | Both prior examples fail `uniprot_release_mismatch` |
-| All three occurrences, 2026_03 | The PDXK reference and native receipt fail |
-| Both ProteinReference rows in one registry | `duplicate_registry_key` |
+The native receipt still describes the protein at `2026_04`. The release-reuse
+check requires the pinned `2026_03` registry row and equality of every protein
+reference field except the release, including the complete sequence, sequence
+version, taxon and reviewed status. The original candidate and resolution digest
+in the table above belong to the selection at `2026_04`. In the version-2
+record binding, `selected_candidate_id` and `selected_resolution_digest` point
+back to that exact resolver output. The binding's `candidate_id` is derived
+separately using the installed `2026_03` reference. Both derivations use the
+original candidate's SIFTS mapping ID. The portable mapping ID belongs to the
+independently rebuilt `2026_04` receipt. The standalone validator checks the
+installed evidence and the pinned original resolution. The selected row
+identifies the native candidate the curator approved.
+Release reuse here applies to this specific O00764 reference pair and the pinned
+selections. [Broader provider release question, #821](https://github.com/CultureBotAI/proteintraitsmech/issues/821) · [Binding identity, #858](https://github.com/CultureBotAI/proteintraitsmech/issues/858)
 
-The protein registry currently permits one row per accession. A shared
-sequence checksum does not reconcile the two release assertions. The
-grounding helpers reject rebasing this receipt onto 2026_03. The broader
-same-sequence release conflict for provider-bound references is tracked in
-[issue #821](https://github.com/CultureBotAI/proteintraitsmech/issues/821).
+### Run the two CI checks
 
-Replay the copy-only control using the optional native-source environment variable.
+The **PDXK public preflight** workflow runs its offline control on pull requests.
+The **Live native PDXK source verification** job runs on the upstream `main` merge
+queue, on pushes to `main` and on manual dispatches at `main`. Its result
+identifies the commit that passed live source verification. Pull requests verify
+the published evidence offline. To run both commands from the repository
+root after `uv sync --locked --extra molecular`, set `RUNNER_TEMP` to a private,
+existing absolute directory outside the checkout. Use a fresh `open-pdxk`
+subdirectory for each offline rehearsal.
+
+```sh
+.venv/bin/python -B scripts/adhoc/pdxk_installed_preflight.py --scratch "$RUNNER_TEMP/open-pdxk"
+.venv/bin/python -B scripts/adhoc/check_pdxk_live.py
+```
+
+1. **Offline UniProt control.** The first command uses the checked-in
+   `2026_04` UniProt response, its single Thr148 sodium-binding feature, and
+   pinned wwPDB and SIFTS excerpts for that contact. It exercises a separate
+   `UNIPROT_FEATURE` selection and the release-reuse binding for that one
+   residue. Its passing condition after staging is removed is three records,
+   one registry protein, three evidence rows, three bindings and zero semantic
+   findings. MetalPDB's provider-defined two-metal site and complete donor
+   assignments require the native check below. The general producer work for
+   other UniProt features belongs to [issue #655](https://github.com/CultureBotAI/proteintraitsmech/issues/655).
+2. **Native MetalPDB/SIFTS replay.** The second command anonymously fetches the
+   two CERM responses, the SIFTS XML, the UniProt entry, the pinned DisMech YAML
+   and both wwPDB coordinate files. The eighth file is the original UniProt HTTP
+   header capture from 2026-12-06. The fetcher verifies each file against its
+   historical SHA-256. The local live fetch test read back all eight files and
+   matched their names and digests. The wrapper rebuilds the original native
+   selection, verifies its candidate, evidence ID, receipt hash and resolution
+   digest, and rehearses installed replay after removing staging. Acquisition
+   fails if the configured sources cannot reproduce the historical bytes. Read
+   the hosted result for the specific commit before recording a CI pass.
+
+The workflow keeps raw responses and the reconstructed receipt in temporary
+runner storage and removes that directory after replay. The released resolver
+row identifies the reviewed candidate and its three mapped protein residues.
+Keep the full MetalPDB assignment, source receipt and curator approval TSV
+private, including in CI logs, caches and uploaded artifacts. [Release scope](pdxk-promotion-preflight.md) · [CERM API help](https://metalpdb.cerm.unifi.it/api_help) · [Repository source assessment](protein-trait-sources-round3.md)
+
+For the 4EN4 residue mapping, the fetcher can also retrieve the same compressed
+SIFTS XML from the PDBe web server if the EMBL-EBI FTP host is unavailable.
+The two HTTPS endpoints returned the same 37,879 bytes. The verifier checks the
+original SIFTS SHA-256 on every download. [PDBe 4EN4 SIFTS XML](https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz) · [SIFTS distribution paths](https://www.ebi.ac.uk/pdbe/docs/sifts/quick.html)
+
+### Historical controls and curator decision
+
+At `3804a2e4b3d`, the validator accepted a nonempty binding candidate ID.
+The earlier rehearsal passed each release in isolation. Combining all three
+records under `2026_04` invalidated both InterPro example releases, using only
+`2026_03` failed the native PDXK check, and adding a second accession row
+produced `duplicate_registry_key`. These cases remain regression controls for
+the original, unmodified rows. The test takes the eight private sources.
 
 ```sh
 PDXK_NATIVE_SOURCE_ROOT="$evidence_dir" uv run --extra molecular pytest -q tests/test_pdxk_installed_state.py
 ```
 
 The native `record_review.py inspect` and `validate` accepted a private
-mechanical observation with `scientific_review: false`. The promoter dry-run
-using the untouched `review.tsv` exited 2 with
-`approval TSV contains no decision=APPROVED rows`. An actual approval requires
-an explicit curator decision, reviewer, date, matching candidate and resolution
-digest, and specific owner authorization.
-
-Durable installation also requires a release-compatible reference and binding
-contract for all three rows, plus rights-compatible standalone replay in the
-public `validate-strict` CI workflow, which invokes the semantic validator without
-private roots. The promoter retains its SIFTS guard. The canary supplies
-evidence for reference-protein coordination only.
+mechanical observation with `scientific_review: false`. The untouched
+`review.tsv` gives promoter exit 2 with `approval TSV contains no
+decision=APPROVED rows`. The genuine decision is recorded in a separate private
+approval TSV. The public register binds its checksums to the original candidate
+and resolution digest. Fixture decisions exercise the writer only in the
+isolated rehearsal. [Installed-state verification and public release scope](pdxk-promotion-preflight.md)
+The site evidence concerns coordination in reference PDXK. The effect of p.Thr148Met remains a separate scientific question.
