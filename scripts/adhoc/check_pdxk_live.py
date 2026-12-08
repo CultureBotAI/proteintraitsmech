@@ -127,30 +127,62 @@ def validate_installed(area, stage, sources, receipts, args):
     ).returncode
 
 
-def trusted_native_execution():
-    """A hosted live read requires the upstream reviewed branch or the default branch."""
-    if os.environ.get("GITHUB_ACTIONS") != "true":
-        return not os.environ.get("CI")
-    return (
-        os.environ.get("GITHUB_REPOSITORY", "").lower() == "culturebotai/proteintraitsmech"
-        and os.environ.get("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}
-        and os.environ.get("GITHUB_REF")
-        in {
-            "refs/heads/main",
-            "refs/heads/feat/pdxk-public-preflight",
-        }
+def verify_published_selection(rebuilt):
+    """The released resolver file and clearance must match the independent CI reconstruction."""
+    from pdxk_fixture_promotion import verify_registered_redistribution
+    from qualifying_resolution import (
+        NATIVE_RESOLUTION_SHA256,
+        RELEASED_NATIVE_RESOLUTION,
+        _pinned_resolution,
     )
+
+    selected = _pinned_resolution(RELEASED_NATIVE_RESOLUTION, NATIVE_RESOLUTION_SHA256)
+    if rebuilt.read_bytes() != RELEASED_NATIVE_RESOLUTION.read_bytes():
+        raise ValueError("live source replay differs from the released native selection")
+    verify_registered_redistribution(selected)
+
+
+def native_execution_mode():
+    """Select independent source replay or verification of the published selection."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return "denied" if os.environ.get("CI") else "live"
+    repository = "culturebotai/proteintraitsmech"
+    if os.environ.get("GITHUB_REPOSITORY", "").lower() != repository:
+        return "denied"
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    ref = os.environ.get("GITHUB_REF", "")
+    if event in {"push", "workflow_dispatch"} and ref in {
+        "refs/heads/main",
+        "refs/heads/feat/pdxk-public-preflight",
+    }:
+        return "live"
+    if event == "merge_group" and ref.startswith("refs/heads/gh-readonly-queue/main/"):
+        return "live"
+    if event == "pull_request":
+        try:
+            payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+            pr = payload["pull_request"]
+            if ref == f"refs/pull/{payload['number']}/merge" and (
+                pr["base"]["repo"]["full_name"].lower() == repository
+            ):
+                return (
+                    "live" if pr["head"]["repo"]["full_name"].lower() == repository else "offline"
+                )
+        except (AttributeError, KeyError, OSError, TypeError, ValueError):
+            pass
+    return "denied"
 
 
 def main(argv):
+    mode = native_execution_mode()
     if argv:
         args = validator_args(argv, REPO)
-        if not native_installed(REPO):
+        if not native_installed(REPO) or mode == "offline":
             env = {k: v for k, v in os.environ.items() if k not in REPLAY_ENV}
             return subprocess.run(
                 [sys.executable, "-B", VALIDATOR, *args], env=env, cwd=REPO
             ).returncode
-    if not trusted_native_execution():
+    if mode != "live":
         return 1
     parent = Path(os.environ["RUNNER_TEMP"])
     if not parent.is_absolute() or not parent.is_dir() or parent.resolve().is_relative_to(REPO):
@@ -159,6 +191,7 @@ def main(argv):
         area = Path(temp)
         checkout, stage, sources, receipts = stage_original(area)
         if argv:
+            verify_published_selection(stage / "resolved.jsonl")
             return validate_installed(area, stage, sources, receipts, args)
         run_native_promoter_fixture(
             area / "fixture-checkout", stage, source_root=sources, receipt_root=receipts

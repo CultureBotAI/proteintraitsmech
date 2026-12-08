@@ -1900,7 +1900,7 @@ def validate_grounding_evidence(
                 )
             )
 
-    from pdxk_reference_reuse import is_public_claim, verify_public
+    from pdxk_reference_reuse import is_public_claim, verify_public, verify_released_native
 
     if is_public_claim(evidence):
         try:
@@ -1913,7 +1913,21 @@ def validate_grounding_evidence(
             )
 
     for code, message in _provider_contract_errors(evidence):
-        if code == "metalpdb_provider_receipt_required" and (
+        if (
+            code == "metalpdb_provider_receipt_required"
+            and pdxk_source_root is None
+            and pdxk_receipt_root is None
+            and reference is not None
+            and reference.get("uniprot_release") == "2026_03"
+            and reference.get("protein_id") == "UniProtKB:O00764"
+        ):
+            try:
+                verify_released_native(evidence, reference, binding_resolution_ledger)
+            except (OSError, ValueError) as exc:
+                message = f"released PDXK evidence verification failed: {exc}"
+            else:
+                continue
+        elif code == "metalpdb_provider_receipt_required" and (
             pdxk_source_root is not None or pdxk_receipt_root is not None
         ):
             if pdxk_source_root is None or pdxk_receipt_root is None or reference is None:
@@ -3947,11 +3961,13 @@ def _retained_pdxk_proof_paths() -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     from pdxk_fetch_generation import CAPTURE_DIR, OUTPUTS, PLAN
     from pdxk_fixture_content_gate import PROJECTION
     from pdxk_public_site import PINS_DIR
+    from qualifying_resolution import RELEASED_NATIVE_RESOLUTION
 
     files = (
         PINS_DIR / "manifest.json",
         PINS_DIR / "O00764.json.gz",
         PINS_DIR / "resolved.jsonl",
+        RELEASED_NATIVE_RESOLUTION,
         PROJECTION,
         Path(pdxk_registered_approvals.__file__),
         *(
@@ -3959,7 +3975,7 @@ def _retained_pdxk_proof_paths() -> tuple[tuple[Path, ...], tuple[Path, ...]]:
             for name in ("manifest.json", "selector.json", PLAN, *OUTPUTS.values())
         ),
     )
-    return (PINS_DIR, CAPTURE_DIR), files
+    return (PINS_DIR, CAPTURE_DIR, RELEASED_NATIVE_RESOLUTION.parent), files
 
 
 def _pdxk_report_path(

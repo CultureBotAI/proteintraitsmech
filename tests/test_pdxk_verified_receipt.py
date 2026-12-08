@@ -191,7 +191,9 @@ def store(receipt, root):
     return path
 
 
-def test_standalone_cli_reconstructs_only_the_supplied_synthetic_captures(example, tmp_path):
+def test_standalone_cli_reconstructs_only_the_supplied_synthetic_captures(
+    example, tmp_path, pdxk_preinstallation_record
+):
     import validate_uniprot_grounding as validator
 
     sources, reference = example
@@ -203,8 +205,10 @@ def test_standalone_cli_reconstructs_only_the_supplied_synthetic_captures(exampl
     (root / "evidence.jsonl").write_text(json.dumps(evidence) + "\n")
     (root / "protein.jsonl").write_text(json.dumps(reference) + "\n")
     out = root / "findings.tsv"
+    record = root / "metal-binding-site.yaml"
+    record.write_text(pdxk_preinstallation_record)
     args = [
-        str(ROOT / "data/traits/structure/metal_site/metal-binding-site.yaml"),
+        str(record),
         "--registry",
         str(root / "protein.jsonl"),
         "--evidence-registry",

@@ -8,9 +8,9 @@ from native source bytes. The candidate and the original proposed evidence
 retain their identifiers. The qualified evidence has its own identifier.
 On 2026-12-08 UTC, Codex (AI curator) approved the complete native selection for
 the metal site in reference PDXK after checking the private assignment. The owner
-cleared the decision for public release. The installation rehearsal uses copies
-of the trait records. Redistribution of provider-specific assignments still lacks
-a documented grant. [Full-site curator review](../reviews/structured/20261208T005226Z-pdxk-native-site-curation/review.md) · [Decision register](../scripts/pdxk_registered_approvals.py)
+cleared the decision for public release and subsequently confirmed redistribution
+of the reviewed 4EN4 assignment. The production writer authenticates those two
+decisions independently. [Full-site curator review](../reviews/structured/20261208T005226Z-pdxk-native-site-curation/review.md) · [Decision and release registers](../scripts/pdxk_registered_approvals.py)
 
 ## What intersects at Thr148
 
@@ -243,9 +243,10 @@ selections. [Broader provider release question, #821](https://github.com/Culture
 ### Run the two CI checks
 
 The **PDXK public preflight** workflow runs its offline control on pull requests.
-The **Original native PDXK selection** job runs on an upstream push or manual
-dispatch at `main` or `feat/pdxk-public-preflight`. Inspect the push or dispatch
-run for the exact reviewed commit to see the native result. To run its two commands from the repository
+The **Original native PDXK selection** job runs for same-repository pull requests
+and for upstream pushes or manual dispatches at `main` or
+`feat/pdxk-public-preflight`. Inspect the check for the reviewed revision to
+see the native replay result. To run its two commands from the repository
 root after `uv sync --locked --extra molecular`, set `RUNNER_TEMP` to a private,
 existing absolute directory outside the checkout. Use a fresh `open-pdxk`
 subdirectory for each offline rehearsal.
@@ -275,13 +276,11 @@ subdirectory for each offline rehearsal.
    fails if the configured sources cannot reproduce the historical bytes. Read
    the hosted result for the specific commit before recording a CI pass.
 
-The workflow keeps MetalPDB responses, derived site assignments and receipt in
-temporary runner storage. It suppresses native output, publishes no provider
-artifacts and removes the temporary replay directory when the step finishes.
-CERM documents access to a single site through its API. The repository's
-source review records that redistribution terms for MetalPDB data remain
-unconfirmed. Keep provider data out of committed files, CI caches, logs and
-uploaded artifacts. [CERM API help](https://metalpdb.cerm.unifi.it/api_help) · [Repository source assessment](protein-trait-sources-round3.md) · [MetalPDB seeder license note](../scripts/seed_metalpdb.py)
+The workflow keeps raw responses and the reconstructed receipt in temporary
+runner storage and removes that directory after replay. The released resolver
+row contains the project-derived 4EN4 assignment. The underlying captures and
+private review notes are excluded from CI logs, caches and uploaded artifacts.
+The project owner's clearance is specific to this assignment. [Release scope](pdxk-promotion-preflight.md) · [CERM API help](https://metalpdb.cerm.unifi.it/api_help) · [Repository source assessment](protein-trait-sources-round3.md)
 
 ### Historical controls and curator decision
 

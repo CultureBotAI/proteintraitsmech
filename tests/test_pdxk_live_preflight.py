@@ -91,6 +91,17 @@ def test_installed_mode_validates_after_stage_removed(tmp_path, monkeypatch):
     assert live.validate_installed(tmp_path, stage, *roots, []) == 1
 
 
+def test_live_installed_reconstruction_must_equal_the_released_original(tmp_path):
+    from qualifying_resolution import RELEASED_NATIVE_RESOLUTION
+
+    rebuilt = tmp_path / "rebuilt.jsonl"
+    rebuilt.write_bytes(RELEASED_NATIVE_RESOLUTION.read_bytes())
+    live.verify_published_selection(rebuilt)
+    rebuilt.write_bytes(rebuilt.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="live source replay differs"):
+        live.verify_published_selection(rebuilt)
+
+
 @pytest.mark.parametrize(
     "repository,event,ref,permitted",
     [
@@ -106,6 +117,12 @@ def test_installed_mode_validates_after_stage_removed(tmp_path, monkeypatch):
             "refs/heads/gh-readonly-queue/main",
             False,
         ),
+        (
+            "CultureBotAI/proteintraitsmech",
+            "merge_group",
+            "refs/heads/gh-readonly-queue/main/pr-42-demo",
+            True,
+        ),
     ],
 )
 def test_hosted_native_policy_and_fail_closed_installed_gate(
@@ -116,12 +133,54 @@ def test_hosted_native_policy_and_fail_closed_installed_gate(
     monkeypatch.setenv("GITHUB_EVENT_NAME", event)
     monkeypatch.setenv("GITHUB_REF", ref)
     monkeypatch.setenv("GITHUB_REPOSITORY", repository)
-    assert live.trusted_native_execution() is permitted
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    assert (live.native_execution_mode() == "live") is permitted
     if not permitted:
         monkeypatch.delenv("RUNNER_TEMP", raising=False)
         monkeypatch.setattr(live, "native_installed", lambda repo: True)
         assert live.main([live.VALIDATOR]) == 1
         assert live.main([]) == 1
+
+
+@pytest.mark.parametrize(
+    "head,base,mode",
+    [
+        ("CultureBotAI/proteintraitsmech", "CultureBotAI/proteintraitsmech", "live"),
+        ("fork/proteintraitsmech", "CultureBotAI/proteintraitsmech", "offline"),
+        ("CultureBotAI/proteintraitsmech", "other/project", "denied"),
+    ],
+)
+def test_pull_request_source_replay_is_scoped_to_upstream(tmp_path, monkeypatch, head, base, mode):
+    event_file = tmp_path / "event.json"
+    event_file.write_text(
+        json.dumps(
+            {
+                "number": 42,
+                "pull_request": {
+                    "head": {"repo": {"full_name": head}},
+                    "base": {"repo": {"full_name": base}},
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "CultureBotAI/proteintraitsmech")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/42/merge")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    assert live.native_execution_mode() == mode
+    if mode == "offline":
+        monkeypatch.setattr(live, "native_installed", lambda _: True)
+        monkeypatch.setenv("PDXK_VERIFIED_SOURCE_ROOT", "untrusted input")
+
+        def validate(args, **options):
+            assert args[2:] == [live.VALIDATOR]
+            assert not set(options["env"]).intersection(live.REPLAY_ENV)
+            return subprocess.CompletedProcess(args, 1)
+
+        monkeypatch.setattr(subprocess, "run", validate)
+        assert live.main([]) == 1
+        assert live.main([live.VALIDATOR]) == 1
 
 
 def test_workflow_places_native_fetch_only_in_trusted_ref_job():
@@ -135,6 +194,8 @@ def test_workflow_places_native_fetch_only_in_trusted_ref_job():
     assert not any("check_pdxk_live.py" in s.get("run", "") for s in jobs["offline"]["steps"])
     native = jobs["native"]
     assert "github.repository == 'CultureBotAI/proteintraitsmech'" in native["if"]
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in native["if"]
+    assert "github.event.pull_request.base.repo.full_name == github.repository" in native["if"]
     assert (
         "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')" in native["if"]
     )

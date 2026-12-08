@@ -37,6 +37,19 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+
+@pytest.fixture
+def pdxk_preinstallation_record():
+    from pdxk_public_site import public_evidence, public_reference
+    from qualifying_resolution import verify_selected_resolution_ledger
+
+    reference = public_reference()
+    selected = verify_selected_resolution_ledger(
+        None, evidence=public_evidence(reference), native_reference=reference
+    )
+    return selected["record_preimage"]
+
+
 # pin value → the issue tracking the decision to re-pin or retire the stage.
 # Delete an entry in the same change that re-pins the last stage using it.
 KNOWN_STALE_PINS = {
