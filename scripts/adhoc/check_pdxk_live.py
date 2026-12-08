@@ -3,7 +3,8 @@
 Date: 2026-12-06. Inputs: the fixed-source fetch_pdxk_native_receipts.py CLI,
 retained public snapshots, and an existing RUNNER_TEMP. Without arguments the
 script tests a three-record installation copy. When wrapping the standalone
-validator it provisions the same inputs only for an installed native occurrence.
+validator it provisions the same inputs for full scans and changes to the three
+PDXK records when the native occurrence is installed.
 Outputs: exit status, a fixed failure stage and aggregate semantic counts.
 Provider responses and free-text diagnostics remain ephemeral.
 """
@@ -28,6 +29,7 @@ from pdxk_installed_preflight import (
     run_installed,
     run_native_promoter_fixture,
 )
+from pdxk_fixture_promotion import TARGET_RECORDS
 
 REPO = Path(__file__).resolve().parents[2]
 VALIDATOR = "scripts/validate_uniprot_grounding.py"
@@ -75,11 +77,18 @@ def validator_args(argv, repo):
         if (
             path.is_absolute()
             or ".." in path.parts
-            or path.suffix not in {".yml", ".yaml"}
+            or path.suffix.lower() not in {".yml", ".yaml"}
             or not (repo / path).resolve().is_relative_to(repo / "data/traits")
         ):
             raise ValueError("invalid changed-record path")
     return argv[1:]
+
+
+def scans_pdxk_records(args):
+    if not args:
+        return True
+    targets = {(REPO / path).resolve() for path in TARGET_RECORDS}
+    return any((REPO / path).resolve() in targets for path in args[1:])
 
 
 def fetch_failure_stage(stderr):
@@ -225,7 +234,9 @@ def native_execution_mode():
                 return "denied"
             if event == "workflow_dispatch" and payload["ref"] not in {ref, branch_or_tag[2]}:
                 return "denied"
-            if upstream and ref in {"refs/heads/main", "refs/heads/feat/pdxk-public-preflight"}:
+            if upstream and ref == "refs/heads/main":
+                if event == "push" and payload["after"] != os.environ["GITHUB_SHA"]:
+                    return "denied"
                 return "live"
             return "offline"
         if event == "merge_group":
@@ -234,6 +245,8 @@ def native_execution_mode():
                 ref.startswith("refs/heads/gh-readonly-queue/main/")
                 and group["head_ref"] == ref
                 and group["base_ref"] == "refs/heads/main"
+                and payload["action"] == "checks_requested"
+                and group["head_sha"] == os.environ["GITHUB_SHA"]
             ):
                 return "live" if upstream else "offline"
         if event == "pull_request":
@@ -247,7 +260,7 @@ def native_execution_mode():
                 and pr["base"]["repo"]["full_name"].lower() == repository
                 and re.fullmatch(r"[\w.-]+/[\w.-]+", head, re.ASCII)
             ):
-                return "live" if upstream and head == repository else "offline"
+                return "offline"
     except (AttributeError, KeyError, OSError, TypeError, ValueError):
         pass
     return "denied"
@@ -257,15 +270,36 @@ def run(argv):
     mode = native_execution_mode()
     if mode == "denied":
         raise ReplayStageError("workflow event verification")
+    hosted = os.environ.get("GITHUB_ACTIONS") == "true"
     if argv:
         args = validator_args(argv, REPO)
-        if mode == "offline" or not native_installed(REPO):
+        # A changed-record scan still validates the durable registries against
+        # the published selection. Only PDXK changes need new provider inputs.
+        live_scan = mode == "live" and scans_pdxk_records(args)
+        if live_scan and not native_installed(REPO):
+            if hosted:
+                raise ReplayStageError("installed native evidence lookup")
+            live_scan = False
+        if not live_scan:
             env = {k: v for k, v in os.environ.items() if k not in REPLAY_ENV}
+            if hosted:
+                print("PDXK grounding uses the published selection offline.", flush=True)
             return subprocess.run(
                 [sys.executable, "-B", VALIDATOR, *args], env=env, cwd=REPO
             ).returncode
     if mode != "live":
         raise ReplayStageError("live replay authorization")
+    if hosted:
+        with replay_stage("workflow revision verification"):
+            revision = os.environ["GITHUB_SHA"]
+            checked_out = subprocess.check_output(
+                ["git", "rev-parse", "--verify", "HEAD"], cwd=REPO, stderr=subprocess.DEVNULL
+            )
+            if (
+                not re.fullmatch(r"[0-9a-f]{40}", revision)
+                or checked_out.strip() != revision.encode()
+            ):
+                raise ValueError("workflow revision differs from checkout")
     parent = Path(os.environ["RUNNER_TEMP"])
     if not parent.is_absolute() or not parent.is_dir() or parent.resolve().is_relative_to(REPO):
         raise ValueError("expected temporary storage outside the checkout")
@@ -276,12 +310,17 @@ def run(argv):
             with replay_stage("published selection verification"):
                 verify_published_selection(stage / "resolved.jsonl")
             with replay_stage("installed grounding validation"):
-                return validate_installed(area, stage, sources, receipts, args)
-        with replay_stage("native installation rehearsal"):
-            run_native_promoter_fixture(
-                area / "fixture-checkout", stage, source_root=sources, receipt_root=receipts
-            )
-            run_installed(checkout, stage, source_root=sources, receipt_root=receipts)
+                status = validate_installed(area, stage, sources, receipts, args)
+                if status:
+                    return status
+        else:
+            with replay_stage("native installation rehearsal"):
+                run_native_promoter_fixture(
+                    area / "fixture-checkout", stage, source_root=sources, receipt_root=receipts
+                )
+                run_installed(checkout, stage, source_root=sources, receipt_root=receipts)
+        if hosted:
+            print(f"PDXK live source verification passed for commit {revision}.")
         return 0
 
 

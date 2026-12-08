@@ -232,7 +232,7 @@ selections. [Broader provider release question, #821](https://github.com/Culture
 ### Run the two CI checks
 
 The **PDXK public preflight** workflow runs its offline control on pull requests.
-The **Original native PDXK selection** job runs on the upstream `main` merge
+The **Live native PDXK source verification** job runs on the upstream `main` merge
 queue, on pushes to `main` and on manual dispatches at `main`. Its result
 identifies the commit that passed live source verification. Pull requests verify
 the published evidence offline. To run both commands from the repository

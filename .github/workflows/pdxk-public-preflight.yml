@@ -2,6 +2,8 @@ name: PDXK public preflight
 
 on:
   workflow_dispatch:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main, feat/pdxk-public-preflight]
   pull_request:
@@ -24,7 +26,7 @@ permissions:
 
 jobs:
   offline:
-    name: Offline Thr148 control
+    name: Offline UniProt Thr148 control
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -56,14 +58,13 @@ jobs:
         run: .venv/bin/python -B scripts/adhoc/pdxk_installed_preflight.py --scratch "$RUNNER_TEMP/open-pdxk"
 
   native:
-    name: Original native PDXK selection
+    name: Live native PDXK source verification
     if: >-
       github.repository == 'CultureBotAI/proteintraitsmech' &&
-      ((github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.pull_request.base.repo.full_name == github.repository) ||
+      ((github.event_name == 'merge_group' &&
+        github.event.merge_group.base_ref == 'refs/heads/main') ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/pdxk-public-preflight')))
+        github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

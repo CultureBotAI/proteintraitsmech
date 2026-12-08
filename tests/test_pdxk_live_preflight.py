@@ -151,7 +151,43 @@ def test_unrelated_invalid_trait_reports_only_counts(tmp_path, monkeypatch, caps
     )
 
 
-def test_reconstruction_failure_names_only_the_public_stage(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("extension", ["YAML", "YmL"])
+def test_unrelated_changed_record_keeps_offline_diagnostics(
+    tmp_path, monkeypatch, capfd, extension
+):
+    from validation_scope import choose_scope
+
+    checkout = tmp_path / "checkout"
+    live.prepare_sparse(checkout)
+    monkeypatch.setattr(live, "REPO", checkout)
+    monkeypatch.setattr(live, "native_execution_mode", lambda: "live")
+    monkeypatch.setattr(live, "native_installed", lambda _: True)
+    monkeypatch.setattr(
+        live, "stage_original", lambda _: pytest.fail("unrelated change fetched sources")
+    )
+    monkeypatch.setenv("PDXK_VERIFIED_SOURCE_ROOT", "must not reach offline validation")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    changed = f"data/traits/unrelated/changed-record.{extension}"
+    (checkout / changed).parent.mkdir(parents=True)
+    (checkout / changed).write_text("qualification_status: [\n")
+
+    mode, paths = choose_scope([changed])
+    assert mode == "changed" and paths == [changed]
+    assert live.main([live.VALIDATOR, "--allow-missing", *paths]) == 1
+    assert "yaml_error: 1" in capfd.readouterr().err
+    report = checkout / "reports/uniprot-grounding/validation.tsv"
+    assert changed in report.read_text()
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        [],
+        *[[path] for path in sorted(live.TARGET_RECORDS)],
+        ["data/traits/unrelated/control.yaml", *sorted(live.TARGET_RECORDS)],
+    ],
+)
+def test_reconstruction_failure_names_only_the_public_stage(tmp_path, monkeypatch, capsys, changed):
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
@@ -162,7 +198,8 @@ def test_reconstruction_failure_names_only_the_public_stage(tmp_path, monkeypatc
         raise ValueError("private source marker")
 
     monkeypatch.setattr(live, "verify_published_selection", mismatch)
-    assert live.main([live.VALIDATOR]) == 1
+    argv = [live.VALIDATOR, "--allow-missing", *changed] if changed else [live.VALIDATOR]
+    assert live.main(argv) == 1
     assert capsys.readouterr().err == "PDXK published selection verification failed.\n"
     assert not list(tmp_path.iterdir())
 
@@ -170,7 +207,13 @@ def test_reconstruction_failure_names_only_the_public_stage(tmp_path, monkeypatc
 @pytest.mark.parametrize(
     "repository,event,ref,mode",
     [
-        ("CultureBotAI/proteintraitsmech", "push", "refs/heads/feat/pdxk-public-preflight", "live"),
+        (
+            "CultureBotAI/proteintraitsmech",
+            "push",
+            "refs/heads/feat/pdxk-public-preflight",
+            "offline",
+        ),
+        ("CultureBotAI/proteintraitsmech", "push", "refs/heads/main", "live"),
         ("CultureBotAI/proteintraitsmech", "workflow_dispatch", "refs/heads/main", "live"),
         ("CultureBotAI/proteintraitsmech", "pull_request", "refs/pull/42/merge", "denied"),
         ("CultureBotAI/proteintraitsmech", "pull_request_target", "refs/heads/main", "denied"),
@@ -201,11 +244,14 @@ def test_hosted_native_policy_and_fail_closed_installed_gate(
     monkeypatch.setenv("GITHUB_EVENT_NAME", event)
     monkeypatch.setenv("GITHUB_REF", ref)
     monkeypatch.setenv("GITHUB_REPOSITORY", repository)
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
     event_file = tmp_path / "event.json"
     payload = {
         "repository": {"full_name": repository, "fork": repository.startswith("another/")},
         "ref": ref.split("/", 2)[-1] if event == "workflow_dispatch" else ref,
-        "merge_group": {"head_ref": ref, "base_ref": "refs/heads/main"},
+        "action": "checks_requested",
+        "after": "a" * 40,
+        "merge_group": {"head_ref": ref, "base_ref": "refs/heads/main", "head_sha": "a" * 40},
     }
     event_file.write_text(json.dumps(payload))
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
@@ -225,7 +271,7 @@ def test_hosted_native_policy_and_fail_closed_installed_gate(
             "CultureBotAI/proteintraitsmech",
             "CultureBotAI/proteintraitsmech",
             "CultureBotAI/proteintraitsmech",
-            "live",
+            "offline",
         ),
         (
             "CultureBotAI/proteintraitsmech",
@@ -242,7 +288,7 @@ def test_hosted_native_policy_and_fail_closed_installed_gate(
         ),
     ],
 )
-def test_pull_request_source_replay_is_scoped_to_upstream(
+def test_pull_requests_only_validate_published_inputs(
     tmp_path, monkeypatch, repository, head, base, mode
 ):
     event_file = tmp_path / "event.json"
@@ -306,25 +352,93 @@ def test_mismatched_branch_event_is_denied(
     assert live.native_execution_mode() == "denied"
 
 
+@pytest.mark.parametrize(
+    "installed,checkout_matches,event_matches,expected_failure",
+    [
+        (True, True, True, None),
+        (False, True, True, "installed native evidence lookup"),
+        (True, False, True, "workflow revision verification"),
+        (True, True, False, "workflow event verification"),
+    ],
+)
+def test_required_queue_replay_verifies_the_installed_workflow_revision(
+    tmp_path, monkeypatch, capsys, installed, checkout_matches, event_matches, expected_failure
+):
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    workflow_sha = revision if checkout_matches else "0" * 40
+    queue_ref = "refs/heads/gh-readonly-queue/main/pr-42-demo"
+    repository = "CultureBotAI/proteintraitsmech"
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps(
+            {
+                "repository": {"full_name": repository},
+                "action": "checks_requested",
+                "merge_group": {
+                    "head_ref": queue_ref,
+                    "base_ref": "refs/heads/main",
+                    "head_sha": workflow_sha if event_matches else "1" * 40,
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_REPOSITORY", repository)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("GITHUB_REF", queue_ref)
+    monkeypatch.setenv("GITHUB_SHA", workflow_sha)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setattr(live, "native_installed", lambda _: installed)
+    verified = []
+
+    def stage(area):
+        assert expected_failure is None, "verification should fail before retrieving sources"
+        return area, area, area, area
+
+    monkeypatch.setattr(live, "stage_original", stage)
+    monkeypatch.setattr(live, "verify_published_selection", verified.append)
+    monkeypatch.setattr(live, "validate_installed", lambda *args: 0)
+
+    status = live.main([live.VALIDATOR])
+    out, err = capsys.readouterr()
+    if expected_failure:
+        assert status == 1 and err == f"PDXK {expected_failure} failed.\n"
+        assert not verified and not out
+    else:
+        assert status == 0 and len(verified) == 1
+        assert out == f"PDXK live source verification passed for commit {revision}.\n"
+
+
 def test_workflow_places_native_fetch_only_in_trusted_ref_job():
     import yaml
 
     workflow = yaml.safe_load((ROOT / ".github/workflows/pdxk-public-preflight.yml").read_text())
     events = workflow.get("on", workflow.get(True))
-    assert set(events["push"]["branches"]) == {"main", "feat/pdxk-public-preflight"}
+    assert "main" in events["push"]["branches"]
+    assert events["merge_group"] == {"types": ["checks_requested"]}
     assert "pull_request" in events and "pull_request_target" not in events
     jobs = workflow["jobs"]
     assert not any("check_pdxk_live.py" in s.get("run", "") for s in jobs["offline"]["steps"])
     native = jobs["native"]
-    assert "github.repository == 'CultureBotAI/proteintraitsmech'" in native["if"]
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in native["if"]
-    assert "github.event.pull_request.base.repo.full_name == github.repository" in native["if"]
-    assert (
-        "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')" in native["if"]
+    assert " ".join(native["if"].split()) == (
+        "github.repository == 'CultureBotAI/proteintraitsmech' && "
+        "((github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main') || "
+        "((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
+        "github.ref == 'refs/heads/main'))"
     )
-    assert (
-        "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/pdxk-public-preflight')"
-        in native["if"]
-    )
-    assert any("check_pdxk_live.py" in s.get("run", "") for s in native["steps"])
+    (source_step,) = [s for s in native["steps"] if "check_pdxk_live.py" in s.get("run", "")]
+    assert "if" not in source_step
+    assert not native.get("continue-on-error") and not source_step.get("continue-on-error")
     assert all("upload-artifact" not in s.get("uses", "") for s in native["steps"])
+
+    strict = yaml.safe_load((ROOT / ".github/workflows/validate-strict.yaml").read_text())
+    required = strict["jobs"]["validate-strict"]
+    (full_scan,) = [
+        s
+        for s in required["steps"]
+        if s.get("name") == "UniProt grounding validation (full corpus)"
+    ]
+    assert full_scan["if"] == "steps.scope.outputs.mode == 'full'"
+    assert "check_pdxk_live.py scripts/validate_uniprot_grounding.py" in full_scan["run"]
+    assert not required.get("continue-on-error") and not full_scan.get("continue-on-error")
