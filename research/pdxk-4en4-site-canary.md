@@ -6,9 +6,11 @@ reference-site staging row** for human O00764 and
 content-addressed receipt lets the standalone validator reproduce that row
 from native source bytes. The candidate and the original proposed evidence
 retain their identifiers. The qualified evidence has its own identifier.
-The review template awaits curator adjudication. The installation rehearsal uses
-copies of the trait records. Production promotion still requires a curator decision
-and specific owner authorization.
+On 2026-12-08 UTC, Codex (AI curator) approved the complete native selection for
+the metal site in reference PDXK after checking the private assignment. The owner
+cleared the decision for public release. The installation rehearsal uses copies
+of the trait records. Redistribution of provider-specific assignments still lacks
+a documented grant. [Full-site curator review](../reviews/structured/20261208T005226Z-pdxk-native-site-curation/review.md) · [Decision register](../scripts/pdxk_registered_approvals.py)
 
 ## What intersects at Thr148
 
@@ -234,7 +236,7 @@ separately using the installed `2026_03` reference. Both derivations use the
 original candidate's SIFTS mapping ID. The portable mapping ID belongs to the
 independently rebuilt `2026_04` receipt. The standalone validator checks the
 installed evidence and the pinned original resolution. The selected row
-records what the curator is being asked to review.
+identifies the native candidate the curator approved.
 Release reuse here applies to this specific O00764 reference pair and the pinned
 selections. [Broader provider release question, #821](https://github.com/CultureBotAI/proteintraitsmech/issues/821) · [Binding identity, #858](https://github.com/CultureBotAI/proteintraitsmech/issues/858)
 
@@ -297,9 +299,8 @@ PDXK_NATIVE_SOURCE_ROOT="$evidence_dir" uv run --extra molecular pytest -q tests
 The native `record_review.py inspect` and `validate` accepted a private
 mechanical observation with `scientific_review: false`. The untouched
 `review.tsv` gives promoter exit 2 with `approval TSV contains no
-decision=APPROVED rows`. A fixture decision can exercise the writer only in
-the isolated rehearsal. Production promotion requires the curator's explicit
-decision, reviewer, date and matching original candidate and resolution digest,
-plus specific owner authorization. The release-reuse binding, ordinary CI approval lookup and production write guard
-are described in the [installed-state verification notes](pdxk-promotion-preflight.md).
+decision=APPROVED rows`. The genuine decision is recorded in a separate private
+approval TSV. The public register binds its checksums to the original candidate
+and resolution digest. Fixture decisions exercise the writer only in the
+isolated rehearsal. [Installed-state verification and public release scope](pdxk-promotion-preflight.md)
 The site evidence concerns coordination in reference PDXK. The effect of p.Thr148Met remains a separate scientific question.

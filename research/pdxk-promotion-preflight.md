@@ -1,6 +1,6 @@
 # PDXK installed-state verification
 
-The [operator notes](pdxk-4en4-site-canary.md) give the acquisition pins, the original selection and the two commands run by hosted CI. The MetalPDB selection remains pending a curator decision. The independently sourced UniProt Thr148 feature is a bounded reproducibility control for #655.
+Codex (AI curator) approved the original MetalPDB selection on 2026-12-08 UTC after checking the full assignment against both wwPDB coordinate files and the protein donor mappings against SIFTS. The decision covers the provider-defined site in reference human PDXK. The effect of p.Thr148Met on metal coordination remains unmeasured in the cited studies. The separate UniProt Thr148 feature serves as the single-residue CI control for #655. [Full-site curator review](../reviews/structured/20261208T005226Z-pdxk-native-site-curation/review.md) · [Sources and acquisition pins](pdxk-4en4-site-canary.md)
 
 | PDXK identity | Native MetalPDB | Open control |
 | --- | --- | --- |
@@ -12,17 +12,21 @@ The [operator notes](pdxk-4en4-site-canary.md) give the acquisition pins, the or
 
 The standalone validator and promoter reconstruct the installed scientific identity from the protein and occurrence registries. They compare both the top-level candidate ID and the complete projected candidate using canonical JSON, including numeric types. The PANTHER controls change an interval or change `sequence_length` from `312` to `312.0`, then regenerate the affected digests. The audit over the 24,026 existing bindings reconciles the historical InterPro whole-protein rows with their provider-entry interval digests. This verifies internal identity consistency. Those rows contain no independent ledger of earlier curator decisions. [Identity and tampering regressions](../tests/test_binding_scientific_identity.py)
 
-For the PDXK release pair, a version 2 binding also retains the original selected candidate and resolution digest. Its approval receipt stores two SHA-256 values, one for the full approved TSV and one for its canonical row. Promotion checks the complete scientific row against the native renderer with the actual decision, reviewer, date and notes. A future owner-authorized registration binds both verified digests, the decision, reviewer and date to that selection. The full review, including free text, may remain private. The real register is empty. [Review verification](../scripts/qualifying_resolution.py) · [Decision register](../scripts/pdxk_registered_approvals.py)
+For the PDXK release pair, a version 2 binding retains the original candidate and resolution digest. The owner authorized public release of the curator decision. The register records the decision, reviewer, UTC date and SHA-256 hashes of the private approval TSV and its canonical row. The verifier checks the full TSV against the native renderer and the registered metadata. The complete provider assignment, receipt and approval TSV remain private. [Review verification](../scripts/qualifying_resolution.py) · [Decision register](../scripts/pdxk_registered_approvals.py)
 
 When the exact native occurrence appears in the durable registry, routine `validate-strict` obtains the eight pinned inputs through the single-unit anonymous fetcher. It uses the authenticated pre-installation YAML to reproduce the original selection, removes staging and invokes the ordinary validator with the independent source, receipt and original ledger. The validator checks the binding's approval digests against the authorized decision register. An explicitly supplied approval file and independent pin must verify, including when a registration exists. The hosted replay checks the registered commitment without regenerating private notes. An unavailable source, changed digest or absent approval fails the installed check. The ranking reader accepts the same verified inputs. Hosted pull requests run the open control. The routine validator fails closed if an untrusted execution requires the native occurrence. Live access is restricted to upstream pushes or dispatches at the reviewed integration or default branch. Other data continue through the usual validator. [Workflow](../.github/workflows/validate-strict.yaml) · [Transient replay](../scripts/adhoc/check_pdxk_live.py)
 
 ## Promotion boundary
 
-The unedited native review TSV stops `promote` before any writes. A future approved dry run uses the ordinary promoter with the original resolution, matching approval TSV and independent approval SHA-256, staged evidence and protein registry, and both native replay roots. The normal content gates apply. The disposable test exercises that dry run from a Git-marked copy without the fixture flag, followed by an explicitly isolated apply and repeat apply. It compares the complete durable file image across the repeat and validates all three bindings after removing staging. The fixture reviewer is labeled `AUTOMATED TEST FIXTURE ONLY`. An actual project write remains gated on source rights and an owner decision. [Native transaction and post-install CI test](../tests/test_pdxk_installed_preflight.py)
+The unedited native review TSV stops `promote` before any writes. The ordinary dry run takes the original resolution, the approved TSV and its independent SHA-256, staged registries, and both native replay roots. The disposable test also exercises an isolated apply and repeat apply. It compares durable file contents across both runs and validates all three bindings after removing staging. The fixture reviewer is labeled `AUTOMATED TEST FIXTURE ONLY`. Public installation of the CERM-derived site still requires a documented basis for redistributing those assignments. [Native transaction and post-install CI test](../tests/test_pdxk_installed_preflight.py)
 
-Use the SHA-256 supplied with the authorized review. The same flag binds the separately labeled fixture TSV during its dry run, apply and repeat apply.
+On an authorized machine, set `approved_sha256` to the public register's `ledger_sha256`. The first command verifies the genuine private approval and prints the public decision fields. The second runs the promoter in dry-run mode.
 
 ```sh
+uv run python scripts/adhoc/verify_pdxk_native_approval.py \
+  --resolved "$stage/resolved.jsonl" --approved "$approved_tsv" \
+  --approved-sha256 "$approved_sha256"
+
 uv run python scripts/ground_uniprot_examples.py promote \
   --resolved "$stage/resolved.jsonl" --approved "$approved_tsv" \
   --approved-sha256 "$approved_sha256" \
