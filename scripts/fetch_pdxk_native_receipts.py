@@ -118,6 +118,8 @@ def _download(url: str, wire: Path) -> None:
         timeout=100,
     )
     http_code = result.stdout
+    if result.returncode == 23:  # curl could not write its local output file
+        raise ReceiptFetchError("local-io")
     if (
         len(http_code) == 3
         and http_code.isdigit()
@@ -152,6 +154,8 @@ def _fetch_file(target: Path, digest: str, urls: tuple[str, ...], wire: Path) ->
             validate_download(target, expected_sha256=digest)
             return
         except ReceiptFetchError as exc:
+            if exc.category == "local-io":
+                raise ReceiptFetchError("local-io", target.name) from None
             failure = exc.category
         except FetchError:
             # The completed response failed validate_download's byte/identity check.

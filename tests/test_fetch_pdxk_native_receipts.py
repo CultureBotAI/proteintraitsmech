@@ -28,6 +28,21 @@ def test_native_input_contract_and_historical_header():
     assert b"x-uniprot-release: 2026_04\r\n" in native.UNIPROT_HEADERS
 
 
+def test_local_write_failure_keeps_source_label_and_skips_mirror(tmp_path, monkeypatch):
+    requested = []
+
+    def write_error(url, wire):
+        requested.append(url)
+        raise native.ReceiptFetchError("local-io")
+
+    monkeypatch.setattr(native, "_download", write_error)
+    urls = ("https://example.test/cif", "https://example.test/cif.gz")
+    with pytest.raises(native.ReceiptFetchError) as failure:
+        native._fetch_file(tmp_path / "4EN4.cif", sha(b"expected"), urls, tmp_path / "wire")
+    assert (failure.value.source, failure.value.category) == ("4EN4.cif", "local-io")
+    assert requested == [urls[0]]
+
+
 def test_fallback_installs_only_verified_bytes(tmp_path, monkeypatch):
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     parent = tmp_path / "job"
@@ -122,6 +137,7 @@ def test_destination_is_fresh_and_confined(tmp_path, monkeypatch):
         (b"503", 22, "http-503"),
         (b"000", 28, "timeout"),
         (b"000", 6, "transport"),
+        (b"200", 23, "local-io"),
         (b"200", 63, "size-limit"),
     ],
 )
