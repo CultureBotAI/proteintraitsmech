@@ -22,7 +22,7 @@ from fetch_source import FetchError, validate_download
 from pdxk_metalpdb import SITE_SHA256, SITE_URL, SUMMARY_SHA256, SUMMARY_URL
 from pdxk_sifts import SIFTS_SHA256
 from pdxk_variant import DISMECH_SHA256, DISMECH_URL, HEADERS_SHA256, UNIPROT_SHA256, UNIPROT_URL
-from pdxk_verified_receipt import ARCHIVE_URL, CIF_SHA256, PDB_SHA256
+from pdxk_verified_receipt import ARCHIVE_URL, CIF_SHA256, PDB_SHA256, SOURCE_FILES
 
 MAX_BYTES = 4 * 1024 * 1024
 SOURCES = {
@@ -77,6 +77,15 @@ UNIPROT_HEADERS = base64.b64decode(
 )
 
 
+class ReceiptFetchError(FetchError):
+    """Only fixed failure classes and known input names may reach the CI wrapper."""
+
+    def __init__(self, category: str, source: str = "setup"):
+        super().__init__(category)
+        self.category = category
+        self.source = source if source in SOURCE_FILES else "setup"
+
+
 def _download(url: str, wire: Path) -> None:
     # Only internal, fixed URLs reach curl. No user curlrc, redirects or HTTP bodies in logs.
     result = subprocess.run(
@@ -108,11 +117,26 @@ def _download(url: str, wire: Path) -> None:
         stderr=subprocess.DEVNULL,
         timeout=100,
     )
-    if result.returncode or result.stdout != b"200" or wire.stat().st_size > MAX_BYTES:
-        raise FetchError("source transfer failed")
+    http_code = result.stdout
+    if (
+        len(http_code) == 3
+        and http_code.isdigit()
+        and 100 <= int(http_code) <= 599
+        and http_code != b"200"
+    ):
+        raise ReceiptFetchError(f"http-{int(http_code)}")
+    if result.returncode == 63:
+        raise ReceiptFetchError("size-limit")
+    if result.returncode == 28:
+        raise ReceiptFetchError("timeout")
+    if result.returncode or http_code != b"200":
+        raise ReceiptFetchError("transport")
+    if wire.stat().st_size > MAX_BYTES:
+        raise ReceiptFetchError("size-limit")
 
 
 def _fetch_file(target: Path, digest: str, urls: tuple[str, ...], wire: Path) -> None:
+    failure = "transport"
     for url in urls:
         try:
             _download(url, wire)
@@ -121,15 +145,24 @@ def _fetch_file(target: Path, digest: str, urls: tuple[str, ...], wire: Path) ->
                 with gzip.open(wire) as stream:
                     data = stream.read(MAX_BYTES + 1)
                 if len(data) > MAX_BYTES:
-                    raise FetchError("archive exceeds size limit")
+                    raise ReceiptFetchError("size-limit")
                 target.write_bytes(data)
             else:
                 target.write_bytes(wire.read_bytes())
             validate_download(target, expected_sha256=digest)
             return
-        except (FetchError, OSError, EOFError, zlib.error, subprocess.TimeoutExpired):
-            continue
-    raise FetchError(f"{target.name}: could not obtain the pinned source bytes")
+        except ReceiptFetchError as exc:
+            failure = exc.category
+        except FetchError:
+            # The completed response failed validate_download's byte/identity check.
+            failure = "checksum"
+        except (gzip.BadGzipFile, EOFError, zlib.error):
+            failure = "archive"
+        except subprocess.TimeoutExpired:
+            failure = "timeout"
+        except OSError:
+            raise ReceiptFetchError("local-io", target.name) from None
+    raise ReceiptFetchError(failure, target.name)
 
 
 def _destination(path: Path) -> Path:
@@ -172,7 +205,10 @@ def fetch_native_receipts(path: Path) -> None:
         headers = bundle / "uniprot.headers"
         headers.touch(mode=0o600)
         headers.write_bytes(UNIPROT_HEADERS)
-        validate_download(headers, expected_sha256=HEADERS_SHA256)
+        try:
+            validate_download(headers, expected_sha256=HEADERS_SHA256)
+        except FetchError:
+            raise ReceiptFetchError("checksum", "uniprot.headers") from None
         # Reserve the name exclusively, including against a concurrent empty directory.
         destination.mkdir(mode=0o700)
         try:
@@ -194,11 +230,17 @@ def main() -> int:
     args = parser.parse_args()
     try:
         fetch_native_receipts(args.destination)
-    except FetchError as exc:
-        print(str(exc), file=sys.stderr)
+    except ReceiptFetchError as exc:
+        print(f"PDXK_FETCH {exc.source} {exc.category}", file=sys.stderr)
+        return 1
+    except FetchError:
+        print("PDXK_FETCH setup destination", file=sys.stderr)
         return 1
     except OSError:
-        print("Could not create or access the private replay directory", file=sys.stderr)
+        print("PDXK_FETCH setup local-io", file=sys.stderr)
+        return 1
+    except Exception:
+        print("PDXK_FETCH setup unexpected-exit", file=sys.stderr)
         return 1
     print("Verified eight pinned PDXK source files")
     return 0

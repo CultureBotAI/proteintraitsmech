@@ -45,7 +45,20 @@ def test_workflow_fetches_only_for_original_installed_evidence(tmp_path):
     assert live.native_installed(tmp_path)
 
 
-def test_unavailable_fetch_discards_all_transient_work(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "diagnostic,expected",
+    [
+        (b"PDXK_FETCH 4en4_2.json http-503\n", "4en4_2.json, http-503"),
+        (b"PDXK_FETCH 4EN4.pdb checksum\n", "4EN4.pdb, checksum"),
+        (b"PDXK_FETCH setup destination\n", "setup, destination"),
+        (b"PDXK_FETCH private-filename checksum\n", "fetcher, unexpected-exit"),
+        (b"PDXK_FETCH 4en4_2.json http-503\nprivate info", "fetcher, unexpected-exit"),
+        (b"private provider error", "fetcher, unexpected-exit"),
+    ],
+)
+def test_unavailable_fetch_discards_all_transient_work(
+    tmp_path, monkeypatch, capsys, diagnostic, expected
+):
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
@@ -57,12 +70,12 @@ def test_unavailable_fetch_discards_all_transient_work(tmp_path, monkeypatch, ca
         assert argv[-1] == "--runner-temp"
         destination = Path(argv[-2])
         assert destination.is_relative_to(tmp_path) and not destination.exists()
-        assert options["stdout"] == options["stderr"] == subprocess.DEVNULL
-        raise subprocess.CalledProcessError(2, argv, stderr=b"private provider error")
+        assert options["stdout"] == subprocess.DEVNULL and options["stderr"] == subprocess.PIPE
+        raise subprocess.CalledProcessError(2, argv, stderr=diagnostic)
 
     monkeypatch.setattr(subprocess, "run", unavailable)
     assert live.main([]) == 1
-    assert capsys.readouterr().err == "PDXK source retrieval failed.\n"
+    assert capsys.readouterr().err == f"PDXK source retrieval ({expected}) failed.\n"
     assert not list(tmp_path.iterdir())
 
 

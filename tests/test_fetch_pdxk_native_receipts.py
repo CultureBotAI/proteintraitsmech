@@ -56,13 +56,16 @@ def test_fallback_installs_only_verified_bytes(tmp_path, monkeypatch):
     assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in destination.iterdir())
 
 
-@pytest.mark.parametrize("failure", ["wrong-digest", "transfer-error", "bad-archive"])
-def test_failed_fetch_is_private_and_atomic(tmp_path, monkeypatch, capsys, failure):
+@pytest.mark.parametrize(
+    "failure,expected",
+    [("wrong-digest", "checksum"), ("transfer-error", "local-io"), ("bad-archive", "archive")],
+)
+def test_failed_fetch_is_private_and_atomic(tmp_path, monkeypatch, capsys, failure, expected):
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     prefix = "https://example.test/"
     sources = {
-        "first": (sha(b"first"), (prefix + "ok",)),
-        "second": (
+        "4EN4.cif": (sha(b"first"), (prefix + "ok",)),
+        "4EN4.pdb": (
             sha(b"second"),
             (prefix + "bad.gz" if failure == "bad-archive" else prefix + "bad",),
         ),
@@ -82,7 +85,7 @@ def test_failed_fetch_is_private_and_atomic(tmp_path, monkeypatch, capsys, failu
     assert native.main() == 1
     out, err = capsys.readouterr()
     assert out == ""
-    assert err == "second: could not obtain the pinned source bytes\n"
+    assert err == f"PDXK_FETCH 4EN4.pdb {expected}\n"
     assert list(tmp_path.iterdir()) == []
 
 
@@ -111,17 +114,31 @@ def test_destination_is_fresh_and_confined(tmp_path, monkeypatch):
     assert sentinel.read_text() == "untouched"
 
 
-def test_transport_rejects_redirect_without_following_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "status,exit_code,category",
+    [
+        (b"302", 0, "http-302"),
+        (b"403", 22, "http-403"),
+        (b"503", 22, "http-503"),
+        (b"000", 28, "timeout"),
+        (b"000", 6, "transport"),
+        (b"200", 63, "size-limit"),
+    ],
+)
+def test_transport_reports_fixed_categories_without_following_redirects(
+    tmp_path, monkeypatch, status, exit_code, category
+):
     def run(command, **kwargs):
         assert command[:2] == ["curl", "--disable"]
         assert "--location" not in command
         assert command[command.index("--proto") + 1] == "=https"
         assert kwargs["stderr"] == subprocess.DEVNULL
-        return subprocess.CompletedProcess(command, 0, b"302")
+        return subprocess.CompletedProcess(command, exit_code, status)
 
     monkeypatch.setattr(subprocess, "run", run)
-    with pytest.raises(native.FetchError):
+    with pytest.raises(native.ReceiptFetchError) as failure:
         native._download(native.SITE_URL, tmp_path / "unused")
+    assert failure.value.category == category
 
 
 def test_late_destination_collision_preserves_empty_directory(tmp_path, monkeypatch):

@@ -82,6 +82,23 @@ def validator_args(argv, repo):
     return argv[1:]
 
 
+def fetch_failure_stage(stderr):
+    # Startup errors can include paths or tracebacks. Only the complete, closed
+    # diagnostic emitted by the fixed fetcher is suitable for a public log.
+    match = re.fullmatch(
+        rb"PDXK_FETCH ([A-Za-z0-9_.-]{1,32}) "
+        rb"(http-[1-5][0-9]{2}|transport|timeout|size-limit|checksum|archive|local-io|destination|unexpected-exit)\n",
+        stderr or b"",
+    )
+    if match:
+        from pdxk_verified_receipt import SOURCE_FILES
+
+        source, category = (field.decode("ascii") for field in match.groups())
+        if source == "setup" or source in SOURCE_FILES:
+            return f"source retrieval ({source}, {category})"
+    return "source retrieval (fetcher, unexpected-exit)"
+
+
 def stage_original(area):
     checkout, sources, receipts = area / "checkout", area / "sources", area / "receipts"
     prepare_sparse(checkout)
@@ -89,16 +106,31 @@ def stage_original(area):
     # Resolving against a later *installed* YAML would alter the original resolution.
     # Recover its actual 4,090-byte preimage, shared by both genuine selections.
     restore_selected_target(checkout)
-    commands = (
-        (
-            "source retrieval",
-            REPO,
-            [REPO / "scripts/fetch_pdxk_native_receipts.py", sources, "--runner-temp"],
-        ),
-        (
-            "source resolution",
-            checkout,
+    env = {k: v for k, v in os.environ.items() if k not in REPLAY_ENV}
+    try:
+        subprocess.run(
             [
+                sys.executable,
+                "-B",
+                REPO / "scripts/fetch_pdxk_native_receipts.py",
+                sources,
+                "--runner-temp",
+            ],
+            cwd=REPO,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise ReplayStageError(fetch_failure_stage(exc.stderr)) from None
+    except OSError:
+        raise ReplayStageError("source retrieval (fetcher, launch)") from None
+    with replay_stage("source resolution"):
+        subprocess.run(
+            [
+                sys.executable,
+                "-B",
                 "scripts/stage_pdxk_site_canary.py",
                 "--apply",
                 "--evidence-dir",
@@ -106,19 +138,12 @@ def stage_original(area):
                 "--pdxk-receipt-root",
                 receipts,
             ],
-        ),
-    )
-    env = {k: v for k, v in os.environ.items() if k not in REPLAY_ENV}
-    for name, cwd, args in commands:
-        with replay_stage(name):
-            subprocess.run(
-                [sys.executable, "-B", *args],
-                cwd=cwd,
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-            )
+            cwd=checkout,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
     stage = checkout / STAGE
     with replay_stage("original selection verification"):
         disposition = json.loads((stage / "disposition.json").read_bytes())
