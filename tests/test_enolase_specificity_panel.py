@@ -33,6 +33,9 @@ EMPTY_MAIN = """# hmmsearch :: search profile(s) against a sequence database
 Query:       Enolase_N  [M=6]
 Accession:   PF03952.22
 Scores for complete sequences (score includes all domains):
+   --- full sequence ---   --- best 1 domain ---    -#dom-
+    E-value  score  bias    E-value  score  bias    exp  N  Sequence Description
+    ------- ------ -----    ------- ------ -----   ---- --  -------- -----------
    [No hits detected that satisfy reporting thresholds]
 
 Domain annotation for each sequence:
@@ -42,6 +45,7 @@ Internal pipeline statistics summary:
 -------------------------------------
 Query model(s):                            1  (6 nodes)
 Target sequences:                          1  (20 residues searched)
+Domain search space  (domZ):               0  [number of targets reported over threshold]
 //
 [ok]
 """
@@ -57,6 +61,20 @@ EMPTY_TABLE = f"""# target name        accession  tlen query name           acce
 # Date:            Tue Dec  8 21:32:00 2026
 # [ok]
 """
+NO_HITS = "[No hits detected that satisfy reporting thresholds]"
+NO_TARGETS = "[No targets detected that satisfy reporting thresholds]"
+SCORED = f"1e-08 43.2 0.0 2e-06 22.0 0.0 1.1 1 {NEGATIVE}"
+ANNOTATION = "1 ! 22.0 0.0 1e-06 2e-06 1 6 [] 2 7 .. 1 8 [. 0.97"
+HIT_ROW = (
+    f"{NEGATIVE} - 20 Enolase_N {ACCESSION} 6 1e-08 43.2 0.0 1 1 1e-06 2e-06 "
+    "22.0 0.0 1 6 2 7 1 8 0.97 -"
+)
+HIT_MAIN = (
+    EMPTY_MAIN.replace(NO_HITS, SCORED)
+    .replace("   " + NO_TARGETS, f">> {NEGATIVE}\n   {ANNOTATION}")
+    .replace("(domZ):               0", "(domZ):               1")
+)
+HIT_TABLE = EMPTY_TABLE.replace("\n#\n", f"\n{HIT_ROW}\n#\n")
 
 
 def validate(main_text=EMPTY_MAIN, table_text=EMPTY_TABLE):
@@ -77,11 +95,112 @@ def test_completed_scan_with_no_domains_is_valid():
     assert list(validate()) == []
 
 
+def test_reported_sequence_with_one_domain():
+    (hit,) = validate(HIT_MAIN, HIT_TABLE)
+    assert (hit.alignment_from, hit.alignment_to, hit.domain_score) == (2, 7, "22.0")
+
+
+def test_two_reported_domains_have_independent_alignment_and_envelope_coordinates():
+    main = HIT_MAIN.replace("1.1 1 ", "1.1 2 ").replace(
+        ANNOTATION, ANNOTATION + "\n   2 ? 20.1 0.0 2e-06 3e-06 1 6 [] 11 16 .. 10 17 .. 0.96"
+    )
+    table = HIT_TABLE.replace(
+        HIT_ROW,
+        HIT_ROW.replace("1 1 1e-06", "1 2 1e-06")
+        + "\n"
+        + f"{NEGATIVE} - 20 Enolase_N {ACCESSION} 6 1e-08 43.2 0.0 "
+        + "2 2 2e-06 3e-06 20.1 0.0 1 6 11 16 10 17 0.96 -",
+    )
+    hits = validate(main, table)
+    assert [(row.domain_number, row.alignment_from, row.envelope_from) for row in hits] == [
+        (1, 2, 1),
+        (2, 11, 10),
+    ]
+
+
+def test_reported_sequence_with_no_individual_domain():
+    no_domain = (
+        "[No individual domains that satisfy reporting thresholds (although complete target did)]"
+    )
+    main = HIT_MAIN.replace(f"1.1 1 {NEGATIVE}", f"1.1 0 {NEGATIVE}").replace(ANNOTATION, no_domain)
+    assert list(validate(main, EMPTY_TABLE)) == []
+
+
+@pytest.mark.parametrize(
+    ("column", "replacement"),
+    [
+        (7, "39.2"),
+        (9, "2"),
+        (10, "2"),
+        (11, "9e-06"),
+        (12, "3e-06"),
+        (13, "19.8"),
+        (15, "2"),
+        (16, "5"),
+        (17, "3"),
+        (18, "6"),
+        (19, "2"),
+        (20, "9"),
+    ],
+    ids=[
+        "sequence-score",
+        "ordinal",
+        "count",
+        "conditional-evalue",
+        "independent-evalue",
+        "domain-score",
+        "hmm-start",
+        "hmm-end",
+        "alignment-start",
+        "alignment-end",
+        "envelope-start",
+        "envelope-end",
+    ],
+)
+def test_changed_native_domain_field_is_rejected(column, replacement):
+    fields = HIT_ROW.split()
+    fields[column] = replacement
+    with pytest.raises(ValueError):
+        validate(HIT_MAIN, HIT_TABLE.replace(HIT_ROW, " ".join(fields)))
+
+
+@pytest.mark.parametrize(
+    ("main", "table"),
+    [
+        (HIT_MAIN.replace(f">> {NEGATIVE}\n   {ANNOTATION}", NO_TARGETS), EMPTY_TABLE),
+        (HIT_MAIN.replace(SCORED, NO_HITS), HIT_TABLE),
+        (HIT_MAIN.replace(ANNOTATION, NO_TARGETS), HIT_TABLE),
+        (HIT_MAIN.replace("1.1 1 ", "1.1 2 "), HIT_TABLE),
+        (HIT_MAIN.replace(ANNOTATION, ANNOTATION + "\n   " + ANNOTATION), HIT_TABLE),
+        (HIT_MAIN.replace(ANNOTATION, ""), HIT_TABLE),
+        (HIT_MAIN.replace(ANNOTATION, ANNOTATION + "\n" + NO_TARGETS), HIT_TABLE),
+        (HIT_MAIN.replace(SCORED, SCORED + "\n" + NO_HITS), HIT_TABLE),
+    ],
+    ids=[
+        "lost-domain-block",
+        "lost-score-row",
+        "no-target-marker-within-target",
+        "summary-domain-count",
+        "duplicate-annotation",
+        "missing-annotation",
+        "mixed-domain-report",
+        "mixed-score-report",
+    ],
+)
+def test_contradictory_native_reports_rejected(main, table):
+    with pytest.raises(ValueError):
+        validate(main, table)
+
+
 @pytest.mark.parametrize(
     ("old", "new"),
     [
         ("1  (20 residues searched)", "0  (0 residues searched)"),
         ("1  (20 residues searched)", "1  (19 residues searched)"),
+        ("1  (6 nodes)", "0  (0 nodes)"),
+        ("(domZ):               0", "(domZ):               1"),
+        (NO_HITS, ""),
+        (NO_TARGETS, ""),
         ("Accession:   PF03952.22", "Accession:   PF03952.21"),
         ("[M=6]", "[M=7]"),
         ("GA cutoffs", "TC cutoffs"),
@@ -116,10 +235,12 @@ def test_invalid_domain_output_is_never_scored_as_an_empty_result(mutation):
 @pytest.fixture
 def manifest(tmp_path):
     path = tmp_path / "controls.tsv"
+    digest = hashlib.sha256(b"ACDEFGHIKLMNPQRSTVWY").hexdigest()
+    pin = f"2026_03\t1\t{digest}"
     path.write_text(
-        "protein_id\texpected\tlabel\trationale\n"
-        f"{POSITIVE}\tpositive\tAlpha-enolase\tEnolase family control\n"
-        f"{NEGATIVE}\tnegative\tPhosphoglycerate kinase\tDifferent glycolytic family\n"
+        "protein_id\texpected\tlabel\trationale\tuniprot_release\tsequence_version\tsequence_sha256\n"
+        f"{POSITIVE}\tpositive\tAlpha-enolase\tEnolase family control\t{pin}\n"
+        f"{NEGATIVE}\tnegative\tPhosphoglycerate kinase\tDifferent glycolytic family\t{pin}\n"
     )
     return path
 
@@ -133,9 +254,23 @@ def test_subset_selects_exact_protein_id(manifest):
 
 
 def test_duplicate_or_conflicting_expectation_is_rejected(manifest):
+    positive_row = manifest.read_text().splitlines()[1]
     with manifest.open("a") as stream:
-        stream.write(f"{POSITIVE}\tnegative\tAlpha-enolase\tConflicting control\n")
-    with pytest.raises(ValueError):
+        stream.write(positive_row.replace("\tpositive\t", "\tnegative\t") + "\n")
+    with pytest.raises(ValueError, match="duplicate control"):
+        panel.read_controls(manifest, [])
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid"),
+    [("uniprot_release", "2026.03"), ("sequence_version", "0"), ("sequence_sha256", "broken")],
+)
+def test_malformed_control_pin_is_rejected(manifest, field, invalid):
+    header, positive, negative = manifest.read_text().splitlines()
+    cells = positive.split("\t")
+    cells[header.split("\t").index(field)] = invalid
+    manifest.write_text("\n".join((header, "\t".join(cells), negative)) + "\n")
+    with pytest.raises(ValueError, match=field):
         panel.read_controls(manifest, [])
 
 
@@ -183,9 +318,10 @@ def test_extraction_checks_pinned_archive_and_unique_versioned_model(
         panel.extract_models(tmp_path)
 
 
-def test_projection_binds_registry_row_and_validates_sequence(tmp_path, manifest):
+@pytest.fixture
+def registry_row():
     sequence = "ACDEFGHIKLMNPQRSTVWY"
-    row = {
+    return {
         "protein_id": NEGATIVE,
         "protein_label": "Phosphoglycerate kinase",
         "taxon_id": "NCBITaxon:9606",
@@ -197,17 +333,46 @@ def test_projection_binds_registry_row_and_validates_sequence(tmp_path, manifest
         "sequence_version": 1,
         "uniprot_release": "2026_03",
     }
+
+
+def test_projection_binds_registry_row_and_validates_sequence(tmp_path, manifest, registry_row):
     registry = tmp_path / "registry.jsonl"
-    registry.write_text(canonical_json(row) + "\n")
+    registry.write_text(canonical_json(registry_row) + "\n")
     selected = panel.read_controls(manifest, [NEGATIVE])
     targets, metadata = panel.project_targets(registry, selected)
     expected_hash = hashlib.sha256(registry.read_bytes()).hexdigest()
     assert metadata == {"sha256": expected_hash, "rows": 1}
     assert targets[NEGATIVE]["registry_line_sha256"] == expected_hash
-    row["sequence"] = sequence[::-1]
-    registry.write_text(canonical_json(row) + "\n")
+    registry_row["sequence"] = registry_row["sequence"][::-1]
+    registry.write_text(canonical_json(registry_row) + "\n")
     with pytest.raises(ValueError, match="invalid registry line"):
         panel.project_targets(registry, selected)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["uniprot_release", "sequence_version", "missing_sequence_version", "sequence_sha256"],
+)
+def test_projection_rejects_valid_registry_row_with_changed_pin(
+    tmp_path, manifest, registry_row, changed
+):
+    if changed == "sequence_sha256":
+        registry_row["sequence"] = registry_row["sequence"][::-1]
+        registry_row["sequence_sha256"] = hashlib.sha256(
+            registry_row["sequence"].encode()
+        ).hexdigest()
+    elif changed == "uniprot_release":
+        registry_row[changed] = "2026_04"
+    elif changed == "missing_sequence_version":
+        del registry_row["sequence_version"]
+    else:
+        registry_row[changed] = 2
+    registry = tmp_path / "registry.jsonl"
+    registry.write_text(canonical_json(registry_row) + "\n")
+    controls = panel.read_controls(manifest, [NEGATIVE])
+    field = changed.removeprefix("missing_")
+    with pytest.raises(ValueError, match=f"registry {field} does not match control pin"):
+        panel.project_targets(registry, controls)
 
 
 def test_repeated_unexpected_domains_and_missing_positive_are_preserved(manifest):

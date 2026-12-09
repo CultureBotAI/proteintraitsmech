@@ -161,10 +161,12 @@ test -s "$run_dir/canary/results.tsv"
 jq -e '.expected_matches_observed and (.models | length == 4) and (.targets | length == 1)' "$run_dir/canary/receipt.json"
 just run-enolase-specificity-panel "${args[@]}" --output "$run_dir/panel"
 cut -f1-5 "$run_dir/panel/results.tsv" | diff - data/methods/enolase-specificity-results.tsv
+expected_sha=aa040479e78b2dcfa683c68574c757861f00bfeb1a2075b5a5a946d5beeaf554
+printf '%s  %s\n' "$expected_sha" "$run_dir/panel/results.tsv" | shasum -a 256 -c -
 ```
 
 The full `results.tsv` includes each domain's score, independent E-value,
 alignment and envelope, and the corresponding line in HMMER's domain table.
 The receipt identifies each registry row, model release, executable and PTM
-record by checksum. The three-protein M5 result had SHA-256
-`aa040479e78b2dcfa683c68574c757861f00bfeb1a2075b5a5a946d5beeaf554`.
+record by checksum. The final comparison checks all of the measurements
+against the three-protein M5 reference.

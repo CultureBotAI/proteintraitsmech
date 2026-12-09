@@ -37,7 +37,12 @@ from validate_sfld_hmmsearch_receipt import (  # noqa: E402
     canonical_registry_fasta,
     parse_domtblout,
 )
-from validate_uniprot_grounding import UNIPROT_RE, validate_protein_reference  # noqa: E402
+from validate_uniprot_grounding import (  # noqa: E402
+    RELEASE_RE,
+    SHA256_RE,
+    UNIPROT_RE,
+    validate_protein_reference,
+)
 
 SOURCES = {
     "SFLD 4": (SFLD_4_HMM_SOURCE_ARTIFACT, SFLD_4_HMM_SHA256),
@@ -78,7 +83,8 @@ MODELS = {
     },
 }
 
-CONTROL_FIELDS = ["protein_id", "expected", "label", "rationale"]
+SEQUENCE_PIN_FIELDS = ("uniprot_release", "sequence_version", "sequence_sha256")
+CONTROL_FIELDS = ["protein_id", "expected", "label", "rationale", *SEQUENCE_PIN_FIELDS]
 DOMAIN_FIELDS = [
     "domain_number",
     "domain_count",
@@ -115,6 +121,13 @@ def read_controls(path: Path, protein_ids: list[str]) -> dict:
             raise ValueError(f"invalid or duplicate control protein_id: {pid}")
         if row["expected"] not in {"positive", "negative"}:
             raise ValueError(f"invalid expectation for {pid}")
+        if not RELEASE_RE.fullmatch(row["uniprot_release"]):
+            raise ValueError(f"invalid uniprot_release for {pid}")
+        if not re.fullmatch(r"[1-9][0-9]*", row["sequence_version"]):
+            raise ValueError(f"invalid sequence_version for {pid}")
+        if not SHA256_RE.fullmatch(row["sequence_sha256"]):
+            raise ValueError(f"invalid sequence_sha256 for {pid}")
+        row["sequence_version"] = int(row["sequence_version"])
         controls[pid] = row
     if not controls:
         raise ValueError("empty control panel")
@@ -148,6 +161,9 @@ def project_targets(registry: Path, controls: dict) -> tuple[dict, dict]:
                 raise ValueError(f"invalid registry line {number}: {findings[0].message}")
             if row["taxon_id"] != "NCBITaxon:9606" or row["reviewed"] is not True:
                 raise ValueError(f"expected a reviewed human registry sequence for {pid}")
+            for field in SEQUENCE_PIN_FIELDS:
+                if row.get(field) != controls[pid][field]:
+                    raise ValueError(f"registry {field} does not match control pin for {pid}")
             targets[pid] = dict(row, registry_line=number, registry_line_sha256=sha256(raw))
     if missing := controls.keys() - targets.keys():
         raise ValueError(f"control IDs absent from registry: {sorted(missing)}")
@@ -229,6 +245,109 @@ def search_args(model):
     ]
 
 
+def verify_domain_annotation(columns, row, number):
+    """Compare the printed HMMER domain measurements and endpoint flags."""
+
+    def endpoints(start, end, length):
+        flag = ("[" if start == 1 else ".") + ("]" if end == length else ".")
+        return [str(start), str(end), flag]
+
+    # The two output formats print the scores and E-values at the same precision.
+    if (
+        len(columns) != 16
+        or columns[1] not in {"!", "?"}
+        or columns
+        != [
+            str(number),
+            columns[1],
+            row.domain_score,
+            row.domain_bias,
+            row.conditional_evalue,
+            row.independent_evalue,
+            *endpoints(row.hmm_from, row.hmm_to, row.query_length),
+            *endpoints(row.alignment_from, row.alignment_to, row.target_length),
+            *endpoints(row.envelope_from, row.envelope_to, row.target_length),
+            row.accuracy,
+        ]
+    ):
+        raise ValueError(f"domain {number} measurements disagree for {row.target_name}")
+
+
+def verify_reported_targets(main_text, targets, by_target):
+    """Reconcile the three native HMMER 3.4 reports before classifying domain hits."""
+    _, scores = main_text.split("\nScores for complete sequences (score includes all domains):\n")
+    scores, annotations = scores.split("\nDomain annotation for each sequence:\n")
+    annotations, statistics = annotations.split("\nInternal pipeline statistics summary:\n")
+    lines = [" ".join(line.split()) for line in scores.splitlines() if line.strip()]
+    if lines[:3] != [
+        "--- full sequence --- --- best 1 domain --- -#dom-",
+        "E-value score bias E-value score bias exp N Sequence Description",
+        "------- ------ ----- ------- ------ ----- ---- -- -------- -----------",
+    ]:
+        raise ValueError("incomplete HMMER sequence score table")
+    score_rows = {}
+    rows = [line for line in lines[3:] if line != "------ inclusion threshold ------"]
+    if rows != ["[No hits detected that satisfy reporting thresholds]"]:
+        if not rows:
+            raise ValueError("missing complete-sequence hit or no-hit report")
+        for line in rows:
+            fields = line.split()
+            if len(fields) < 9 or fields[8] not in targets or fields[8] in score_rows:
+                raise ValueError("unexpected row in complete-sequence score table")
+            score_rows[fields[8]] = fields
+    reported = re.findall(
+        r"^Domain search space[ \t]+\(domZ\):[ \t]+(\d+)[ \t]+"
+        r"\[number of targets reported over threshold\][ \t]*$",
+        statistics,
+        re.M,
+    )
+    if reported != [str(len(score_rows))]:
+        raise ValueError("domain search space disagrees with reported sequence count")
+
+    # Even a sequence crossing its cutoff may have zero reported domains.
+    # HMMER explicitly marks this case under the individual target heading.
+    preamble, *blocks = re.split(r"^>>[ \t]+(\S+)[^\n]*\n", annotations, flags=re.M)
+    if not score_rows:
+        if (
+            by_target
+            or blocks
+            or preamble.strip() != "[No targets detected that satisfy reporting thresholds]"
+        ):
+            raise ValueError("contradictory no-hit sequence and domain reports")
+        return
+    if (
+        preamble.strip()
+        or sorted(blocks[::2]) != sorted(score_rows)
+        or not by_target.keys() <= score_rows.keys()
+    ):
+        raise ValueError("sequence, domain annotation and table targets disagree")
+    for target, block in zip(blocks[::2], blocks[1::2]):
+        domains = sorted(by_target.get(target, []), key=lambda row: row.domain_number)
+        summary = score_rows[target]
+        if summary[7] != str(len(domains)):
+            raise ValueError(f"reported domain count disagrees for {target}")
+        if not domains:
+            if (
+                block.strip()
+                != "[No individual domains that satisfy reporting thresholds (although complete target did)]"
+            ):
+                raise ValueError(f"missing no-domain report for {target}")
+            continue
+        native = [
+            line.split()
+            for line in block.splitlines()
+            if line.strip() and not line.lstrip().startswith(("#", "---"))
+        ]
+        if len(native) != len(domains):
+            raise ValueError(f"incomplete domain annotation for {target}")
+        for number, (columns, row) in enumerate(zip(native, domains), 1):
+            if row.domain_number != number or row.domain_count != len(domains):
+                raise ValueError(f"incomplete or duplicate domain in table for {target}")
+            if summary[:3] != [row.full_evalue, row.full_score, row.full_bias]:
+                raise ValueError(f"full sequence scores disagree for {target}")
+            verify_domain_annotation(columns, row, number)
+
+
 def validate_search_output(
     main_text,
     table_text,
@@ -307,17 +426,7 @@ def validate_search_output(
         ):
             raise ValueError("unexpected model, target or sequence length in domain table")
         by_target.setdefault(row.target_name, []).append(row)
-    main_hits = re.findall(r"^>>[ \t]+(\S+)", main_text, re.M)
-    if sorted(main_hits) != sorted(by_target):
-        raise ValueError("main output and domain table disagree on reported targets")
-    if not hits and "[No targets detected that satisfy reporting thresholds]" not in main_text:
-        raise ValueError("empty domain table without an explicit no-target report")
-    for target_hits in by_target.values():
-        count = len(target_hits)
-        if sorted(row.domain_number for row in target_hits) != list(range(1, count + 1)) or any(
-            row.domain_count != count for row in target_hits
-        ):
-            raise ValueError("incomplete or duplicate domains for a reported target")
+    verify_reported_targets(main_text, targets, by_target)
     return hits
 
 
