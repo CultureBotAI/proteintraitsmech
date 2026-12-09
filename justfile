@@ -961,6 +961,10 @@ fetch-ncbifam:
     mkdir -p data/raw/ncbifam
     curl -sSLf --max-time 120 -o data/raw/ncbifam/hmm_PGAP.tsv https://ftp.ncbi.nlm.nih.gov/hmm/current/hmm_PGAP.tsv
 
+# Install the PGAP 20.0 enolase family model for the one-protein control.
+fetch-ncbifam-enolase-model:
+    python3 scripts/fetch_source.py https://ftp.ncbi.nlm.nih.gov/hmm/20.0/hmm_PGAP.HMM/TIGR01060.2.HMM data/raw/ncbifam/20.0/TIGR01060.2.HMM --sha256 0971ed766819f2fa39f6576ef0c45a7327ae2bb25be5952e39e5ab2fc5913216
+
 seed-ncbifam *args:
     python3 scripts/seed_ncbifam.py {{args}}
 
@@ -1140,6 +1144,42 @@ verify-prints-snapshot *args:
 verify-sfld-release *args:
     uv run python scripts/sfld_release.py {{args}}
 
+# Install the three release-4 inputs used by the direct SFLD search.
+fetch-sfld-models:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base=https://ftp.ebi.ac.uk/pub/databases/interpro/databases/sfld/4
+    dest=data/raw/interpro_members
+    python3 scripts/fetch_source.py "$base/sfld.hmm" "$dest/sfld.hmm" --sha256 e011a4139e6477a526710b32e8aeaa68203329c799305b015ec35c3b6d09672f
+    python3 scripts/fetch_source.py "$base/sfld_sites.annot" "$dest/sfld_sites.annot" --sha256 60ee2408e5bb2bed2eba4ee2101e219b74dcee7abb2bc03aba9e3e905dcf8c66
+    python3 scripts/fetch_source.py "$base/sfld_hierarchy_flat.txt" "$dest/sfld_hierarchy_flat.txt" --sha256 e9d379421227fb9eb3c5eb259d2a925c321a7bf1e697055d361f7397b53f86b9
+
+# Project one registered protein and record which parent-registry bytes supplied it.
+project-sequence-registry *args:
+    #!/usr/bin/env bash
+    exec uv run python scripts/adhoc/project_sequence_registry.py "$@"
+
+# Print a plan, or execute a previously saved plan with --execution-plan and --apply.
+run-sfld-hmmsearch *args:
+    #!/usr/bin/env bash
+    exec uv run python scripts/run_sfld_hmmsearch.py "$@"
+
+# Replay an installed SFLD receipt using the input and output copies in the run.
+verify-sfld-hmmsearch run_dir:
+    #!/usr/bin/env bash
+    exec uv run python scripts/validate_sfld_hmmsearch_receipt.py \
+      --receipt "$1/selected-domain.receipt.json" --executable "$1/hmmsearch" \
+      --version-stdout "$1/hmmsearch-version.stdout" --version-stderr "$1/hmmsearch-version.stderr" \
+      --hmm "$1/sfld.hmm" --hierarchy "$1/sfld_hierarchy_flat.txt" --sites "$1/sfld_sites.annot" \
+      --registry "$1/protein_registry.jsonl" --fasta "$1/targets.fasta" \
+      --main-output "$1/hmmsearch.stdout" --stderr-output "$1/hmmsearch.stderr" \
+      --alignment-output "$1/hits.sto" --domtblout "$1/hits.domtblout"
+
+# Scan the pinned Pfam library on human alpha-enolase and report both domain matches.
+run-pfam-enolase-control *args:
+    #!/usr/bin/env bash
+    exec uv run python scripts/adhoc/run_pfam_enolase_control.py "$@"
+
 # Seed data/traits/ from an InterPro member database. Requires
 # `just fetch-interpro` and `just fetch-interpro-members --db <db> --apply`.
 # Dry-run by default; --apply to write. PRINTS apply and all SFLD invocations
@@ -1206,6 +1246,10 @@ fetch-obo:
 #   just seed-obo all --apply
 seed-obo *args:
     python3 scripts/seed_obo.py {{args}}
+
+# Install the scannable Pfam 38.2 library matching PTM's clan and family metadata.
+fetch-pfam-models:
+    python3 scripts/fetch_source.py https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/Pfam-A.hmm.gz data/raw/pfam/38.2/Pfam-A.hmm.gz --max-time 900 --prefix-hex 1f8b --sha256 2d82087b6c5c60d762cc767f98e8260b273134c215ab7efccf7440614a4e5dab
 
 # Download Pfam-A + mappings (public domain). Pfam-B is discontinued (Pfam 28).
 fetch-pfam:

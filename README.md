@@ -466,3 +466,8 @@ Previously released material remains available under its original license.
 The [biophysical sequence pilot](data/biophysical/README.md) adds typed quantitative
 observations for 12 descriptor families, with exact sequence provenance,
 method/condition metadata, and continuous sequence-map overlays.
+
+The [direct sequence controls](data/methods/sequence-controls.md) run HMMER on a
+registered human alpha-enolase sequence, check its SFLD and NCBIfam family
+matches and its Pfam domains,
+and retain the scores, coordinates and input provenance for review.

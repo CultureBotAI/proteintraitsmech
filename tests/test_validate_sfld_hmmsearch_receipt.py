@@ -102,12 +102,28 @@ DOMTBL_ROW = (
     "UniProtKB:P12345 - 6 Model_SFLDF00001 SFLDF00001 4 "
     "1e-10 10.5 0.0 1 1 1e-10 1e-10 9.3 0.0 1 4 1 6 1 6 0.99 -"
 )
-DOMTBLOUT = (
-    "# target name accession tlen query name accession qlen full-Evalue score bias\n"
-    "# Program:         hmmsearch\n"
-    "# Version:         3.4 (Aug 2023)\n"
-    f"{DOMTBL_ROW}\n"
-)
+
+
+def _domtblout(directory: pathlib.Path) -> str:
+    hmm = directory / "sfld.hmm"
+    fasta = directory / "targets.fasta"
+    return (
+        "# --- full sequence ---   --- this domain ---\n"
+        "# target name accession tlen query name accession qlen full-Evalue score bias\n"
+        "#------------------- ---------- -----\n"
+        f"{DOMTBL_ROW}\n"
+        "#\n# Program:         hmmsearch\n"
+        "# Version:         3.4 (Aug 2023)\n"
+        "# Pipeline mode:   SEARCH\n"
+        f"# Query file:      {hmm}\n"
+        f"# Target file:     {fasta}\n"
+        f"# Option settings: {directory / 'hmmsearch'} -A {directory / 'alignment.sto'} "
+        f"--domtblout {directory / 'domains.domtblout'} --cut_ga --seed 42 "
+        f"--tformat fasta --cpu 0 {hmm} {fasta} \n"
+        f"# Current dir:     {directory}\n"
+        "# Date:            Tue Aug 25 12:34:56 2026\n"
+        "# [ok]\n"
+    )
 
 
 def _sha(raw: bytes) -> str:
@@ -137,7 +153,6 @@ def _main_output(tmp_path: pathlib.Path) -> str:
         + f"# MSA of all hits saved to file:   {(tmp_path / 'alignment.sto').absolute()}\n"
         + f"# per-dom hits tabular output:     {(tmp_path / 'domains.domtblout').absolute()}\n"
         + "# model-specific thresholding:     GA cutoffs\n"
-        + "# random number seed set to:       42\n"
         + "# targ <seqfile> format asserted:  fasta\n"
         + "# number of worker threads:        0\n"
         + "Query: Model_SFLDF00001 [M=4]\n//\n"
@@ -168,7 +183,7 @@ def _make_bundle(tmp_path: pathlib.Path) -> tuple[receipt.ReceiptPaths, dict[str
         main_output=_write(tmp_path / "hmmsearch.stdout", _main_output(tmp_path).encode("ascii")),
         stderr_output=_write(tmp_path / "hmmsearch.stderr", b""),
         alignment_output=_write(tmp_path / "alignment.sto", ALIGNMENT.encode("ascii")),
-        domtblout=_write(tmp_path / "domains.domtblout", DOMTBLOUT.encode("ascii")),
+        domtblout=_write(tmp_path / "domains.domtblout", _domtblout(tmp_path).encode("ascii")),
     )
     expected_hashes = {
         "expected_hmm_sha256": _sha(HMM),
@@ -391,9 +406,75 @@ def test_registry_and_fasta_must_be_exact_canonical_full_projection(tmp_path):
         )
 
 
+def test_native_option_footer_preserves_paths_with_spaces(tmp_path):
+    directory = tmp_path / "enolase pilot"
+    directory.mkdir()
+    paths, expected_hashes = _make_bundle(directory)
+    assert "# random number seed" not in paths.main_output.read_text(encoding="ascii")
+    _build_and_install(paths, expected_hashes)
+    assert _verify(paths, expected_hashes)["grounding_eligible"] is False
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "issue"),
+    [
+        ("--seed 42 ", "", "Option settings"),
+        ("--seed 42 ", "--seed 7 ", "Option settings"),
+        ("--cpu 0 ", "--cpu 2 ", "Option settings"),
+        ("--cut_ga ", "--cut_ga --max ", "Option settings"),
+        ("# Option settings:", "# Option settings: other\n# Option settings:", "Option settings"),
+        ("# Current dir:     /", "# Current dir:     /different/", "Current dir"),
+        ("# [ok]\n", "", "completion marker"),
+        ("# [ok]\n", "# [ok]\n# [ok]\n", "completion marker"),
+    ],
+)
+def test_incomplete_or_conflicting_effective_options_fail(tmp_path, old, new, issue):
+    paths, expected_hashes = _make_bundle(tmp_path)
+    paths.domtblout.write_text(_domtblout(tmp_path).replace(old, new), encoding="ascii")
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match=issue):
+        _build_and_install(paths, expected_hashes)
+
+
+@pytest.mark.parametrize(
+    ("field", "other"),
+    [
+        ("Program", "hmmsearch"),
+        ("Program", "hmmscan"),
+        ("Version", "3.4 (Aug 2023)"),
+        ("Version", "3.3.2 (Nov 2020)"),
+        ("Version", ""),
+        ("Date", "Tue Dec  8 21:17:30 2026"),
+    ],
+)
+def test_duplicated_domtbl_identity_declarations_fail(tmp_path, field, other):
+    paths, expected_hashes = _make_bundle(tmp_path)
+    text = _domtblout(tmp_path).replace("# [ok]\n", f"# {field}: {other}\n# [ok]\n")
+    paths.domtblout.write_text(text, encoding="ascii")
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match=f"exactly one {field}"):
+        _build_and_install(paths, expected_hashes)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "issue"),
+    [
+        ("# random number seed set to:       7", "fixed random seed"),
+        ("# random number seed:              one-time arbitrary", "fixed random seed"),
+        ("# number of worker threads:        2", "number of worker threads"),
+    ],
+)
+def test_main_output_cannot_contradict_domtbl_options(tmp_path, declaration, issue):
+    paths, expected_hashes = _make_bundle(tmp_path)
+    text = _main_output(tmp_path).replace("Query:", f"{declaration}\nQuery:")
+    paths.main_output.write_text(text, encoding="ascii")
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match=issue):
+        _build_and_install(paths, expected_hashes)
+
+
 def test_scores_visibly_below_ga_fail_even_when_receipt_producer_selects_row(tmp_path):
     paths, expected_hashes = _make_bundle(tmp_path)
-    paths.domtblout.write_text(DOMTBLOUT.replace(" 10.5 0.0", " 10.4 0.0"), encoding="ascii")
+    paths.domtblout.write_text(
+        _domtblout(tmp_path).replace(" 10.5 0.0", " 10.4 0.0"), encoding="ascii"
+    )
 
     with pytest.raises(receipt.SfldHmmsearchReceiptError, match="full-sequence score"):
         receipt.build_receipt_value(
@@ -640,10 +721,13 @@ def test_original_registry_release_has_stable_canonical_fasta_projection(tmp_pat
         with pytest.raises(receipt.SfldHmmsearchReceiptError, match="exactly one UniProt release"):
             receipt._load_registry(capture)  # noqa: SLF001
     original_release = tmp_path / "registry-2026_02.jsonl"
-    original_release.write_bytes(b"".join(
-        line + b"\n" for line in capture.raw.splitlines()
-        if json.loads(line)["uniprot_release"] == "2026_02"
-    ))
+    original_release.write_bytes(
+        b"".join(
+            line + b"\n"
+            for line in capture.raw.splitlines()
+            if json.loads(line)["uniprot_release"] == "2026_02"
+        )
+    )
     capture = receipt._capture_regular_file(  # noqa: SLF001
         original_release,
         label="original registry release",

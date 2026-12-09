@@ -75,8 +75,6 @@ _HMMER_VERSION_RE = re.compile(
 _HMMSEARCH_PROGRAM_RE = re.compile(
     r"^# hmmsearch :: search profile\(s\) against a sequence database\s*$", re.MULTILINE
 )
-_DOMTBL_PROGRAM_RE = re.compile(r"^# Program:\s+hmmsearch\s*$", re.MULTILINE)
-_DOMTBL_VERSION_RE = re.compile(r"^# Version:\s+(?P<version>[^\s]+).*$", re.MULTILINE)
 _DOMAIN_TARGET_RE = re.compile(r"^(?P<parent>[^/\s]+)/(?P<start>[1-9][0-9]*)-(?P<end>[1-9][0-9]*)$")
 _READ_CHUNK_BYTES = 1024 * 1024
 
@@ -657,6 +655,19 @@ def _hmmer_version(text: str, *, label: str) -> str:
     return matches[0].group("version")
 
 
+def _hmmer_field(text: str, name: str, *, label: str) -> str:
+    declarations = re.findall(rf"^# {re.escape(name)}:[ \t]*([^\n]*)", text, re.MULTILINE)
+    if len(declarations) != 1:
+        raise SfldHmmsearchReceiptError(f"{label} requires exactly one {name} declaration")
+    return declarations[0].rstrip(" \t")
+
+
+def _require_hmmer_fields(text: str, fields: Mapping[str, str], *, label: str) -> None:
+    for name, value in fields.items():
+        if _hmmer_field(text, name, label=label) != value:
+            raise SfldHmmsearchReceiptError(f"{label} does not bind the exact {name} contract")
+
+
 def _require_main_execution_header(
     text: str,
     *,
@@ -667,27 +678,59 @@ def _require_main_execution_header(
 ) -> None:
     """Replay the command/path declarations HMMER writes into main output."""
 
-    required = {
-        "query HMM": rf"^# query HMM file:\s+{re.escape(hmm_path)}\s*$",
-        "target sequence database": (
-            rf"^# target sequence database:\s+{re.escape(fasta_path)}\s*$"
+    _require_hmmer_fields(
+        text,
+        {
+            "query HMM file": hmm_path,
+            "target sequence database": fasta_path,
+            "MSA of all hits saved to file": alignment_path,
+            "per-dom hits tabular output": domtblout_path,
+            "model-specific thresholding": "GA cutoffs",
+            "targ <seqfile> format asserted": "fasta",
+            "number of worker threads": "0",
+        },
+        label="hmmsearch main output",
+    )
+    # hmmsearch 3.4 omits the default seed (42) here even when passed explicitly.
+    # Its domain-table footer records all explicitly set options in HMMER's order.
+    seed_lines = re.findall(r"^# random number seed[^\n]*", text, re.MULTILINE)
+    if seed_lines and (
+        len(seed_lines) != 1
+        or not re.fullmatch(r"# random number seed set to:[ \t]+42[ \t]*", seed_lines[0])
+    ):
+        raise SfldHmmsearchReceiptError("hmmsearch main output contradicts the fixed random seed")
+
+
+def _require_domtbl_execution_footer(text: str, captures: Mapping[str, ArtifactCapture]) -> str:
+    """Check the effective option state that HMMER 3.4 writes with its search results."""
+    # Easel's esl_opt_SpoofCmdline emits options in declaration order, followed
+    # by positional arguments. Paths appear literally, including embedded spaces.
+    executable = captures["executable"].path
+    hmm = captures["hmm"].path
+    fasta = captures["fasta"].path
+    alignment = captures["alignment_output"].path
+    domtblout = captures["domtblout"].path
+    expected = {
+        "Program": "hmmsearch",
+        "Pipeline mode": "SEARCH",
+        "Query file": str(hmm),
+        "Target file": str(fasta),
+        "Option settings": (
+            f"{executable} -A {alignment} --domtblout {domtblout} --cut_ga "
+            f"--seed 42 --tformat fasta --cpu 0 {hmm} {fasta}"
         ),
-        "alignment output": (
-            rf"^# MSA of all hits saved to file:\s+{re.escape(alignment_path)}\s*$"
-        ),
-        "domain-table output": (
-            rf"^# per-dom hits tabular output:\s+{re.escape(domtblout_path)}\s*$"
-        ),
-        "GA cutoff": r"^# model-specific thresholding:\s+GA cutoffs\s*$",
-        "fixed random seed": r"^# random number seed set to:\s+42\s*$",
-        "target FASTA format": r"^# targ <seqfile> format asserted:\s+fasta\s*$",
-        "serial worker count": r"^# number of worker threads:\s+0\s*$",
+        "Current dir": str(captures["main_output"].path.parent),
     }
-    for label, pattern in required.items():
-        if re.search(pattern, text, re.MULTILINE) is None:
-            raise SfldHmmsearchReceiptError(
-                f"hmmsearch main output does not bind the exact {label} contract"
-            )
+    _require_hmmer_fields(text, expected, label="domtblout")
+    version_line = _hmmer_field(text, "Version", label="domtblout")
+    version = re.fullmatch(r"(\S+) \([^()\n]+\)", version_line)
+    if version is None:
+        raise SfldHmmsearchReceiptError("domtblout has a malformed Version declaration")
+    if not _hmmer_field(text, "Date", label="domtblout"):
+        raise SfldHmmsearchReceiptError("domtblout has an empty Date declaration")
+    if len(re.findall(r"^# \[ok\]$", text, re.MULTILINE)) != 1 or not text.endswith("# [ok]\n"):
+        raise SfldHmmsearchReceiptError("domtblout requires exactly one final completion marker")
+    return version.group(1)
 
 
 def _split_stockholm_records(text: str) -> list[list[str]]:
@@ -854,11 +897,7 @@ def _validate_selected_domain(
     release: SfldRelease,
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
     domtbl_text = _exact_lf_text(captures["domtblout"].raw, label="domtblout")
-    if _DOMTBL_PROGRAM_RE.search(domtbl_text) is None:
-        raise SfldHmmsearchReceiptError("domtblout has no hmmsearch program footer")
-    version_match = _DOMTBL_VERSION_RE.search(domtbl_text)
-    if version_match is None:
-        raise SfldHmmsearchReceiptError("domtblout has no HMMER version footer")
+    domtbl_version = _require_domtbl_execution_footer(domtbl_text, captures)
     rows = parse_domtblout(domtbl_text)
     row = rows.get(line_number)
     if row is None:
@@ -948,7 +987,7 @@ def _validate_selected_domain(
         "target_sequence_identifier": row.target_name,
         "target_sequence_registry_binding_verified": True,
     }
-    return selected, site_evaluation, version_match.group("version")
+    return selected, site_evaluation, domtbl_version
 
 
 def _build_expected_receipt(

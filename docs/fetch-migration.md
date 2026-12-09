@@ -21,6 +21,9 @@ recipe is added, removed, or migrated.
 - `fetch-iedb`
 - `fetch-interpro`
 - `fetch-pfam`
+- `fetch-pfam-models` (Pfam 38.2 compressed HMM library, pinned SHA-256)
+- `fetch-ncbifam-enolase-model` (single PGAP 20.0 TIGRFAMs profile, pinned SHA-256)
+- `fetch-sfld-models` (SFLD 4 HMM, site annotations and hierarchy, each pinned by SHA-256)
 - `fetch-elife-metallophores` (immutable Zenodo release, article and tables; publisher
   MD5 and pinned SHA-256 verified by the source parser before ingest)
 - `fetch-cath`
