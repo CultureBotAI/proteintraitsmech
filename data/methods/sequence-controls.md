@@ -142,8 +142,8 @@ Intervals are one-based and inclusive. A no-hit cell means HMMER completed
 that model's search across all three targets and reported no domain on that
 protein at the selected cutoff. The panel measures profile matches. The separate
 ENO1 correlated-site check is described above. Two different enzyme families
-provide a check for unexpected hits. Sensitivity on other enolases and
-specificity among close relatives still need independent controls.
+provide a check for unexpected hits. The five-protein panel below adds a
+second glycolytic enolase and a related enzyme with a different function.
 
 After installing the three pinned model sources described above, run this in
 Bash from the repository root. The first run processes just ENO1 through the
@@ -170,3 +170,80 @@ alignment and envelope, and the corresponding line in HMMER's domain table.
 The receipt identifies each registry row, model release, executable and PTM
 record by checksum. The final comparison checks all of the measurements
 against the three-protein M5 reference.
+
+## Five-protein panel with a related negative control
+
+Human gamma-enolase (ENO2) matched both enolase family profiles and both Pfam
+domain profiles. Human L-fuconate dehydratase (ENOSF1) had zero reported
+domains at the same cutoffs. Together with the original three proteins, all
+eight expected hits and all twelve expected no-hits were observed. The N- and
+C-terminal Pfam alignments on ENO2 span residues 3–134 and 143–430. The SFLD
+family alignment spans 3–417 and the TIGRFAMs alignment spans 3–428.
+[Five-protein results, including scores and coordinates](enolase-family-results.tsv)
+
+The two new expectations were committed at `2559a6ced34` before measurement.
+Human ENO2 has direct experimental evidence of enolase activity. The canonical
+443-residue ENOSF1 isoform (rTSγ) belongs to the same structural superfamily
+and has experimentally measured L-fuconate dehydratase activity. Its annotated
+Pfam domains are PF02746 and PF13378. These controls cover two human enolases
+and one related enzyme with a different substrate. Broader specificity and
+sensitivity across species remain unmeasured. All matches in this panel are
+computational evidence. [Control definitions](enolase-family-additional-controls.tsv) ·
+[ENO2 enzyme study](https://doi.org/10.1016/j.jinorgbio.2012.02.011) ·
+[ENOSF1 enzyme study](https://doi.org/10.1021/bi500349e) ·
+[ENOSF1 structure and domain assignments](https://www.rcsb.org/annotations/4A35)
+
+Both added sequences come from UniProtKB/Swiss-Prot release `2026_03`.
+The registry already contained ENOSF1. ENO2 was recovered byte for byte from
+row 382 of PTM's verified `existing-example-network-002` fetch and is supplied
+as a single control reference. Its provenance records the request, response,
+receipt and registry checksums. The sequence data are from the UniProt
+Consortium under CC BY 4.0. [ENO2 reference](enolase-eno2-reference/protein_registry.jsonl) ·
+[Projection provenance](enolase-eno2-reference/provenance.json) ·
+[ENO2 archived entry 260](https://rest.uniprot.org/unisave/P09104?format=txt&versions=260) ·
+[ENOSF1 archived entry 158](https://rest.uniprot.org/unisave/Q7L5Y1?format=txt&versions=158) ·
+[UniProt license](https://www.uniprot.org/help/license)
+
+From the repository root with the model files installed, create the combined
+inputs in a fresh directory and run ENO2 first. The reference checksum covers
+every domain score, interval and E-value in the complete five-protein output.
+
+```bash
+set -euo pipefail
+mkdir -p reports
+run_dir=$(mktemp -d reports/enolase-control-XXXXXXXX)
+awk 'FNR == 1 && NR != 1 { next } { print }' \
+  data/methods/enolase-specificity-controls.tsv data/methods/enolase-family-additional-controls.tsv \
+  > "$run_dir/controls.tsv"
+LC_ALL=C sort -m data/grounding/protein_registry.jsonl \
+  data/methods/enolase-eno2-reference/protein_registry.jsonl > "$run_dir/registry.jsonl"
+args=(--controls "$run_dir/controls.tsv" --registry "$run_dir/registry.jsonl"
+      --source-root . --hmmsearch "$(command -v hmmsearch)")
+just run-enolase-specificity-panel "${args[@]}" --protein-id UniProtKB:P09104 --output "$run_dir/canary"
+test -s "$run_dir/canary/results.tsv"
+jq -e '.expected_matches_observed and (.models | length == 4) and (.targets | length == 1)' "$run_dir/canary/receipt.json"
+just run-enolase-specificity-panel "${args[@]}" --output "$run_dir/panel"
+expected_sha=38f1ef3b6020dd88c7728ffd3ff307fcbc72a90edf5e3b12c2aee88b273f57ea
+printf '%s  %s\n' "$expected_sha" "$run_dir/panel/results.tsv" | shasum -a 256 -c -
+awk 'BEGIN { FS=OFS="\t" } { print $1,$2,$3,$4,$8,$9,$14,$15,$5 }' \
+  "$run_dir/panel/results.tsv" | diff - data/methods/enolase-family-results.tsv
+```
+
+M5 ran the same canary and panel from streamed FASTA because its filesystem was
+full. The local reference run checked the model archives. M5 checked its
+installed HMMER binary, the four extracted models and the FASTA against that
+run, then returned both native outputs for each profile. For each cohort,
+the sequence scores, domain measurements and search statistics agreed across
+machines. Both raw output bundles were retained on the machine starting the
+replay. The following example uses an SSH host with the pinned M5 binary and
+the model directories from a prior verified panel run.
+
+```bash
+for cohort in canary panel; do
+  uv run python scripts/adhoc/stream_enolase_hmmsearch.py \
+    --host "$m5_host" --executable "$m5_hmmsearch" --profiles "$m5_profiles" \
+    --local-run "$run_dir/$cohort" --output "$run_dir/$cohort-m5"
+  uv run python scripts/adhoc/verify_enolase_stream.py \
+    --local-run "$run_dir/$cohort" --remote-run "$run_dir/$cohort-m5"
+done
+```
