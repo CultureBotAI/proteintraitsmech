@@ -1,19 +1,23 @@
 """Validate synthetic binding assertions as complete ProteinTraitRecord YAML files."""
 
 import re
+import runpy
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
-from validate_strict import validate_one  # noqa: E402
+from validate_strict import SCHEMA_PATH, validate_one  # noqa: E402
 
 
 ZINC = {"partner_id": "CHEBI:29105", "partner_kind": "METAL_ION"}
 MAGNESIUM = {"partner_id": "CHEBI:18420", "partner_kind": "METAL_ION"}
+CHLORIDE = {"partner_id": "CHEBI:17996", "partner_kind": "NONMETAL_ION"}
 BIOTIN = {"partner_id": "CHEBI:15956", "partner_kind": "SMALL_MOLECULE"}
 DNA = {"partner_id": "CHEBI:16991", "partner_kind": "DNA"}
 
@@ -28,7 +32,7 @@ def configuration(*partners, **fields):
     }
 
 
-def validate(tmp_path, *configurations):
+def record_for(*configurations):
     record = {
         "identifier": "proteintraitsmech:BINDING_TEST",
         "label": "Binding validation fixture",
@@ -36,8 +40,12 @@ def validate(tmp_path, *configurations):
     }
     if configurations:
         record["binding_configurations"] = list(configurations)
+    return record
+
+
+def validate(tmp_path, *configurations):
     path = tmp_path / "record.yaml"
-    path.write_text(yaml.safe_dump(record))
+    path.write_text(yaml.safe_dump(record_for(*configurations)))
     return validate_one(path)
 
 
@@ -49,6 +57,62 @@ def rejects(tmp_path, config):
 
 def center(label="Zn1"):
     return {"center_label": label, "coordination_number": 4}
+
+
+@pytest.fixture(scope="module")
+def generated_record_model(tmp_path_factory):
+    """Generate from the authoritative schema with the command used by just gen-schema."""
+    output = tmp_path_factory.mktemp("binding-model") / "generated.py"
+    with output.open("w") as handle:
+        subprocess.run(
+            [str(Path(sys.executable).with_name("gen-pydantic")), str(SCHEMA_PATH)],
+            stdout=handle,
+            check=True,
+        )
+    return runpy.run_path(str(output))["ProteinTraitRecord"]
+
+
+@pytest.mark.parametrize("field", ["unit_label", "partner_label", "center_label", "geometry"])
+def test_nonblank_binding_labels_in_strict_and_generated_models(
+    tmp_path, generated_record_model, field
+):
+    metal_center = center()
+    partner = {**ZINC, "metal_centers": [metal_center]}
+    config = configuration(partner)
+    target = {
+        "unit_label": config,
+        "partner_label": partner,
+        "center_label": metal_center,
+        "geometry": metal_center,
+    }[field]
+    target[field] = "  label with leading space"
+    assert validate(tmp_path, config) == []
+    generated_record_model.model_validate(record_for(config))
+
+    target[field] = " \t "
+    rejects(tmp_path, config)
+    with pytest.raises(ValidationError) as error:
+        generated_record_model.model_validate(record_for(config))
+    assert any(item["loc"][-1] == field for item in error.value.errors())
+
+
+@pytest.mark.parametrize("include_clean_id", [False, True], ids=["alone", "beside-clean-id"])
+def test_partner_curie_cannot_end_in_newline(tmp_path, generated_record_model, include_clean_id):
+    partners = [ZINC] if include_clean_id else []
+    partners.append({**ZINC, "partner_id": ZINC["partner_id"] + "\n"})
+    config = configuration(*partners)
+
+    rejects(tmp_path, config)
+    with pytest.raises(ValidationError) as error:
+        generated_record_model.model_validate(record_for(config))
+    assert any(item["loc"][-1] == "partner_id" for item in error.value.errors())
+
+
+def test_nonmetal_ion_stoichiometry_is_independent_of_metal_coordination(tmp_path):
+    chloride = {**CHLORIDE, "partner_count": 2}
+    assert validate(tmp_path, configuration(chloride)) == []
+    rejects(tmp_path, configuration({**chloride, "metal_centers": [center("Cl1")]}))
+    rejects(tmp_path, configuration(chloride, total_metal_ions=2))
 
 
 def test_legacy_record_without_binding_configurations(tmp_path):

@@ -2283,7 +2283,7 @@ classes:
         description: Identify the counted unit, including assembly composition when known.
         range: string
         required: true
-        pattern: '\S'
+        pattern: '^\s*\S'
       conditions:
         description: State or conditions under which the source supports this arrangement.
         range: string
@@ -2321,14 +2321,15 @@ classes:
           at the specificity supported by the source.
         required: true
         range: string
-        pattern: '^[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9._-]+$'
+        # Require the absolute end. Python's $ also matches before a final newline.
+        pattern: '^[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9._-]+(?![\s\S])'
       partner_kind:
         range: BindingPartnerKindEnum
         required: true
       partner_label:
         description: Source name for one counted partner, including strand, duplex or complex composition when relevant.
         range: string
-        pattern: '\S'
+        pattern: '^\s*\S'
       partner_count:
         description: Exact number of copies of this partner per binding unit.
         range: integer
@@ -2356,7 +2357,7 @@ classes:
         description: Source site designation distinguishing this ion from others of the same species.
         range: string
         required: true
-        pattern: '\S'
+        pattern: '^\s*\S'
       coordination_number:
         description: >-
           Number of donor atoms directly coordinated to this ion, including
@@ -2368,7 +2369,7 @@ classes:
       geometry:
         description: Source-reported coordination geometry, including any distortion.
         range: string
-        pattern: '\S'
+        pattern: '^\s*\S'
 
   ChemicalParticipant:
     description: >-
@@ -3570,6 +3571,8 @@ enums:
     description: Molecular kind of the entity bound in this configuration.
     permissible_values:
       METAL_ION:
+      NONMETAL_ION:
+        description: An ionic partner such as chloride that has no metal center.
       SMALL_MOLECULE:
       PROTEIN:
       PEPTIDE:
