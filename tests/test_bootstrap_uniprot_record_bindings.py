@@ -112,7 +112,7 @@ def _case(tmp_path: pathlib.Path, monkeypatch, *, pin_preimage: bool = False) ->
         provider_kind="INTERPRO",
         provider_source="InterPro",
         provider_release="109.0",
-        provider_entry_sha256="1" * 64,
+        provider_entry_sha256=ground._value_digest(occurrence["intervals"]),
     )
     occurrence["source_evidence_id"] = evidence["evidence_id"]
     row = {
@@ -337,7 +337,7 @@ def test_multiple_approved_candidates_for_one_record_replay_one_expected_install
         provider_kind="INTERPRO",
         provider_source="InterPro",
         provider_release="109.0",
-        provider_entry_sha256="2" * 64,
+        provider_entry_sha256=ground._value_digest(second_occurrence["intervals"]),
     )
     second_occurrence["source_evidence_id"] = second_evidence["evidence_id"]
     second_row = {

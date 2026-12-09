@@ -359,7 +359,7 @@ def _promote(args: argparse.Namespace) -> int:
     verified_assertions(assertion_text.encode(), receipt, review_text.encode())
     with assertion_context(assertion_rows):
         registry, errors = load_registry(registry_path)
-        evidence_registry, evidence_errors = load_evidence_registry(evidence_path)
+        evidence_registry, evidence_errors = load_evidence_registry(evidence_path, registry=registry)
     if errors or evidence_errors:
         raise ValueError("durable registry validation failed before promotion")
     original_keys = set(evidence_registry)
