@@ -232,7 +232,9 @@ def test_live_pdbe_fallback_recovers_the_pinned_compressed_sifts(tmp_path, monke
     monkeypatch.setattr(native, "_download", primary_unavailable)
     with TemporaryDirectory(dir=tmp_path) as area:
         target = Path(area) / "4en4.xml.gz"
-        native._fetch_file(target, digest, urls, Path(area) / "wire")
+        wire = Path(area) / "wire"
+        corroborated = native._fetch_file(target, digest, urls, wire)
+        assert corroborated == (sha(wire.read_bytes()) != digest)
         assert sha(target.read_bytes()) == digest
         assert target.stat().st_size == 37_879
     assert attempts == list(urls[:2])
@@ -270,7 +272,9 @@ def test_live_native_receipts():
             text=True,
         )
         assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == "Verified eight pinned PDXK source files"
+        verified, sifts_mode = result.stdout.splitlines()
+        assert verified == native.VERIFIED_SOURCES
+        assert sifts_mode in {native.SIFTS_EXACT, native.SIFTS_CORROBORATED}
         assert result.stderr == ""
         assert {p.name for p in destination.iterdir()} == set(SOURCE_FILES)
         digests = {name: digest for name, (digest, _) in native.SOURCES.items()}

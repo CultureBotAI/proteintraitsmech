@@ -3966,6 +3966,7 @@ def _retained_pdxk_proof_paths() -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     from pdxk_fetch_generation import CAPTURE_DIR, OUTPUTS, PLAN
     from pdxk_fixture_content_gate import PROJECTION
     from pdxk_public_site import PINS_DIR
+    from pdxk_sifts import HISTORICAL_SIFTS
     from qualifying_resolution import RELEASED_NATIVE_RESOLUTION
 
     files = (
@@ -3973,6 +3974,7 @@ def _retained_pdxk_proof_paths() -> tuple[tuple[Path, ...], tuple[Path, ...]]:
         PINS_DIR / "O00764.json.gz",
         PINS_DIR / "resolved.jsonl",
         RELEASED_NATIVE_RESOLUTION,
+        HISTORICAL_SIFTS,
         PROJECTION,
         Path(pdxk_registered_approvals.__file__),
         *(
@@ -3980,7 +3982,7 @@ def _retained_pdxk_proof_paths() -> tuple[tuple[Path, ...], tuple[Path, ...]]:
             for name in ("manifest.json", "selector.json", PLAN, *OUTPUTS.values())
         ),
     )
-    return (PINS_DIR, CAPTURE_DIR, RELEASED_NATIVE_RESOLUTION.parent), files
+    return (PINS_DIR, CAPTURE_DIR, RELEASED_NATIVE_RESOLUTION.parent, HISTORICAL_SIFTS.parent), files
 
 
 def _pdxk_report_path(

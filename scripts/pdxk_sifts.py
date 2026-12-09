@@ -24,6 +24,10 @@ REGISTRY = Path(__file__).resolve().parents[1] / "data/grounding/protein_registr
 
 
 SIFTS_SHA256 = "b2aa96ac07335ba0858f2ba344ec0881e4b5be0fdc4b61edd635e4a9c47238a9"
+HISTORICAL_SIFTS = (
+    Path(__file__).resolve().parents[1]
+    / "data/grounding_snapshots/pdxk-4en4/sifts-2026-11-30/4en4.xml.gz"
+)
 
 
 def map_protein_donors(

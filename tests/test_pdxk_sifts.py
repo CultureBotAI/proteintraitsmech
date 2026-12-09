@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from build_ecod_sifts_candidates import DC_NAMESPACE, NAMESPACE, RDF_NAMESPACE  # noqa: E402
 import pdxk_sifts  # noqa: E402
+import fetch_pdxk_native_receipts as native  # noqa: E402
 
 
 @pytest.fixture
@@ -32,7 +33,12 @@ def source():
         [("null", "MET", "M"), ("18", "ASP", "D"), ("28B", "THR", "T"), ("38", "THR", "T")], 1
     ):
         residue = ET.SubElement(
-            root, NAMESPACE + "residue", dbSource="PDBe", dbCoordSys="PDBe", dbResNum=str(index)
+            root,
+            NAMESPACE + "residue",
+            dbSource="PDBe",
+            dbCoordSys="PDBe",
+            dbResNum=str(index),
+            dbResName=residue_name,
         )
         ET.SubElement(
             residue,
@@ -54,6 +60,146 @@ def source():
             dbResName=aa,
         )
     return root
+
+
+@pytest.fixture
+def archived_sifts(tmp_path, monkeypatch, source):
+    # Place the public Thr148 control explicitly in the scientific comparison fixture.
+    thr148 = source.findall(NAMESPACE + "residue")[-1]
+    for row in (thr148, *thr148):
+        row.set("dbResNum", "148")
+    archive = tmp_path / "historical capture"
+    raw = gzip.compress(ET.tostring(source), mtime=0)
+    archive.write_bytes(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    monkeypatch.setattr(native, "HISTORICAL_SIFTS", archive)
+    monkeypatch.setattr(native, "SIFTS_SHA256", digest)
+    monkeypatch.setattr(native, "SOURCES", {"4en4.xml.gz": (digest, (native.SIFTS_URLS[0],))})
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    return archive
+
+
+@pytest.mark.parametrize("rolled", [False, True])
+def test_provider_exact_bytes_or_all_residues_corroborated(
+    tmp_path, monkeypatch, source, archived_sifts, rolled
+):
+    original = archived_sifts.read_bytes()
+    if rolled:
+        source.set("date", "2026-12-06")
+        source.find(NAMESPACE + "listDB")[0].set("dbVersion", "49.26")
+        # XML element order changes do not alter PDB/UniProt residue assignments.
+        source.append(source.findall(NAMESPACE + "residue")[0])
+        source.remove(source.findall(NAMESPACE + "residue")[0])
+        live = gzip.compress(ET.tostring(source), mtime=0)
+        assert live != original
+    else:
+        live = original
+        archived_sifts.unlink()
+    requests = []
+
+    def download(url, wire):
+        requests.append(url)
+        wire.write_bytes(live)
+
+    monkeypatch.setattr(native, "_download", download)
+    destination = tmp_path / "verified"
+    assert native.fetch_native_receipts(destination) == (
+        native.SIFTS_CORROBORATED if rolled else native.SIFTS_EXACT
+    )
+    assert requests == [native.SIFTS_URLS[0]]
+    assert (destination / "4en4.xml.gz").read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "change,category",
+    [
+        ("absent-provider", "timeout"),
+        ("corrupt-provider", "archive"),
+        ("oversized-xml", "size-limit"),
+        ("missing-original", "historical-capture"),
+        ("bad-original", "historical-capture"),
+        ("other-host", "checksum"),
+        ("other-file", "checksum"),
+        ("accession", "mapping-changed"),
+        ("pdbe-thr148-name", "mapping-changed"),
+        ("insertion", "mapping-changed"),
+        ("observation", "mapping-changed"),
+        ("duplicate", "mapping-changed"),
+        ("missing-residue", "mapping-changed"),
+        ("other-chain", "mapping-changed"),
+    ],
+)
+def test_rolled_sifts_requires_original_and_matching_live_entry(
+    tmp_path, monkeypatch, source, archived_sifts, change, category
+):
+    source.set("date", "2026-12-06")
+    residue = source.findall(NAMESPACE + "residue")[0]
+    if change == "missing-original":
+        archived_sifts.unlink()
+    elif change == "bad-original":
+        archived_sifts.write_bytes(b"changed")
+    elif change == "accession":
+        residue[1].set("dbAccessionId", "P12345")
+    elif change == "pdbe-thr148-name":
+        thr148 = source.find(f"{NAMESPACE}residue[@dbResNum='148']")
+        assert thr148.get("dbResName") == "THR"
+        thr148.set("dbResName", "SER")
+    elif change == "insertion":
+        source.findall(NAMESPACE + "residue")[2][0].set("dbResNum", "28C")
+    elif change == "observation":
+        ET.SubElement(
+            residue, NAMESPACE + "residueDetail", dbSource="PDBe", property="Annotation"
+        ).text = "Not_Observed"
+    elif change == "duplicate":
+        source.append(residue)
+    elif change == "missing-residue":
+        source.remove(residue)
+    elif change == "other-chain":
+        residue[0].set("dbChainId", "B")
+    elif change == "other-host":
+        monkeypatch.setattr(
+            native,
+            "SOURCES",
+            {"4en4.xml.gz": (native.SIFTS_SHA256, ("https://example.test/4en4.xml.gz",))},
+        )
+    elif change == "other-file":
+        monkeypatch.setattr(
+            native, "SOURCES", {"4EN4.cif": (native.SIFTS_SHA256, (native.SIFTS_URLS[0],))}
+        )
+
+    def download(url, wire):
+        if change == "absent-provider":
+            raise native.ReceiptFetchError("timeout")
+        if change == "corrupt-provider":
+            wire.write_bytes(b"not a compressed SIFTS response")
+        elif change == "oversized-xml":
+            wire.write_bytes(gzip.compress(b"x" * (native.MAX_BYTES + 1)))
+        else:
+            wire.write_bytes(gzip.compress(ET.tostring(source), mtime=0))
+
+    monkeypatch.setattr(native, "_download", download)
+    destination = tmp_path / "verified"
+    with pytest.raises(native.ReceiptFetchError) as failure:
+        native.fetch_native_receipts(destination)
+    assert failure.value.category == category
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+@pytest.mark.parametrize(
+    "declaration", ["<!DOCTYPE entry>", '<!DOCTYPE entry [<!ENTITY note "test">]>']
+)
+def test_network_sifts_parser_rejects_benign_doctype_and_unused_entity(
+    archived_sifts, source, encoding, declaration
+):
+    source.set("date", "2026-12-06")
+    xml = ET.tostring(source, encoding="unicode")
+    header = f'<?xml version="1.0" encoding="{encoding}"?>'
+    plain = gzip.compress((header + xml).encode(encoding))
+    assert native._corroborated_sifts(plain, archived_sifts) == archived_sifts.read_bytes()
+    declared = gzip.compress((header + declaration + xml).encode(encoding))
+    with pytest.raises(native.ReceiptFetchError, match="archive"):
+        native._corroborated_sifts(declared, archived_sifts)
 
 
 REFERENCE = {

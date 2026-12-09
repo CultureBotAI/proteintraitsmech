@@ -16,6 +16,7 @@ import pdxk_fixture_content_gate as gate  # noqa: E402
 from pdxk_fixture_promotion import TARGET_RECORDS  # noqa: E402
 import pdxk_public_site as public  # noqa: E402
 import pdxk_registered_approvals as approvals  # noqa: E402
+import pdxk_sifts as sifts  # noqa: E402
 import qualifying_resolution as resolutions  # noqa: E402
 from uniprot_record_content_gate import SourceConfig  # noqa: E402
 import validate_uniprot_grounding as validator  # noqa: E402
@@ -32,6 +33,7 @@ def checkout(tmp_path, monkeypatch):
         (public.PINS_DIR, "public", PUBLIC_FILES),
         (generation.CAPTURE_DIR, "fetch", FETCH_FILES),
         (resolutions.RELEASED_NATIVE_RESOLUTION.parent, "reviewed-native", ("resolved.jsonl",)),
+        (sifts.HISTORICAL_SIFTS.parent, "historical-sifts", ("4en4.xml.gz",)),
         (ROOT / "scripts", "scripts", (REGISTRATION,)),
     ):
         directory = tmp_path / folder
@@ -39,6 +41,7 @@ def checkout(tmp_path, monkeypatch):
         for name in names:
             shutil.copyfile(source / name, directory / name)
     monkeypatch.setattr(public, "PINS_DIR", tmp_path / "public")
+    monkeypatch.setattr(sifts, "HISTORICAL_SIFTS", tmp_path / "historical-sifts/4en4.xml.gz")
     monkeypatch.setattr(gate, "PROJECTION", tmp_path / "public/legacy-content.json")
     monkeypatch.setattr(generation, "CAPTURE_DIR", tmp_path / "fetch")
     monkeypatch.setattr(
@@ -53,6 +56,7 @@ def checkout(tmp_path, monkeypatch):
     [
         *(f"public/{name}" for name in PUBLIC_FILES),
         "reviewed-native/resolved.jsonl",
+        "historical-sifts/4en4.xml.gz",
         *(f"fetch/{name}" for name in FETCH_FILES),
         f"scripts/{REGISTRATION}",
     ],
@@ -106,7 +110,7 @@ def test_legacy_projection_survives_report_and_later_validation(checkout):
     assert replay.snapshot["interpro"]["source_sha256"] == gate.INTERPRO_109_XML_SHA256
 
 
-@pytest.mark.parametrize("directory", ["public", "fetch", "reviewed-native"])
+@pytest.mark.parametrize("directory", ["public", "fetch", "reviewed-native", "historical-sifts"])
 def test_report_rejects_snapshot_directory_alias_before_validation(checkout, directory):
     alias = checkout / "output"
     alias.symlink_to(checkout / directory, target_is_directory=True)

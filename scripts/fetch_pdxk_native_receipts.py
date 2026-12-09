@@ -9,37 +9,41 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections import Counter
 import gzip
+import hashlib
+from io import BytesIO
 import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+import xml.etree.ElementTree as ET
 import zlib
 
-from build_ecod_sifts_candidates import SIFTS_XML_ROOT
+from build_ecod_sifts_candidates import EcodSiftsError, SIFTS_XML_ROOT, parse_sifts_xml
 from fetch_source import FetchError, validate_download
 from pdxk_metalpdb import SITE_SHA256, SITE_URL, SUMMARY_SHA256, SUMMARY_URL
-from pdxk_sifts import SIFTS_SHA256
+from pdxk_sifts import HISTORICAL_SIFTS, SIFTS_SHA256
 from pdxk_variant import DISMECH_SHA256, DISMECH_URL, HEADERS_SHA256, UNIPROT_SHA256, UNIPROT_URL
 from pdxk_verified_receipt import ARCHIVE_URL, CIF_SHA256, PDB_SHA256, SOURCE_FILES
 
 MAX_BYTES = 4 * 1024 * 1024
+SIFTS_URLS = (
+    f"{SIFTS_XML_ROOT}/4en4.xml.gz",
+    "https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz",
+    "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/en/4en4.xml.gz",
+)
+VERIFIED_SOURCES = "Verified eight pinned PDXK source files"
+SIFTS_EXACT = "SIFTS provider returned the exact historical capture."
+SIFTS_CORROBORATED = "Live SIFTS residue mappings corroborated the pinned historical capture."
 # DNS, connect, partial transfer, empty reply, send and receive errors from curl.
 TRANSIENT_CONNECTION_ERRORS = {6, 7, 18, 52, 55, 56}
 SOURCES = {
     "4en4_2.json": (SITE_SHA256, (SITE_URL,)),
     "metalpdb-summary.html": (SUMMARY_SHA256, (SUMMARY_URL,)),
-    "4en4.xml.gz": (
-        SIFTS_SHA256,
-        (
-            f"{SIFTS_XML_ROOT}/4en4.xml.gz",
-            # PDBe serves the same pinned compressed SIFTS file on a separate HTTPS host.
-            "https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz",
-            "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/split_xml/en/4en4.xml.gz",
-        ),
-    ),
+    "4en4.xml.gz": (SIFTS_SHA256, SIFTS_URLS),
     "O00764.json": (UNIPROT_SHA256, (UNIPROT_URL,)),
     "dismech.yaml": (DISMECH_SHA256, (DISMECH_URL,)),
     "4EN4.cif": (
@@ -147,7 +151,56 @@ def _download(url: str, wire: Path) -> None:
         raise ReceiptFetchError("size-limit")
 
 
-def _fetch_file(target: Path, digest: str, urls: tuple[str, ...], wire: Path) -> None:
+class _SiftsTreeBuilder(ET.TreeBuilder):
+    def doctype(self, name, pubid, system):
+        raise EcodSiftsError("SIFTS XML must not declare a document type")
+
+
+def _sifts_entry(raw: bytes):
+    with gzip.GzipFile(fileobj=BytesIO(raw)) as stream:
+        xml = stream.read(MAX_BYTES + 1)
+    if len(xml) > MAX_BYTES:
+        raise ReceiptFetchError("size-limit")
+    return parse_sifts_xml(
+        xml,
+        path=Path("4en4.xml.gz"),
+        raw_sha256=hashlib.sha256(raw).hexdigest(),
+        parser=ET.XMLParser(target=_SiftsTreeBuilder()),
+    )
+
+
+def _corroborated_sifts(live: bytes, capture: Path) -> bytes:
+    """Return the original bytes only when a complete provider response corroborates them."""
+    try:
+        current = _sifts_entry(live)
+    except (OSError, EOFError, zlib.error, EcodSiftsError):
+        raise ReceiptFetchError("archive") from None
+    try:
+        with capture.open("rb") as stream:
+            raw = stream.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES or hashlib.sha256(raw).hexdigest() != SIFTS_SHA256:
+            raise ValueError("historical capture checksum mismatch")
+        original = _sifts_entry(raw)
+    except (OSError, EOFError, zlib.error, ValueError):
+        raise ReceiptFetchError("historical-capture") from None
+
+    # The parser retains every chain, PDBe and author coordinates, insertion
+    # codes, UniProt assignments, and observation status. Multiplicity matters.
+    if (
+        original.pdb_id != "4en4"
+        or current.pdb_id != original.pdb_id
+        or not current.pdb_version
+        or current.entry_date < original.entry_date
+        or not original.residues
+        or any(residue.ambiguous for residue in original.residues)
+        or Counter(current.residues) != Counter(original.residues)
+    ):
+        raise ReceiptFetchError("mapping-changed")
+    return raw
+
+
+def _fetch_file(target: Path, digest: str, urls: tuple[str, ...], wire: Path) -> bool:
+    """Fetch a pinned file and return whether its historical SIFTS bytes needed corroboration."""
     failure = "transport"
     for url in urls:
         try:
@@ -161,11 +214,18 @@ def _fetch_file(target: Path, digest: str, urls: tuple[str, ...], wire: Path) ->
                 target.write_bytes(data)
             else:
                 target.write_bytes(wire.read_bytes())
-            validate_download(target, expected_sha256=digest)
-            return
+            try:
+                validate_download(target, expected_sha256=digest)
+            except FetchError:
+                if target.name != "4en4.xml.gz" or digest != SIFTS_SHA256 or url not in SIFTS_URLS:
+                    raise
+                target.write_bytes(_corroborated_sifts(target.read_bytes(), HISTORICAL_SIFTS))
+                validate_download(target, expected_sha256=digest)
+                return True
+            return False
         except ReceiptFetchError as exc:
-            if exc.category == "local-io":
-                raise ReceiptFetchError("local-io", target.name) from None
+            if exc.category in {"local-io", "historical-capture", "mapping-changed"}:
+                raise ReceiptFetchError(exc.category, target.name) from None
             failure = exc.category
         except FetchError:
             # The completed response failed validate_download's byte/identity check.
@@ -203,7 +263,7 @@ def _destination(path: Path) -> Path:
     return destination
 
 
-def fetch_native_receipts(path: Path) -> None:
+def fetch_native_receipts(path: Path) -> str:
     """Install one complete private bundle in a new directory under RUNNER_TEMP."""
     destination = _destination(path)
     with TemporaryDirectory(prefix=".pdxk-", dir=destination.parent) as temporary:
@@ -212,10 +272,12 @@ def fetch_native_receipts(path: Path) -> None:
         bundle.mkdir(mode=0o700)
         wire = staging / "download"
         wire.touch(mode=0o600)
+        sifts_mode = SIFTS_EXACT
         for name, (digest, urls) in SOURCES.items():
             target = bundle / name
             target.touch(mode=0o600)
-            _fetch_file(target, digest, urls, wire)
+            if _fetch_file(target, digest, urls, wire):
+                sifts_mode = SIFTS_CORROBORATED
         headers = bundle / "uniprot.headers"
         headers.touch(mode=0o600)
         headers.write_bytes(UNIPROT_HEADERS)
@@ -230,6 +292,7 @@ def fetch_native_receipts(path: Path) -> None:
         except OSError:
             destination.rmdir()
             raise
+    return sifts_mode
 
 
 def main() -> int:
@@ -243,7 +306,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     try:
-        fetch_native_receipts(args.destination)
+        sifts_mode = fetch_native_receipts(args.destination)
     except ReceiptFetchError as exc:
         print(f"PDXK_FETCH {exc.source} {exc.category}", file=sys.stderr)
         return 1
@@ -256,7 +319,8 @@ def main() -> int:
     except Exception:
         print("PDXK_FETCH setup unexpected-exit", file=sys.stderr)
         return 1
-    print("Verified eight pinned PDXK source files")
+    print(VERIFIED_SOURCES)
+    print(sifts_mode)
     return 0
 
 

@@ -96,7 +96,8 @@ def fetch_failure_stage(stderr):
     # diagnostic emitted by the fixed fetcher is suitable for a public log.
     match = re.fullmatch(
         rb"PDXK_FETCH ([A-Za-z0-9_.-]{1,32}) "
-        rb"(http-[1-5][0-9]{2}|transport|timeout|size-limit|checksum|archive|local-io|destination|unexpected-exit)\n",
+        rb"(http-[1-5][0-9]{2}|transport|timeout|size-limit|checksum|archive|"
+        rb"historical-capture|mapping-changed|local-io|destination|unexpected-exit)\n",
         stderr or b"",
     )
     if match:
@@ -108,6 +109,15 @@ def fetch_failure_stage(stderr):
     return "source retrieval (fetcher, unexpected-exit)"
 
 
+def fetch_success_mode(stdout):
+    from fetch_pdxk_native_receipts import SIFTS_CORROBORATED, SIFTS_EXACT, VERIFIED_SOURCES
+
+    for mode in (SIFTS_EXACT, SIFTS_CORROBORATED):
+        if stdout == f"{VERIFIED_SOURCES}\n{mode}\n".encode():
+            return mode
+    raise ReplayStageError("source retrieval (fetcher, unexpected-exit)")
+
+
 def stage_original(area):
     checkout, sources, receipts = area / "checkout", area / "sources", area / "receipts"
     prepare_sparse(checkout)
@@ -117,7 +127,7 @@ def stage_original(area):
     restore_selected_target(checkout)
     env = {k: v for k, v in os.environ.items() if k not in REPLAY_ENV}
     try:
-        subprocess.run(
+        fetched = subprocess.run(
             [
                 sys.executable,
                 "-B",
@@ -127,7 +137,7 @@ def stage_original(area):
             ],
             cwd=REPO,
             env=env,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             check=True,
         )
@@ -135,6 +145,7 @@ def stage_original(area):
         raise ReplayStageError(fetch_failure_stage(exc.stderr)) from None
     except OSError:
         raise ReplayStageError("source retrieval (fetcher, launch)") from None
+    print(fetch_success_mode(fetched.stdout), flush=True)
     with replay_stage("source resolution"):
         subprocess.run(
             [

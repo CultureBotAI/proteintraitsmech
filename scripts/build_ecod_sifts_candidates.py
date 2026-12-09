@@ -266,6 +266,7 @@ class SiftsResidue:
     uniprot_amino_acid: str | None
     ambiguous: bool = False
     not_observed: bool = False
+    pdbe_residue_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1035,8 +1036,15 @@ def load_sifts_xml(
     if expected_sha256 is not None and raw_sha256 != expected_sha256:
         raise EcodSiftsError(f"{path}: SIFTS XML digest mismatch")
     xml_bytes = _xml_bytes(raw_file, path, allow_plain_xml=allow_plain_xml)
+    return parse_sifts_xml(xml_bytes, path=path, raw_sha256=raw_sha256)
+
+
+def parse_sifts_xml(
+    xml_bytes: bytes, *, path: Path, raw_sha256: str, parser: ET.XMLParser | None = None,
+) -> SiftsEntry:
+    """Parse expanded SIFTS XML with the identity of its original source file."""
     try:
-        root = ET.fromstring(xml_bytes)
+        root = ET.fromstring(xml_bytes, parser=parser)
     except ET.ParseError as exc:
         raise EcodSiftsError(f"invalid SIFTS XML {path}: {exc}") from exc
     if root.tag != f"{NAMESPACE}entry":
@@ -1129,6 +1137,7 @@ def load_sifts_xml(
                         position,
                         uniprot_aa or None,
                         not_observed=not_observed,
+                        pdbe_residue_name=residue.get("dbResName"),
                     )
                 )
             else:
@@ -1143,6 +1152,7 @@ def load_sifts_xml(
                         None,
                         bool(mappings),
                         not_observed=not_observed,
+                        pdbe_residue_name=residue.get("dbResName"),
                     )
                 )
     uniprot_version = next(iter(uniprot_versions))

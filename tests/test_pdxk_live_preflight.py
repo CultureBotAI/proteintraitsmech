@@ -50,6 +50,8 @@ def test_workflow_fetches_only_for_original_installed_evidence(tmp_path):
     [
         (b"PDXK_FETCH 4en4_2.json http-503\n", "4en4_2.json, http-503"),
         (b"PDXK_FETCH 4EN4.pdb checksum\n", "4EN4.pdb, checksum"),
+        (b"PDXK_FETCH 4en4.xml.gz mapping-changed\n", "4en4.xml.gz, mapping-changed"),
+        (b"PDXK_FETCH 4en4.xml.gz historical-capture\n", "4en4.xml.gz, historical-capture"),
         (b"PDXK_FETCH setup destination\n", "setup, destination"),
         (b"PDXK_FETCH private-filename checksum\n", "fetcher, unexpected-exit"),
         (b"PDXK_FETCH 4en4_2.json http-503\nprivate info", "fetcher, unexpected-exit"),
@@ -70,13 +72,23 @@ def test_unavailable_fetch_discards_all_transient_work(
         assert argv[-1] == "--runner-temp"
         destination = Path(argv[-2])
         assert destination.is_relative_to(tmp_path) and not destination.exists()
-        assert options["stdout"] == subprocess.DEVNULL and options["stderr"] == subprocess.PIPE
+        assert options["stdout"] == subprocess.PIPE and options["stderr"] == subprocess.PIPE
         raise subprocess.CalledProcessError(2, argv, stderr=diagnostic)
 
     monkeypatch.setattr(subprocess, "run", unavailable)
     assert live.main([]) == 1
     assert capsys.readouterr().err == f"PDXK source retrieval ({expected}) failed.\n"
     assert not list(tmp_path.iterdir())
+
+
+def test_fetch_success_reports_only_one_recognized_sifts_verification_mode():
+    from fetch_pdxk_native_receipts import SIFTS_CORROBORATED, SIFTS_EXACT, VERIFIED_SOURCES
+
+    for mode in (SIFTS_EXACT, SIFTS_CORROBORATED):
+        verified = f"{VERIFIED_SOURCES}\n{mode}\n".encode()
+        assert live.fetch_success_mode(verified) == mode
+        with pytest.raises(live.ReplayStageError, match="unexpected-exit"):
+            live.fetch_success_mode(verified + b"untrusted provider notes\n")
 
 
 @pytest.mark.parametrize("status", [0, 1, 2])
@@ -429,6 +441,11 @@ def test_workflow_places_native_fetch_only_in_trusted_ref_job():
     )
     (source_step,) = [s for s in native["steps"] if "check_pdxk_live.py" in s.get("run", "")]
     assert "if" not in source_step
+    checkout = next(s for s in native["steps"] if s.get("uses", "").startswith("actions/checkout"))
+    assert (
+        "/data/grounding_snapshots/pdxk-4en4/sifts-2026-11-30/4en4.xml.gz"
+        in checkout["with"]["sparse-checkout"].splitlines()
+    )
     assert not native.get("continue-on-error") and not source_step.get("continue-on-error")
     assert all("upload-artifact" not in s.get("uses", "") for s in native["steps"])
 

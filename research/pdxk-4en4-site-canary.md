@@ -258,11 +258,12 @@ subdirectory for each offline rehearsal.
    two CERM responses, the SIFTS XML, the UniProt entry, the pinned DisMech YAML
    and both wwPDB coordinate files. The eighth file is the original UniProt HTTP
    header capture from 2026-12-06. The fetcher verifies each file against its
-   historical SHA-256. The local live fetch test read back all eight files and
-   matched their names and digests. The wrapper rebuilds the original native
+   historical SHA-256 before replay. If PDBe has advanced the XML release,
+   the fetcher checks the live 4EN4 residue mapping against the historical
+   capture and uses the original gzip for the receipt. The wrapper rebuilds the original native
    selection, verifies its candidate, evidence ID, receipt hash and resolution
    digest, and rehearses installed replay after removing staging. Acquisition
-   fails if the configured sources cannot reproduce the historical bytes. Read
+   fails if a required source is unavailable or a verified mapping differs. Read
    the hosted result for the specific commit before recording a CI pass.
 
 The workflow keeps raw responses and the reconstructed receipt in temporary
@@ -271,10 +272,12 @@ row identifies the reviewed candidate and its three mapped protein residues.
 Keep the full MetalPDB assignment, source receipt and curator approval TSV
 private, including in CI logs, caches and uploaded artifacts. [Release scope](pdxk-promotion-preflight.md) · [CERM API help](https://metalpdb.cerm.unifi.it/api_help) · [Repository source assessment](protein-trait-sources-round3.md)
 
-For the 4EN4 residue mapping, the fetcher can also retrieve the same compressed
-SIFTS XML from the PDBe web server if the EMBL-EBI FTP host is unavailable.
-The two HTTPS endpoints returned the same 37,879 bytes. The verifier checks the
-original SIFTS SHA-256 on every download. [PDBe 4EN4 SIFTS XML](https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz) · [SIFTS distribution paths](https://www.ebi.ac.uk/pdbe/docs/sifts/quick.html)
+The PDBe and EMBL-EBI mirrors serve the current SIFTS release. The retained
+November 30 capture identifies the 48.26 release used by the curator. In the
+49.26 release, the XML date, release metadata and GO annotation order changed.
+All 624 residue mappings across chains A and B matched. The public check
+reports which SIFTS verification it ran for the tested commit.
+[Historical capture and attribution](../data/grounding_snapshots/pdxk-4en4/sifts-2026-11-30/README.md) · [PDBe 4EN4 SIFTS XML](https://www.ebi.ac.uk/pdbe/files/sifts/4en4.xml.gz)
 
 ### Historical controls and curator decision
 
