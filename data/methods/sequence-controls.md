@@ -34,12 +34,13 @@ The projection preserves the selected registry row and records its location and
 the checksum of the parent registry, which can contain multiple UniProt releases.
 
 ```bash
+set -euo pipefail
 mkdir -p reports
 run_dir=$(mktemp -d reports/enolase-control-XXXXXXXX)
 just project-sequence-registry --protein-id UniProtKB:P06733 --output-dir "$run_dir/cohort"
 
 hmmsearch_path=$(realpath "$(command -v hmmsearch)")
-"$hmmsearch_path" -h | head -n 3
+"$hmmsearch_path" -h | sed -n '1,3p'
 binary_sha256=$(shasum -a 256 "$hmmsearch_path" | cut -d ' ' -f 1)
 options=(
   --executable "$hmmsearch_path" --approved-executable-sha256 "$binary_sha256"
@@ -61,9 +62,9 @@ outputs. Keep the SFLD run directory at its original path for replay.
 ```bash
 just run-pfam-enolase-control \
   --executable "$hmmsearch_path" --archive data/raw/pfam/38.2/Pfam-A.hmm.gz \
-  --output-dir "$run_dir/pfam"
-jq '.matches[] | {trait_id, query_accession, alignment_from, alignment_to, domain_score_bits}' \
-  "$run_dir/pfam/summary.json"
+  --output-dir "$run_dir/pfam" && \
+  jq '.matches[] | {trait_id, query_accession, alignment_from, alignment_to, domain_score_bits}' \
+    "$run_dir/pfam/summary.json"
 ```
 
 The control requires one hit to PF03952.22 followed by one hit to PF00113.29.
