@@ -204,9 +204,37 @@ Consortium under CC BY 4.0. [ENO2 reference](enolase-eno2-reference/protein_regi
 [ENOSF1 archived entry 158](https://rest.uniprot.org/unisave/Q7L5Y1?format=txt&versions=158) ·
 [UniProt license](https://www.uniprot.org/help/license)
 
-From the repository root with the model files installed, create the combined
-inputs in a fresh directory and run ENO2 first. The reference checksum covers
-every domain score, interval and E-value in the complete five-protein output.
+For a single-machine run, use the installed HMMER 3.4 executable and model
+files. To reproduce the two-machine check from a compatible Apple silicon Mac,
+first run the following in Bash from the repository root. It selects the exact
+M5 executable for the local reference and its remote replay. Set
+`M5_HOST_KEY_ALIAS` if the host's key is registered under another SSH name.
+
+```bash
+set -euo pipefail
+m5_host=m5
+m5_hmmsearch=/opt/homebrew/Cellar/hmmer/3.4/bin/hmmsearch
+ssh_opts=(-n -o BatchMode=yes)
+replay_opts=(--host "$m5_host")
+if [[ -n ${M5_HOST_KEY_ALIAS:-} ]]; then
+  ssh_opts+=(-o "HostKeyAlias=$M5_HOST_KEY_ALIAS")
+  replay_opts+=(--host-key-alias "$M5_HOST_KEY_ALIAS")
+fi
+m5_home=$(ssh "${ssh_opts[@]}" "$m5_host" 'printf "%s" "$HOME"')
+m5_profiles="$m5_home/agent-work/ProteinTraitsMech/enolase-panel-m5-20261209/reports/enolase-control-reviewed-panel"
+mkdir -p reports
+tool_dir=$(mktemp -d reports/enolase-control-XXXXXXXX)
+hmmsearch_path="$tool_dir/hmmsearch"
+ssh "${ssh_opts[@]}" "$m5_host" "cat $m5_hmmsearch" > "$hmmsearch_path"
+binary_sha=7feb5e85de675ba5db6d9abf6e0edeb13b173f8d944de484b157e825b37cce98
+printf '%s  %s\n' "$binary_sha" "$hmmsearch_path" | shasum -a 256 -c -
+chmod u+x "$hmmsearch_path"
+```
+
+Create the combined inputs in a fresh directory and run ENO2 first. For an
+alternate model installation, set `model_root` to the directory containing
+`data/raw` and `data/traits`. The reference checksum covers every domain score,
+interval and E-value in the complete five-protein output.
 
 ```bash
 set -euo pipefail
@@ -218,7 +246,7 @@ awk 'FNR == 1 && NR != 1 { next } { print }' \
 LC_ALL=C sort -m data/grounding/protein_registry.jsonl \
   data/methods/enolase-eno2-reference/protein_registry.jsonl > "$run_dir/registry.jsonl"
 args=(--controls "$run_dir/controls.tsv" --registry "$run_dir/registry.jsonl"
-      --source-root . --hmmsearch "$(command -v hmmsearch)")
+      --source-root "${model_root:-.}" --hmmsearch "${hmmsearch_path:-$(command -v hmmsearch)}")
 just run-enolase-specificity-panel "${args[@]}" --protein-id UniProtKB:P09104 --output "$run_dir/canary"
 test -s "$run_dir/canary/results.tsv"
 jq -e '.expected_matches_observed and (.models | length == 4) and (.targets | length == 1)' "$run_dir/canary/receipt.json"
@@ -241,7 +269,7 @@ the model directories from a prior verified panel run.
 ```bash
 for cohort in canary panel; do
   uv run python scripts/adhoc/stream_enolase_hmmsearch.py \
-    --host "$m5_host" --executable "$m5_hmmsearch" --profiles "$m5_profiles" \
+    "${replay_opts[@]}" --executable "$m5_hmmsearch" --profiles "$m5_profiles" \
     --local-run "$run_dir/$cohort" --output "$run_dir/$cohort-m5"
   uv run python scripts/adhoc/verify_enolase_stream.py \
     --local-run "$run_dir/$cohort" --remote-run "$run_dir/$cohort-m5"

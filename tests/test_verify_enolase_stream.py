@@ -9,10 +9,12 @@ import pytest
 
 from test_enolase_specificity_panel import (
     ACCESSION,
+    ANNOTATION,
     EMPTY_MAIN,
     EMPTY_TABLE,
     EXECUTABLE,
     HIT_MAIN,
+    HIT_ROW,
     HIT_TABLE,
     NEGATIVE,
 )
@@ -33,13 +35,29 @@ def pair(tmp_path):
     stream.mkdir()
     profiles = Path("/m5/models")
     executable = "/m5/bin/hmmsearch"
-    fasta_sha = save(local / "targets.fasta", f">{NEGATIVE}\nACDEFGHIKLMNPQRSTVWY\n".encode())
+    sequence = "ACDEFGHIKLMNPQRSTVWY"
+    fasta_sha = save(local / "targets.fasta", f">{NEGATIVE}\n{sequence}\n".encode())
+    control = dict(
+        protein_id=NEGATIVE,
+        expected="negative",
+        label="PGK1",
+        rationale="Different family",
+        uniprot_release="2026_03",
+        sequence_version=1,
+        sequence_sha256=hashlib.sha256(sequence.encode()).hexdigest(),
+    )
+    fields = verifier.panel.CONTROL_FIELDS
+    raw_manifest = "\t".join(fields) + "\n" + "\t".join(str(control[k]) for k in fields) + "\n"
+    target = {k: control[k] for k in ("protein_id", *verifier.panel.SEQUENCE_PIN_FIELDS)}
     receipt = {
         "schema_version": 1,
         "hmmsearch_sha256": verifier.M5_BINARY_SHA,
-        "targets": [{"protein_id": NEGATIVE, "sequence_length": 20}],
-        "controls": {"file_sha256": save(local / "controls.tsv", b"controls\n")},
-        "results_sha256": save(local / "results.tsv", b"results\n"),
+        "targets": [dict(target, reviewed=True, taxon_id="NCBITaxon:9606", sequence_length=20)],
+        "controls": {
+            "file_sha256": save(local / "controls.tsv", raw_manifest.encode()),
+            "selected": [control],
+        },
+        "expected_matches_observed": False,
         "fasta_sha256": fasta_sha,
         "models": [],
     }
@@ -52,13 +70,34 @@ def pair(tmp_path):
         "fasta_sha256": fasta_sha,
         "models": [],
     }
+    result_lines = ["\t".join(verifier.panel.RESULT_FIELDS)]
     for acc, spec in verifier.panel.MODELS.items():
         (local / acc).mkdir()
         (stream / acc).mkdir()
         local_args = [str(EXECUTABLE), *verifier.panel.search_args(spec)]
         remote_args = [executable, *local_args[1:]]
         remote_args[2], remote_args[-1] = "/dev/stderr", "-"
-        main, table = (HIT_MAIN, HIT_TABLE) if acc == ACCESSION else (EMPTY_MAIN, EMPTY_TABLE)
+        base = [NEGATIVE, "negative", acc, spec["trait_id"]]
+        if acc == ACCESSION:
+            main = HIT_MAIN.replace("1.1 1 ", "1.1 2 ").replace(
+                ANNOTATION,
+                ANNOTATION + "\n   2 ? 20.1 0.0 2e-06 3e-06 1 6 [] 11 16 .. 10 17 .. 0.96",
+            )
+            table = HIT_TABLE.replace(
+                HIT_ROW,
+                HIT_ROW.replace("1 1 1e-06", "1 2 1e-06")
+                + "\n"
+                + f"{NEGATIVE} - 20 Enolase_N {ACCESSION} 6 1e-08 43.2 0.0 "
+                + "2 2 2e-06 3e-06 20.1 0.0 1 6 11 16 10 17 0.96 -",
+            )
+            for measurements in (
+                "1 2 2 7 1 8 1 6 22.0 2e-06 2",
+                "2 2 11 16 10 17 1 6 20.1 3e-06 3",
+            ):
+                result_lines.append("\t".join([*base, "MODEL_MATCH", *measurements.split()]))
+        else:
+            main, table = EMPTY_MAIN, EMPTY_TABLE
+            result_lines.append("\t".join([*base, "NO_REPORTED_HIT", *([""] * 11)]))
         cutoff = spec["threshold"]
         main = main.replace(ACCESSION, acc).replace("GA cutoffs", f"{cutoff} cutoffs")
         table = table.replace(ACCESSION, acc).replace("--cut_ga", f"--cut_{cutoff.lower()}")
@@ -99,6 +138,9 @@ def pair(tmp_path):
                 "domtblout_sha256": save(stream / acc / "hits.domtblout", table.encode()),
             }
         )
+    receipt["results_sha256"] = save(
+        local / "results.tsv", ("\n".join(result_lines) + "\n").encode()
+    )
     streamed["local_receipt_sha256"] = save(local / "receipt.json", json.dumps(receipt).encode())
     (stream / "stream-receipt.json").write_text(json.dumps(streamed))
     return local, stream
@@ -159,3 +201,89 @@ def test_rejects_omitted_model_even_when_other_models_agree(pair):
     path.write_text(json.dumps(receipt))
     with pytest.raises(ValueError, match="four enolase models"):
         verifier.verify(local, stream)
+
+
+def local_receipt(pair):
+    return json.loads((pair[0] / "receipt.json").read_bytes())
+
+
+def assert_rehashed_evidence_rejected(pair, receipt):
+    local, remote = pair
+    stream = json.loads((remote / "stream-receipt.json").read_bytes())
+    stream["local_receipt_sha256"] = save(local / "receipt.json", json.dumps(receipt).encode())
+    stream["fasta_sha256"] = receipt["fasta_sha256"]
+    (remote / "stream-receipt.json").write_text(json.dumps(stream))
+    with pytest.raises(ValueError):
+        verifier.verify(local, remote)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [(b"ACDEF", b"CCDEF"), (NEGATIVE.encode(), b"UniProtKB:P06733"), (b"\n", b"\r\n")],
+)
+def test_rejects_rehashed_fasta_substitution(pair, before, after):
+    receipt = local_receipt(pair)
+    path = pair[0] / "targets.fasta"
+    receipt["fasta_sha256"] = save(path, path.read_bytes().replace(before, after))
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("sequence_length", 21),
+        ("uniprot_release", "2026_04"),
+        ("sequence_version", 2),
+        ("sequence_sha256", "0" * 64),
+    ],
+)
+def test_rejects_inconsistent_target_metadata(pair, field, value):
+    receipt = local_receipt(pair)
+    receipt["targets"][0][field] = value
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+@pytest.mark.parametrize("extra", [NEGATIVE, "UniProtKB:P00338"])
+def test_rejects_duplicate_or_misordered_target(pair, extra):
+    receipt = local_receipt(pair)
+    receipt["targets"].append(dict(receipt["targets"][0], protein_id=extra))
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+def test_rejects_substituted_selected_expectation(pair):
+    receipt = local_receipt(pair)
+    receipt["controls"]["selected"][0]["expected"] = "positive"
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+def test_rejects_rehashed_manifest_with_other_release(pair):
+    receipt = local_receipt(pair)
+    path = pair[0] / "controls.tsv"
+    receipt["controls"]["file_sha256"] = save(
+        path, path.read_bytes().replace(b"2026_03", b"2026_04")
+    )
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+@pytest.mark.parametrize("marker", [b"\tNO_REPORTED_HIT\t", b"\t20.1\t"])
+def test_rejects_rehashed_results_missing_a_no_hit_or_repeat(pair, marker):
+    receipt = local_receipt(pair)
+    path = pair[0] / "results.tsv"
+    rows = path.read_bytes().splitlines(keepends=True)
+    rows.remove(next(row for row in rows if marker in row))
+    receipt["results_sha256"] = save(path, b"".join(rows))
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+def test_rejects_rehashed_results_with_changed_interval(pair):
+    receipt = local_receipt(pair)
+    path = pair[0] / "results.tsv"
+    receipt["results_sha256"] = save(path, path.read_bytes().replace(b"\t11\t16\t", b"\t12\t16\t"))
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+@pytest.mark.parametrize("wrong", [True, 0])
+def test_rejects_incorrect_or_nonboolean_agreement(pair, wrong):
+    receipt = local_receipt(pair)
+    receipt["expected_matches_observed"] = wrong
+    assert_rehashed_evidence_rejected(pair, receipt)

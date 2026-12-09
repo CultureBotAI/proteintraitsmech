@@ -38,6 +38,7 @@ def measure(request):
     profiles = Path(request["profiles"])
     if not binary.is_absolute() or not profiles.is_absolute():
         raise ValueError("remote executable and profiles must be absolute paths")
+    profiles = profiles.resolve(strict=True)
     digest = measured_hash(binary.read_bytes(), M5_BINARY_SHA256, "M5 hmmsearch")
     fasta = base64.b64decode(request["fasta"], validate=True)
     fasta_hash = measured_hash(fasta, request["fasta_sha256"], "transferred FASTA")
@@ -45,7 +46,9 @@ def measure(request):
         raise ValueError("expected exactly four enolase models")
     models = []
     for accession, cutoff in CUTOFFS.items():
-        cwd = (profiles / accession).resolve(strict=True)
+        cwd = profiles / accession
+        if cwd.resolve(strict=True) != cwd:
+            raise ValueError(f"remote model directory must resolve to {cwd}")
         model_sha = measured_hash(
             (cwd / "model.hmm").read_bytes(), request["model_hashes"][accession], accession
         )
@@ -86,7 +89,12 @@ def measure(request):
             domtblout_sha256=sha(run.stderr),
         )
     measured_hash(binary.read_bytes(), digest, "M5 hmmsearch after search")
-    return {"hmmsearch_sha256": digest, "fasta_sha256": fasta_hash, "models": models}
+    return {
+        "hmmsearch_sha256": digest,
+        "fasta_sha256": fasta_hash,
+        "profiles": str(profiles),
+        "models": models,
+    }
 
 
 def replay(args):
@@ -132,6 +140,11 @@ def replay(args):
         raise ValueError("returned binary or FASTA identity disagrees with the reference")
     if [m["accession"] for m in result["models"]] != list(CUTOFFS):
         raise ValueError("incomplete remote model panel")
+    profiles = Path(result["profiles"])
+    if not profiles.is_absolute() or any(
+        m["cwd"] != str(profiles / m["accession"]) for m in result["models"]
+    ):
+        raise ValueError("returned model directories disagree with the remote profile root")
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         stage = Path(temp) / "run"
         stage.mkdir(mode=0o700)
@@ -151,7 +164,6 @@ def replay(args):
         result.update(
             schema_version=1,
             host=args.host,
-            profiles=args.profiles,
             executable=args.executable,
             local_receipt_sha256=sha(raw),
         )
