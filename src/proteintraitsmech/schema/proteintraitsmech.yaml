@@ -1299,6 +1299,15 @@ classes:
         inlined_as_list: true
         range: BindingConfiguration
 
+      experimental_binding_affinities:
+        description: >-
+          Published experimental observations on identified protein preparations
+          and partners that illustrate this trait. Each value belongs to one
+          assay and its reported materials and conditions.
+        multivalued: true
+        inlined_as_list: true
+        range: ExperimentalBindingAffinity
+
       trait_relations:
         description: >-
           Typed trait↔trait / trait↔entity relationships, each carrying an
@@ -2269,6 +2278,140 @@ classes:
           Absent means an unspecified, mapping-defined relatedness.
         range: string
         pattern: "^[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9._-]+$"
+
+  ExperimentalBindingAffinity:
+    description: >-
+      One reported equilibrium binding or inhibition constant for one assayed
+      protein preparation and one partner. Record alternative constructs,
+      binding steps, methods and biological settings as separate observations.
+    attributes:
+      target_protein_id:
+        description: UniProtKB accession or isoform identifying the protein from which the target was prepared.
+        range: string
+        required: true
+        pattern: '^UniProtKB:([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2})(-[1-9][0-9]*)?(?![\s\S])'
+      target_material:
+        description: Assayed target, including construct boundaries, substitutions, tags, modifications and preparation as reported.
+        range: string
+        required: true
+        pattern: '^\s*\S'
+      target_source_taxon_id:
+        description: Organism of origin of the assayed target protein.
+        range: string
+        pattern: '^NCBITaxon:[1-9][0-9]*(?![\s\S])'
+      expression_host_taxon_id:
+        description: Host used to express the target, if reported.
+        range: string
+        pattern: '^NCBITaxon:[1-9][0-9]*(?![\s\S])'
+      partner_id:
+        description: CURIE identifying the measured ligand or binding partner.
+        range: string
+        required: true
+        pattern: '^[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9._-]+(?![\s\S])'
+      partner_kind:
+        range: BindingPartnerKindEnum
+        required: true
+      partner_material:
+        description: Assayed partner, including chemical species, construct, label or modification when reported.
+        range: string
+        required: true
+        pattern: '^\s*\S'
+      partner_source_taxon_id:
+        description: Organism of origin for a biological binding partner when reported.
+        range: string
+        pattern: '^NCBITaxon:[1-9][0-9]*(?![\s\S])'
+      assay_system:
+        description: Physical setting in which binding was measured.
+        range: AffinityAssaySystemEnum
+        required: true
+      assay_taxon_id:
+        description: Taxon of the cells, tissue or intact organism in which the assay ran.
+        range: string
+        pattern: '^NCBITaxon:[1-9][0-9]*(?![\s\S])'
+      method:
+        range: AffinityAssayMethodEnum
+        required: true
+      method_details:
+        description: Experimental readout and protocol, including instrument and sample handling as available.
+        range: string
+        required: true
+        pattern: '^\s*\S'
+      binding_model:
+        description: Source-reported fitting or inhibition model, including the site or binding step when resolved. Required for KI.
+        range: string
+        pattern: '^\s*\S'
+      metric:
+        range: AffinityMetricEnum
+        required: true
+      interpretation:
+        description: Use APPARENT or INTRINSIC only when the source makes that distinction.
+        range: AffinityInterpretationEnum
+      relation:
+        description: Comparator on the published numerical value, including detection bounds.
+        range: AffinityRelationEnum
+        required: true
+      value:
+        description: Strictly positive finite constant or reported limit, expressed in unit.
+        range: double
+        required: true
+        minimum_value: 0
+      unit:
+        description: Concentration for KD and KI, reciprocal concentration for KA.
+        range: AffinityUnitEnum
+        required: true
+      uncertainty:
+        description: Source-reported uncertainty in the result unit. Describe the error statistic or the confidence level of an interval.
+        range: BiophysicalUncertainty
+        inlined: true
+      replicates:
+        description: Number of measurements contributing to this result, when reported. Describe independent or technical repeats in the assay parameters if known.
+        range: integer
+        minimum_value: 1
+      conditions:
+        range: AffinityAssayConditions
+        required: true
+        inlined: true
+      missing_context:
+        description: >-
+          Core context fields unavailable or inapplicable for this assay.
+          Supply each core field or mark its absence here. Explain applicability
+          and any consequential uncertainty in limitations.
+        range: AffinityMissingContextEnum
+        multivalued: true
+      assay_parameters:
+        description: >-
+          Additional named settings as reported, including titration ranges
+          and units, salt composition, competing ligands, immobilization,
+          cell line and fitting software. Use distinct names in one observation.
+        range: BiophysicalParameter
+        multivalued: true
+        inlined_as_list: true
+      limitations:
+        description: Unreported details, ambiguities, applicability or differences across replicates.
+        range: string
+        pattern: '^\s*\S'
+      evidence:
+        description: Primary publication or identifiable experimental dataset supporting this value.
+        range: EvidenceItem
+        required: true
+        inlined: true
+      source_locator:
+        description: Exact table, figure, row or dataset entry from which the reported value was taken.
+        range: string
+        required: true
+        pattern: '^\s*\S'
+
+  AffinityAssayConditions:
+    is_a: BiophysicalConditions
+    description: >-
+      Experimental conditions at measurement. concentration_molar here refers
+      to the assayed target protein. Use partner_concentration_molar for a
+      fixed partner concentration and named parameters for titration ranges.
+    attributes:
+      partner_concentration_molar:
+        range: double
+        minimum_value: 0
+        description: Fixed concentration of the measured binding partner, when reported.
 
   BindingConfiguration:
     description: >-
@@ -3554,6 +3697,77 @@ enums:
         description: Annotation transferred from a characterised homolog (→ ECO:0000250).
       EXPERIMENTAL:
         description: Experimentally determined (→ ECO:0000269).
+
+  AffinityAssaySystemEnum:
+    permissible_values:
+      PURIFIED_IN_VITRO:
+      CELL_FREE_EXTRACT:
+      CULTURED_CELLS:
+      EX_VIVO:
+      IN_VIVO:
+      OTHER:
+
+  AffinityAssayMethodEnum:
+    permissible_values:
+      ITC:
+        description: Isothermal titration calorimetry.
+      SPR:
+        description: Surface plasmon resonance.
+      BLI:
+        description: Biolayer interferometry.
+      MST:
+        description: Microscale thermophoresis.
+      FLUORESCENCE:
+      EQUILIBRIUM_DIALYSIS:
+      COMPETITION_ASSAY:
+      OTHER:
+
+  AffinityMetricEnum:
+    permissible_values:
+      KD:
+        description: Equilibrium dissociation constant.
+      KA:
+        description: Equilibrium association constant expressed in reciprocal concentration.
+      KI:
+        description: Source-reported equilibrium inhibition constant under the stated inhibition model.
+
+  AffinityInterpretationEnum:
+    permissible_values:
+      APPARENT:
+      INTRINSIC:
+      AS_REPORTED:
+
+  AffinityRelationEnum:
+    permissible_values:
+      EQUAL:
+      APPROXIMATE:
+      LT:
+      LE:
+      GT:
+      GE:
+
+  AffinityUnitEnum:
+    permissible_values:
+      MOLAR:
+      MILLIMOLAR:
+      MICROMOLAR:
+      NANOMOLAR:
+      PICOMOLAR:
+      FEMTOMOLAR:
+      PER_MOLAR:
+      PER_MILLIMOLAR:
+      PER_MICROMOLAR:
+      PER_NANOMOLAR:
+      PER_PICOMOLAR:
+      PER_FEMTOMOLAR:
+
+  AffinityMissingContextEnum:
+    permissible_values:
+      TARGET_SOURCE_TAXON:
+      ASSAY_TAXON:
+      PH:
+      TEMPERATURE:
+      BUFFER:
 
   BindingUnitEnum:
     description: Denominator of a binding stoichiometry.

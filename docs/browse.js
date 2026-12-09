@@ -726,6 +726,8 @@ async function renderDetail(r) {
         ${eqHtml ? row("Equivalent entries", `<dd>${eqHtml}</dd>`, true) : ""}
         ${relatedHtml ? row("Related traits (semantic)", `<dd>${relatedHtml}</dd>`, true) : ""}
         ${(r.cp || []).length ? row("Chemistry", `<dd id="chem-list">${chemistryHtml(r)}</dd>`, true) : ""}
+        ${r.affinities?.length ? row("Experimental binding affinity",
+          `<dd>${r.affinities.map(affinityHtml).join("")}</dd>`, true) : ""}
         ${(r.chemx || []).length ? row("Chemistry (via mappings)", `<dd>${r.chemx.map(escapeHTML).join(", ")}</dd>`, true) : ""}
         ${(r.ev || []).length ? row(`Evidence (${r.ev.length})`, `<dd>${
           r.ev.map(e => `${curieLink(e[0])}${e[1] ? ` <span class="map-src">${escapeHTML(e[1])}</span>` : ""}`).join("<br>")
@@ -762,6 +764,31 @@ async function renderDetail(r) {
 }
 
 window._retrySupplement = () => route();
+
+function affinityHtml(measurement) {
+  const {metric, relation, value, unit, uncertainty, replicates, method,
+         target_protein_id, partner_id, evidence, source_locator, ...context} = measurement;
+  const units = {MOLAR: "M", MILLIMOLAR: "mM", MICROMOLAR: "µM",
+                 NANOMOLAR: "nM", PICOMOLAR: "pM", FEMTOMOLAR: "fM"};
+  const reciprocal = unit.startsWith("PER_");
+  const symbol = units[unit.replace(/^PER_/, "")] + (reciprocal ? "⁻¹" : "");
+  const comparator = {EQUAL: "=", APPROXIMATE: "≈", LT: "<", LE: "≤", GT: ">", GE: "≥"}[relation];
+  const error = uncertainty?.value != null ? ` ± ${uncertainty.value}` : "";
+  const statistic = error ? ` (${uncertainty.kind})` : "";
+  const result = `${metric} ${comparator} ${value}${error} ${symbol}${statistic}`;
+  const details = {...context};
+  if (uncertainty) details.uncertainty = {...uncertainty, unit: symbol};
+  if (replicates != null) details.replicates = replicates;
+  const reference = /^https?:\/\//i.test(evidence.reference)
+    ? `<a href="${escapeAttr(evidence.reference)}" target="_blank" rel="noopener">${escapeHTML(evidence.reference)}</a>`
+    : curieLink(evidence.reference);
+  return `<details><summary>${escapeHTML(result)} · ${escapeHTML(method)} · ${escapeHTML(target_protein_id)} / ${escapeHTML(partner_id)}</summary>
+    <p>${curieLink(target_protein_id)} · ${curieLink(partner_id)}</p>
+    ${structuredData(details)}
+    <p>${reference} · ${escapeHTML(source_locator)}</p>
+    ${evidence.notes ? `<p>${escapeHTML(evidence.notes)}</p>` : ""}
+    ${evidence.snippet ? `<blockquote>${escapeHTML(evidence.snippet)}</blockquote>` : ""}</details>`;
+}
 
 // Render all source fields, including nested edge evidence, without inventing relations.
 function structuredData(value) {

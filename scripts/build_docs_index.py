@@ -587,6 +587,7 @@ def load_record(path: Path, *,
                if isinstance(m, dict) and m.get("name")],
         "cg": data.get("causal_graphs") or [],
         "history": data.get("curation_history") or [],
+        "affinities": data.get("experimental_binding_affinities") or [],
         "path": rel,
     }
 
@@ -605,7 +606,7 @@ MAX_SHARD_RECORDS = 25000
 # upfront payload small as the corpus changes.
 # `def` is special-cased: the list keeps a short snippet (card preview +
 # search); the full text goes to the sidecar.
-DETAIL_ONLY = ("path", "pt", "xr", "mx", "cp", "ex", "eq", "ss", "geo", "rs", "pat", "ev", "escope", "defs", "dm", "cg", "history", "gf")
+DETAIL_ONLY = ("path", "pt", "xr", "mx", "cp", "ex", "eq", "ss", "geo", "rs", "pat", "ev", "escope", "defs", "dm", "cg", "history", "gf", "affinities")
 LIST_DEF = 140
 
 

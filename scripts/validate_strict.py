@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import os
 import re
 import sys
@@ -247,6 +248,115 @@ def _binding_invariant_errors(path: Path, instance: object) -> list[dict]:
                 )
             )
     return rows
+
+
+def _affinity_context_errors(assay: dict, conditions: dict) -> Iterable[tuple[str, str]]:
+    """Check which reproducibility fields the source supplied or explicitly omitted."""
+    missing: set[str] = set()
+    markers = assay.get("missing_context")
+    if isinstance(markers, list):
+        for index, marker in enumerate(markers):
+            if not isinstance(marker, str):
+                continue
+            if marker in missing:
+                yield f"missing_context/{index}", f"Duplicate missing-context marker {marker}"
+            missing.add(marker)
+
+    host_required = assay.get("assay_system") in ("CULTURED_CELLS", "EX_VIVO", "IN_VIVO")
+    fields = (
+        ("TARGET_SOURCE_TAXON", "target_source_taxon_id", assay, True),
+        ("ASSAY_TAXON", "assay_taxon_id", assay, host_required),
+        ("PH", "conditions/ph", conditions, True),
+        ("TEMPERATURE", "conditions/temperature_celsius", conditions, True),
+        ("BUFFER", "conditions/buffer", conditions, True),
+    )
+    for marker, field_path, container, required in fields:
+        value = container.get(field_path.rsplit("/", 1)[-1])
+        if value is not None and marker in missing:
+            yield field_path, f"A reported value conflicts with missing_context {marker}"
+        elif required and value is None and marker not in missing:
+            yield field_path, f"Report a value or record {marker} in missing_context"
+    buffer = conditions.get("buffer")
+    if isinstance(buffer, str) and not buffer.strip():
+        yield "conditions/buffer", "Report a nonblank buffer or mark BUFFER as missing"
+
+
+def _affinity_uncertainty_errors(assay: dict, uncertainty: dict) -> Iterable[tuple[str, str]]:
+    """Distinguish bounds on affinity from uncertainty on a point estimate."""
+    if assay.get("relation") not in ("EQUAL", "APPROXIMATE"):
+        yield "uncertainty", "Uncertainty requires an exact or approximate point estimate"
+    for field in ("kind", "description"):
+        text = uncertainty.get(field)
+        if isinstance(text, str) and not text.strip():
+            yield f"uncertainty/{field}", f"Uncertainty {field} must be nonblank"
+
+    magnitude = uncertainty.get("value")
+    lower = uncertainty.get("lower")
+    upper = uncertainty.get("upper")
+    if magnitude is not None:
+        if lower is not None or upper is not None:
+            yield "uncertainty", "Report either an uncertainty magnitude or interval bounds"
+        return
+    if lower is None or upper is None:
+        yield "uncertainty", "An uncertainty interval requires both lower and upper bounds"
+        return
+    value = assay.get("value")
+    if all(type(item) in (int, float) for item in (lower, upper, value)):
+        if not 0 < lower <= value <= upper:
+            yield "uncertainty", "Interval must satisfy 0 < lower <= reported value <= upper"
+
+
+def _affinity_measurement_errors(assay: dict) -> Iterable[tuple[str, str]]:
+    conditions = assay.get("conditions")
+    conditions = conditions if isinstance(conditions, dict) else {}
+    yield from _affinity_context_errors(assay, conditions)
+
+    value = assay.get("value")
+    if type(value) in (int, float) and value <= 0:
+        yield "value", "An experimental affinity value must be positive"
+    metric, unit = assay.get("metric"), assay.get("unit")
+    if isinstance(unit, str) and metric in ("KD", "KA", "KI"):
+        if unit.startswith("PER_") != (metric == "KA"):
+            yield "unit", "KA requires reciprocal concentration; KD and KI require concentration"
+    model = assay.get("binding_model")
+    if metric == "KI" and (not isinstance(model, str) or not model.strip()):
+        yield "binding_model", "KI requires the inhibition model used to estimate it"
+    evidence = assay.get("evidence")
+    if isinstance(evidence, dict):
+        reference = evidence.get("reference")
+        if isinstance(reference, str) and not reference.strip():
+            yield "evidence/reference", "An affinity observation requires a nonblank evidence reference"
+
+    names: set[str] = set()
+    for index, parameter in _indexed_objects(assay.get("assay_parameters")):
+        name = parameter.get("name")
+        if isinstance(name, str):
+            normalized = name.strip().casefold()
+            if not normalized or normalized in names:
+                yield f"assay_parameters/{index}/name", "Parameter names must be nonblank and unique"
+            names.add(normalized)
+        parameter_value = parameter.get("value")
+        if isinstance(parameter_value, str) and not parameter_value.strip():
+            yield f"assay_parameters/{index}/value", "Parameter values must be nonblank"
+
+    uncertainty = assay.get("uncertainty")
+    if isinstance(uncertainty, dict):
+        yield from _affinity_uncertainty_errors(assay, uncertainty)
+    else:
+        uncertainty = {}
+    # JSON Schema comparisons alone do not reject every YAML NaN or infinity.
+    for prefix, fields in (("", assay), ("conditions/", conditions), ("uncertainty/", uncertainty)):
+        for field, item in fields.items():
+            if isinstance(item, float) and not math.isfinite(item):
+                yield f"{prefix}{field}", "Affinity measurements and their context require finite numbers"
+
+
+def _affinity_invariant_errors(path: Path, instance: object) -> Iterable[dict]:
+    if not isinstance(instance, dict):
+        return
+    for index, assay in _indexed_objects(instance.get("experimental_binding_affinities")):
+        for field, message in _affinity_measurement_errors(assay):
+            yield _semantic_row(path, f"/experimental_binding_affinities/{index}/{field}", message)
 
 
 def _fingerprint_invariant_errors(path: Path, instance: object) -> list[dict]:
@@ -588,6 +698,7 @@ def validate_one(path: Path) -> list[dict]:
     rows.extend(_fingerprint_invariant_errors(path, instance))
     rows.extend(_profile_invariant_errors(path, instance))
     rows.extend(_binding_invariant_errors(path, instance))
+    rows.extend(_affinity_invariant_errors(path, instance))
     return rows
 
 
