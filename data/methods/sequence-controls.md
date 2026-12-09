@@ -121,3 +121,50 @@ in the same Bash session.
     "$run_dir/ncbifam-full/hits.domtblout"
 )
 ```
+
+## Three-protein enolase control panel
+
+Human alpha-enolase (ENO1) matched all four profiles on M5. Human
+phosphoglycerate kinase 1 (PGK1) and lactate dehydrogenase A (LDHA) had zero
+reported domains at the curated thresholds. All three sequences came from
+reviewed UniProt release `2026_03`. The control list records the independent
+HAMAP and PROSITE annotations used to set expectations before the run.
+[Control definitions](enolase-specificity-controls.tsv) ·
+[All 12 measured outcomes and their PTM identifiers](enolase-specificity-results.tsv)
+
+| Reviewed human protein | Length | SFLD enolase | Pfam N-terminal | Pfam C-terminal | TIGRFAMs enolase |
+| --- | ---: | --- | --- | --- | --- |
+| ENO1, P06733 | 434 | 3–417 | 3–134 | 143–430 | 3–429 |
+| PGK1, P00558 | 417 | No hit | No hit | No hit | No hit |
+| LDHA, P00338 | 332 | No hit | No hit | No hit | No hit |
+
+Intervals are one-based and inclusive. A no-hit cell means HMMER completed
+that model's search across all three targets and reported no domain on that
+protein at the selected cutoff. The panel measures profile matches. The separate
+ENO1 correlated-site check is described above. Two different enzyme families
+provide a check for unexpected hits. Sensitivity on other enolases and
+specificity among close relatives still need independent controls.
+
+After installing the three pinned model sources described above, run this in
+Bash from the repository root. The first run processes just ENO1 through the
+same launcher. Each run needs a fresh output directory.
+
+```bash
+set -euo pipefail
+mkdir -p reports
+run_dir=$(mktemp -d reports/enolase-control-XXXXXXXX)
+args=(--controls data/methods/enolase-specificity-controls.tsv
+      --registry data/grounding/protein_registry.jsonl --source-root .
+      --hmmsearch "$(command -v hmmsearch)")
+just run-enolase-specificity-panel "${args[@]}" --protein-id UniProtKB:P06733 --output "$run_dir/canary"
+test -s "$run_dir/canary/results.tsv"
+jq -e '.expected_matches_observed and (.models | length == 4) and (.targets | length == 1)' "$run_dir/canary/receipt.json"
+just run-enolase-specificity-panel "${args[@]}" --output "$run_dir/panel"
+cut -f1-5 "$run_dir/panel/results.tsv" | diff - data/methods/enolase-specificity-results.tsv
+```
+
+The full `results.tsv` includes each domain's score, independent E-value,
+alignment and envelope, and the corresponding line in HMMER's domain table.
+The receipt identifies each registry row, model release, executable and PTM
+record by checksum. The three-protein M5 result had SHA-256
+`aa040479e78b2dcfa683c68574c757861f00bfeb1a2075b5a5a946d5beeaf554`.

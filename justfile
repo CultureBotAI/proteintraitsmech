@@ -1184,6 +1184,11 @@ run-pfam-enolase-control *args:
     #!/usr/bin/env bash
     exec uv run python scripts/adhoc/run_pfam_enolase_control.py "$@"
 
+# Measure the four enolase profiles on the registered specificity controls.
+run-enolase-specificity-panel *args:
+    #!/usr/bin/env bash
+    exec uv run python scripts/adhoc/run_enolase_specificity_panel.py "$@"
+
 # Seed data/traits/ from an InterPro member database. Requires
 # `just fetch-interpro` and `just fetch-interpro-members --db <db> --apply`.
 # Dry-run by default; --apply to write. PRINTS apply and all SFLD invocations
