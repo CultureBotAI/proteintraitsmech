@@ -121,6 +121,134 @@ def _semantic_row(path: Path, instance_path: str, message: str) -> dict:
     }
 
 
+def _indexed_objects(values: object) -> Iterable[tuple[int, dict]]:
+    """Visit well-formed list entries. LinkML reports malformed entries separately."""
+    if isinstance(values, list):
+        for index, item in enumerate(values):
+            if isinstance(item, dict):
+                yield index, item
+
+
+def _binding_count(value: object) -> int | None:
+    # JSON Schema accepts an integral JSON number (2.0) as an integer.
+    if type(value) is int or (isinstance(value, float) and value.is_integer()):
+        return int(value)
+    return None
+
+
+def _binding_partner_counts(path: Path, base: str, partner: dict, rows: list[dict]) -> int:
+    """Check count bounds and individual centers. Return the minimum implied count."""
+    exact = _binding_count(partner.get("partner_count"))
+    minimum = _binding_count(partner.get("minimum_partner_count"))
+    maximum = _binding_count(partner.get("maximum_partner_count"))
+    if exact is not None and (minimum is not None or maximum is not None):
+        rows.append(
+            _semantic_row(
+                path,
+                f"{base}/partner_count",
+                "Use either partner_count or minimum_partner_count/maximum_partner_count.",
+            )
+        )
+    if minimum is not None and maximum is not None and minimum > maximum:
+        rows.append(
+            _semantic_row(
+                path,
+                f"{base}/minimum_partner_count",
+                "minimum_partner_count exceeds maximum_partner_count",
+            )
+        )
+    if "metal_centers" in partner and partner.get("partner_kind") != "METAL_ION":
+        rows.append(
+            _semantic_row(
+                path,
+                f"{base}/metal_centers",
+                "metal_centers requires a METAL_ION partner",
+            )
+        )
+
+    labels: set[str] = set()
+    for index, center in _indexed_objects(partner.get("metal_centers")):
+        label = center.get("center_label")
+        if isinstance(label, str):
+            label = label.strip()
+            if label in labels:
+                rows.append(
+                    _semantic_row(
+                        path,
+                        f"{base}/metal_centers/{index}/center_label",
+                        f"Duplicate center_label {label!r} for this partner",
+                    )
+                )
+            labels.add(label)
+    upper = exact if exact is not None else maximum
+    if upper is not None and len(labels) > upper:
+        rows.append(
+            _semantic_row(
+                path,
+                f"{base}/metal_centers",
+                f"{len(labels)} metal centers exceed the partner count limit {upper}",
+            )
+        )
+    return max(1, exact or 0, minimum or 0, len(labels))
+
+
+def _binding_invariant_errors(path: Path, instance: object) -> list[dict]:
+    """Check partner stoichiometry against the counting unit of each binding configuration."""
+    rows: list[dict] = []
+    if not isinstance(instance, dict) or "binding_configurations" not in instance:
+        return rows
+    for index, configuration in _indexed_objects(instance["binding_configurations"]):
+        base = f"/binding_configurations/{index}"
+        for number, citation in _indexed_objects(configuration.get("evidence")):
+            reference = citation.get("reference")
+            if isinstance(reference, str) and not reference.strip():
+                rows.append(
+                    _semantic_row(
+                        path,
+                        f"{base}/evidence/{number}/reference",
+                        "Binding evidence requires a nonblank reference",
+                    )
+                )
+
+        partner_ids: set[str] = set()
+        minimum_metals = 0
+        for number, partner in _indexed_objects(configuration.get("partners")):
+            partner_path = f"{base}/partners/{number}"
+            partner_id = partner.get("partner_id")
+            if isinstance(partner_id, str):
+                if partner_id in partner_ids:
+                    rows.append(
+                        _semantic_row(
+                            path,
+                            f"{partner_path}/partner_id",
+                            f"Duplicate partner_id {partner_id!r} in this binding configuration",
+                        )
+                    )
+                partner_ids.add(partner_id)
+            minimum_count = _binding_partner_counts(path, partner_path, partner, rows)
+            if partner.get("partner_kind") == "METAL_ION":
+                minimum_metals += minimum_count
+
+        total = _binding_count(configuration.get("total_metal_ions"))
+        if total is not None and minimum_metals == 0:
+            rows.append(
+                _semantic_row(
+                    path,
+                    f"{base}/total_metal_ions",
+                    "total_metal_ions requires a METAL_ION partner",
+                )
+            )
+        elif total is not None and total < minimum_metals:
+            rows.append(
+                _semantic_row(
+                    path,
+                    f"{base}/total_metal_ions",
+                    f"total_metal_ions {total} is below the minimum of {minimum_metals} implied by the partners",
+                )
+            )
+    return rows
+
+
 def _fingerprint_invariant_errors(path: Path, instance: object) -> list[dict]:
     """Enforce ordered-fingerprint facts that JSON Schema cannot express."""
 
@@ -459,6 +587,7 @@ def validate_one(path: Path) -> list[dict]:
         )
     rows.extend(_fingerprint_invariant_errors(path, instance))
     rows.extend(_profile_invariant_errors(path, instance))
+    rows.extend(_binding_invariant_errors(path, instance))
     return rows
 
 

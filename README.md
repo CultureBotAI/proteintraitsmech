@@ -90,6 +90,47 @@ protein binds ATP). Likewise a catalytic residue emits both
 `STRUCT_ACTIVE_SITE` and `FUNC_ENZYMATIC_ACTIVITY`. Curators should not
 merge these; they answer different questions.
 
+### Binding stoichiometry and metal coordination
+
+Use `binding_configurations` on a trait when a source describes a bound
+state characteristic of that trait. Name the counted unit. Two ions per
+site and two ions per assembled dimer are different claims. Put partners
+that bind together in the same configuration. Give alternative ligands or
+condition-dependent states separate configurations with their own evidence.
+An observation on one protein or PDB assembly needs independent support
+before it can describe the trait class.
+
+This illustrative YAML describes a two-metal site for which the source
+identifies one zinc ion and four atoms directly coordinated to that ion.
+It leaves the identity of the second ion open. Replace the example reference
+with the supporting citation when curating a record.
+
+```yaml
+binding_configurations:
+  - binding_unit: PER_SITE
+    unit_label: dinuclear site
+    total_metal_ions: 2
+    partners:
+      - partner_id: CHEBI:29105
+        partner_kind: METAL_ION
+        minimum_partner_count: 1
+        metal_centers:
+          - center_label: Zn1
+            coordination_number: 4
+    evidence:
+      - reference: "example:site-assignment"
+```
+
+For a small molecule, protein, peptide, DNA or RNA, use the same
+`partners` list. For example, an assembly with two copies of a protein
+partner can carry `partner_kind: PROTEIN`, its UniProtKB identifier and
+`partner_count: 2` under `PER_BIOLOGICAL_ASSEMBLY`. Specify in
+`partner_label` whether a DNA partner is a strand or a duplex. For uncertain
+stoichiometry, supply supported lower or upper bounds, or omit all three
+partner-count fields when only binding is known. Metal coordination numbers
+count donor atoms around individual ions. Reaction coefficients, fractional
+occupancies and residues near a ligand measure different properties.
+
 ## Workflow
 
 1. **Seed** — import candidate traits from an authoritative resource (Pfam / InterPro / PROSITE / CATH / SCOP / MEROPS). Seeded records land with `mapping_status: SEEDED` and axis + category inferred from the source.

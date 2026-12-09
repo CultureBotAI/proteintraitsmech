@@ -1290,6 +1290,15 @@ classes:
         inlined_as_list: true
         range: ChemicalParticipant
 
+      binding_configurations:
+        description: >-
+          Evidence-backed binding arrangements characteristic of this trait under
+          the stated conditions. Partners within one configuration bind together.
+          Use separate configurations for alternative states or alternative ligands.
+        multivalued: true
+        inlined_as_list: true
+        range: BindingConfiguration
+
       trait_relations:
         description: >-
           Typed trait↔trait / trait↔entity relationships, each carrying an
@@ -2260,6 +2269,106 @@ classes:
           Absent means an unspecified, mapping-defined relatedness.
         range: string
         pattern: "^[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9._-]+$"
+
+  BindingConfiguration:
+    description: >-
+      Composition of one bound state. All counts use the same named biological unit.
+      A site-specific count describes one occurrence of that site.
+    attributes:
+      binding_unit:
+        description: Biological unit to which partner counts and total_metal_ions apply.
+        range: BindingUnitEnum
+        required: true
+      unit_label:
+        description: Identify the counted unit, including assembly composition when known.
+        range: string
+        required: true
+        pattern: '\S'
+      conditions:
+        description: State or conditions under which the source supports this arrangement.
+        range: string
+      total_metal_ions:
+        description: >-
+          Total number of metal ions per unit, including ions of unresolved identity.
+          For a single site this is its nuclearity. Partner-specific counts may
+          account for only part of this total.
+        range: integer
+        minimum_value: 1
+      partners:
+        description: One entry per distinct bound partner identity in this state.
+        range: BoundPartner
+        multivalued: true
+        inlined_as_list: true
+        required: true
+        minimum_cardinality: 1
+      evidence:
+        description: Citations supporting the partner identities, counts and conditions asserted here.
+        range: EvidenceItem
+        multivalued: true
+        inlined_as_list: true
+        required: true
+        minimum_cardinality: 1
+
+  BoundPartner:
+    description: >-
+      A partner present in the bound state. Omit count fields when the source
+      establishes binding but leaves stoichiometry undetermined.
+    attributes:
+      partner_id:
+        description: >-
+          CURIE for the bound entity or source-supported class, such as a ChEBI
+          chemical or polymer class or a UniProtKB protein. Identify the entity
+          at the specificity supported by the source.
+        required: true
+        range: string
+        pattern: '^[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9._-]+$'
+      partner_kind:
+        range: BindingPartnerKindEnum
+        required: true
+      partner_label:
+        description: Source name for one counted partner, including strand, duplex or complex composition when relevant.
+        range: string
+        pattern: '\S'
+      partner_count:
+        description: Exact number of copies of this partner per binding unit.
+        range: integer
+        minimum_value: 1
+      minimum_partner_count:
+        description: Lower bound on copies when the exact count is unknown.
+        range: integer
+        minimum_value: 1
+      maximum_partner_count:
+        description: Upper bound on copies when the exact count is unknown.
+        range: integer
+        minimum_value: 1
+      metal_centers:
+        description: >-
+          Individual, source-characterized ions of this metal species in one
+          binding unit. Omit ions whose coordination number is unknown.
+        range: MetalCoordinationCenter
+        multivalued: true
+        inlined_as_list: true
+
+  MetalCoordinationCenter:
+    description: Coordination of one metal ion within the named binding unit.
+    attributes:
+      center_label:
+        description: Source site designation distinguishing this ion from others of the same species.
+        range: string
+        required: true
+        pattern: '\S'
+      coordination_number:
+        description: >-
+          Number of donor atoms directly coordinated to this ion, including
+          solvent or ligand donors when present. A bidentate ligand contributes
+          two donor atoms. A distance-cutoff contact count alone cannot establish this number.
+        range: integer
+        minimum_value: 1
+        required: true
+      geometry:
+        description: Source-reported coordination geometry, including any distortion.
+        range: string
+        pattern: '\S'
 
   ChemicalParticipant:
     description: >-
@@ -3444,6 +3553,31 @@ enums:
         description: Annotation transferred from a characterised homolog (→ ECO:0000250).
       EXPERIMENTAL:
         description: Experimentally determined (→ ECO:0000269).
+
+  BindingUnitEnum:
+    description: Denominator of a binding stoichiometry.
+    permissible_values:
+      PER_SITE:
+        description: One physical binding site.
+      PER_TRAIT_OCCURRENCE:
+        description: One occurrence of the named trait, which may include several sites.
+      PER_PROTEIN_CHAIN:
+        description: One copy of the named polypeptide chain.
+      PER_BIOLOGICAL_ASSEMBLY:
+        description: One copy of the named biological complex or oligomer.
+
+  BindingPartnerKindEnum:
+    description: Molecular kind of the entity bound in this configuration.
+    permissible_values:
+      METAL_ION:
+      SMALL_MOLECULE:
+      PROTEIN:
+      PEPTIDE:
+      DNA:
+      RNA:
+      POLYSACCHARIDE:
+      MACROMOLECULAR_COMPLEX:
+      OTHER_MACROMOLECULE:
 
   ChemicalRoleEnum:
     description: Role of a ChemicalParticipant relative to a trait's activity.
