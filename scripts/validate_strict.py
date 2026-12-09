@@ -297,13 +297,15 @@ def _affinity_uncertainty_errors(assay: dict, uncertainty: dict) -> Iterable[tup
         if lower is not None or upper is not None:
             yield "uncertainty", "Report either an uncertainty magnitude or interval bounds"
         return
-    if lower is None or upper is None:
-        yield "uncertainty", "An uncertainty interval requires both lower and upper bounds"
+    if lower is None and upper is None:
+        yield "uncertainty", "Report an uncertainty magnitude, lower bound, upper bound, or both bounds"
         return
     value = assay.get("value")
-    if all(type(item) in (int, float) for item in (lower, upper, value)):
-        if not 0 < lower <= value <= upper:
-            yield "uncertainty", "Interval must satisfy 0 < lower <= reported value <= upper"
+    if type(value) in (int, float):
+        if type(lower) in (int, float) and not 0 <= lower <= value:
+            yield "uncertainty/lower", "Lower uncertainty bound must be between zero and the reported value"
+        if type(upper) in (int, float) and upper < value:
+            yield "uncertainty/upper", "Upper uncertainty bound must be at least the reported value"
 
 
 def _affinity_measurement_errors(assay: dict) -> Iterable[tuple[str, str]]:

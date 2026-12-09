@@ -132,8 +132,19 @@ def test_context_requires_finite_or_nonblank_value(tmp_path, field, value):
 
 
 @pytest.mark.parametrize("bounds", [
-    {}, {"lower": 1}, {"upper": 7}, {"value": 1, "lower": 2, "upper": 7},
-    {"lower": 0, "upper": 8}, {"lower": 8, "upper": 2}, {"lower": 2, "upper": 3},
+    {"lower": 0}, {"lower": 1}, {"upper": 7}, {"lower": 0, "upper": 8},
+    {"lower": 5.3}, {"upper": 5.3},
+])
+def test_reported_one_or_two_sided_uncertainty_limits(tmp_path, bounds):
+    uncertainty = {"kind": "CI", "description": "reported confidence limits", **bounds}
+    assert errors(tmp_path, measurement(uncertainty=uncertainty)) == []
+
+
+@pytest.mark.parametrize("bounds", [
+    {}, {"value": 1, "lower": 2}, {"value": 1, "upper": 7}, {"value": 1, "lower": 2, "upper": 7},
+    {"lower": -1}, {"upper": -1}, {"lower": 6}, {"upper": 4},
+    {"lower": 8, "upper": 2}, {"lower": 2, "upper": 3},
+    {"lower": float("nan")}, {"upper": float("inf")},
     {"lower": 2, "upper": float("inf")}, {"value": float("nan")}, {"value": -0.2},
 ])
 def test_invalid_uncertainty(tmp_path, bounds):

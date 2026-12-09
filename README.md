@@ -153,11 +153,13 @@ species as named assay parameters with units. A fixed target concentration
 in `conditions.concentration_molar` and a fixed partner concentration in
 `conditions.partner_concentration_molar` refer to different molecules.
 Keep the uncertainty statistic, replicate count and any limitations alongside
-the value.
+the value. For a point estimate with one reported confidence limit, use the
+uncertainty's lower or upper field and explain the other limit in its description.
 
 The [calcium ion binding record](data/traits/function/molecular_function/go/calcium-ion-binding-go0005509.yaml)
-includes the measured calcium KD for the isolated human α-actinin-1 domain,
-with its construct boundaries, fit, controls and assay conditions.
+includes separate calcium KD measurements for the wild-type and D800A
+preparations of the isolated human α-actinin-1 domain, with their construct
+boundaries, fit, controls and assay conditions.
 [Drmota Prebil et al., Table 1](https://doi.org/10.1038/srep27383)
 
 ## Workflow

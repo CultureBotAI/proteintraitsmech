@@ -766,23 +766,38 @@ async function renderDetail(r) {
 window._retrySupplement = () => route();
 
 function affinityHtml(measurement) {
-  const {metric, relation, value, unit, uncertainty, replicates, method,
-         target_protein_id, partner_id, evidence, source_locator, ...context} = measurement;
+  const {metric, relation, value, unit, uncertainty, replicates, method, interpretation,
+         target_protein_id, partner_id, target_material, partner_material,
+         evidence, source_locator, ...context} = measurement;
   const units = {MOLAR: "M", MILLIMOLAR: "mM", MICROMOLAR: "µM",
                  NANOMOLAR: "nM", PICOMOLAR: "pM", FEMTOMOLAR: "fM"};
   const reciprocal = unit.startsWith("PER_");
   const symbol = units[unit.replace(/^PER_/, "")] + (reciprocal ? "⁻¹" : "");
   const comparator = {EQUAL: "=", APPROXIMATE: "≈", LT: "<", LE: "≤", GT: ">", GE: "≥"}[relation];
-  const error = uncertainty?.value != null ? ` ± ${uncertainty.value}` : "";
-  const statistic = error ? ` (${uncertainty.kind})` : "";
-  const result = `${metric} ${comparator} ${value}${error} ${symbol}${statistic}`;
+  let error = "", statistic = "";
+  if (uncertainty?.value != null) {
+    if (/^(SD|SE|SEM|standard deviation|standard error(?: of the mean)?)$/i.test(uncertainty.kind.trim())) {
+      error = ` ± ${uncertainty.value}`;
+      statistic = ` (${uncertainty.kind})`;
+    } else {
+      statistic = ` (${uncertainty.kind} ${uncertainty.value} ${symbol})`;
+    }
+  } else if (uncertainty) {
+    const {kind, lower, upper} = uncertainty;
+    const bounds = lower == null ? `upper ${upper}` :
+      upper == null ? `lower ${lower}` : `${lower}–${upper}`;
+    statistic = ` (${kind} ${bounds} ${symbol})`;
+  }
+  const qualifier = {APPARENT: "Apparent ", INTRINSIC: "Intrinsic "}[interpretation] || "";
+  const result = `${qualifier}${metric} ${comparator} ${value}${error} ${symbol}${statistic}`;
   const details = {...context};
   if (uncertainty) details.uncertainty = {...uncertainty, unit: symbol};
   if (replicates != null) details.replicates = replicates;
   const reference = /^https?:\/\//i.test(evidence.reference)
     ? `<a href="${escapeAttr(evidence.reference)}" target="_blank" rel="noopener">${escapeHTML(evidence.reference)}</a>`
     : curieLink(evidence.reference);
-  return `<details><summary>${escapeHTML(result)} · ${escapeHTML(method)} · ${escapeHTML(target_protein_id)} / ${escapeHTML(partner_id)}</summary>
+  return `<details><summary>${escapeHTML(result)} · ${escapeHTML(method)}<br>
+    ${escapeHTML(target_material)} / ${escapeHTML(partner_material)}</summary>
     <p>${curieLink(target_protein_id)} · ${curieLink(partner_id)}</p>
     ${structuredData(details)}
     <p>${reference} · ${escapeHTML(source_locator)}</p>
