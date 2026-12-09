@@ -97,3 +97,27 @@ fetch recipe downloads just this model from PGAP 20.0 and verifies its SHA-256.
 The corresponding PTM record is [NCBIfam:TIGR01060](../traits/function/protein_family/ncbifam/phosphopyruvate-hydratase-tigr01060.yaml).
 TIGRFAMs originated at the J. Craig Venter Institute and is maintained by NCBI
 under [CC BY-SA 4.0](https://www.ncbi.nlm.nih.gov/refseq/annotation_prok/tigrfams/).
+
+For other NCBIfam profiles, `just fetch-ncbifam-models` installs NCBI's
+423 MiB compressed archive of 18,950 individual HMMs. Its SHA-256 was measured from
+the numbered PGAP 20.0 distribution. The archived `hmm_PGAP/TIGR01060.2.HMM`
+matches the separately fetched control byte for byte. PGAP lists some Pfam
+signatures in its metadata and directs users to EBI for their model files.
+[NCBI release](https://ftp.ncbi.nlm.nih.gov/hmm/20.0/) · [Distribution notes](https://ftp.ncbi.nlm.nih.gov/hmm/README.txt)
+
+The full library also returned one hit to TIGR01060.2 at residues 3–429. To
+repeat that search without expanding the archive onto disk, run the following
+in the same Bash session.
+
+```bash
+(
+  set -euo pipefail
+  mkdir "$run_dir/ncbifam-full"
+  tar -xOzf data/raw/ncbifam/20.0/hmm_PGAP.HMM.tgz | \
+    "$hmmsearch_path" --cut_tc --cpu 0 --seed 42 --noali \
+      --domtblout "$run_dir/ncbifam-full/hits.domtblout" - "$run_dir/sfld/targets.fasta" > /dev/null
+  test "$(tail -n 1 "$run_dir/ncbifam-full/hits.domtblout")" = '# [ok]'
+  awk '$1=="UniProtKB:P06733" && $5=="TIGR01060.2" {print; hits++} END {exit hits != 1}' \
+    "$run_dir/ncbifam-full/hits.domtblout"
+)
+```

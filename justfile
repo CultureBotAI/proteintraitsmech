@@ -965,6 +965,10 @@ fetch-ncbifam:
 fetch-ncbifam-enolase-model:
     python3 scripts/fetch_source.py https://ftp.ncbi.nlm.nih.gov/hmm/20.0/hmm_PGAP.HMM/TIGR01060.2.HMM data/raw/ncbifam/20.0/TIGR01060.2.HMM --sha256 0971ed766819f2fa39f6576ef0c45a7327ae2bb25be5952e39e5ab2fc5913216
 
+# Install the full release of individually addressable PGAP profiles as a compressed archive.
+fetch-ncbifam-models:
+    python3 scripts/fetch_source.py https://ftp.ncbi.nlm.nih.gov/hmm/20.0/hmm_PGAP.HMM.tgz data/raw/ncbifam/20.0/hmm_PGAP.HMM.tgz --max-time 900 --prefix-hex 1f8b --sha256 dda5bf4a12916704374b04254e296ded647a89429d26d5bba6d16b149d7e50cc
+
 seed-ncbifam *args:
     python3 scripts/seed_ncbifam.py {{args}}
 
