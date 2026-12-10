@@ -107,6 +107,8 @@ def test_stream_and_publish_two_domains(inputs):
     )
     assert [row["trait_id"] for row in summary["matches"]] == ["Pfam:PF03952", "Pfam:PF00113"]
     assert [row["alignment_from"] for row in summary["matches"]] == [1, 13]
+    assert summary["uniprot_release"] == "2026_03"
+    assert summary["sequence_version"] == 2
     assert summary["grounding_eligible"] is False
     with pytest.raises(FileExistsError):
         control.run_control(**inputs)
@@ -116,6 +118,19 @@ def test_rejects_wrong_archive_of_correct_size(inputs):
     archive = inputs["archive"]
     archive.write_bytes(b"X" * archive.stat().st_size)
     with pytest.raises(ValueError, match="archive digest"):
+        control.run_control(**inputs)
+    assert not inputs["output_dir"].exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("uniprot_release", "2026_04"), ("sequence_version", 3)]
+)
+def test_rejects_sequence_identical_registry_substitution(inputs, field, value):
+    registry = inputs["registry"]
+    row = json.loads(registry.read_bytes())
+    row[field] = value
+    registry.write_text(canonical_json(row) + "\n")
+    with pytest.raises(ValueError, match="reviewed human ENO1"):
         control.run_control(**inputs)
     assert not inputs["output_dir"].exists()
 
@@ -164,6 +179,8 @@ def test_rejects_inconsistent_domain_footer(old, new):
     [
         (N_TERM, "expected Pfam domain missing"),
         (N_TERM + N_TERM + C_TERM, "multiple domains"),
+        (N_TERM.replace("0.1 1 1 1e-3", "0.1 2 2 1e-3") + C_TERM, "domain 1 of 1"),
+        (N_TERM + C_TERM.replace("0.1 1 1 1e-3", "0.1 1 2 1e-3"), "domain 1 of 1"),
         (N_TERM.replace("P06733", "P00000") + C_TERM, "unexpected target"),
         (table_row("PF03952.22", 12, 17) + C_TERM, "sequence order"),
     ],

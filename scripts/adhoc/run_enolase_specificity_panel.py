@@ -33,6 +33,7 @@ from validate_sfld_hmmsearch_receipt import (  # noqa: E402
     _capture_regular_file,
     _hmmer_version,
     _require_hmmer_fields,
+    _rounded_score_consistent,
     canonical_json,
     canonical_registry_fasta,
     parse_domtblout,
@@ -252,28 +253,23 @@ def verify_domain_annotation(columns, row, number):
         flag = ("[" if start == 1 else ".") + ("]" if end == length else ".")
         return [str(start), str(end), flag]
 
-    # The two output formats print the scores and E-values at the same precision.
-    if (
-        len(columns) != 16
-        or columns[1] not in {"!", "?"}
-        or columns
-        != [
-            str(number),
-            columns[1],
-            row.domain_score,
-            row.domain_bias,
-            row.conditional_evalue,
-            row.independent_evalue,
-            *endpoints(row.hmm_from, row.hmm_to, row.query_length),
-            *endpoints(row.alignment_from, row.alignment_to, row.target_length),
-            *endpoints(row.envelope_from, row.envelope_to, row.target_length),
-            row.accuracy,
-        ]
-    ):
+    # With GA and TC, reporting and inclusion use the same cutoffs.
+    if columns != [
+        str(number),
+        "!",
+        row.domain_score,
+        row.domain_bias,
+        row.conditional_evalue,
+        row.independent_evalue,
+        *endpoints(row.hmm_from, row.hmm_to, row.query_length),
+        *endpoints(row.alignment_from, row.alignment_to, row.target_length),
+        *endpoints(row.envelope_from, row.envelope_to, row.target_length),
+        row.accuracy,
+    ]:
         raise ValueError(f"domain {number} measurements disagree for {row.target_name}")
 
 
-def verify_reported_targets(main_text, targets, by_target):
+def verify_reported_targets(main_text, targets, by_target, sequence_cutoff, domain_cutoff):
     """Reconcile the three native HMMER 3.4 reports before classifying domain hits."""
     _, scores = main_text.split("\nScores for complete sequences (score includes all domains):\n")
     scores, annotations = scores.split("\nDomain annotation for each sequence:\n")
@@ -286,7 +282,7 @@ def verify_reported_targets(main_text, targets, by_target):
     ]:
         raise ValueError("incomplete HMMER sequence score table")
     score_rows = {}
-    rows = [line for line in lines[3:] if line != "------ inclusion threshold ------"]
+    rows = lines[3:]
     if rows != ["[No hits detected that satisfy reporting thresholds]"]:
         if not rows:
             raise ValueError("missing complete-sequence hit or no-hit report")
@@ -294,6 +290,8 @@ def verify_reported_targets(main_text, targets, by_target):
             fields = line.split()
             if len(fields) < 9 or fields[8] not in targets or fields[8] in score_rows:
                 raise ValueError("unexpected row in complete-sequence score table")
+            if not _rounded_score_consistent(fields[1], sequence_cutoff):
+                raise ValueError(f"sequence score below curated cutoff for {fields[8]}")
             score_rows[fields[8]] = fields
     reported = re.findall(
         r"^Domain search space[ \t]+\(domZ\):[ \t]+(\d+)[ \t]+"
@@ -345,6 +343,8 @@ def verify_reported_targets(main_text, targets, by_target):
                 raise ValueError(f"incomplete or duplicate domain in table for {target}")
             if summary[:3] != [row.full_evalue, row.full_score, row.full_bias]:
                 raise ValueError(f"full sequence scores disagree for {target}")
+            if not _rounded_score_consistent(row.domain_score, domain_cutoff):
+                raise ValueError(f"domain {number} score below curated cutoff for {target}")
             verify_domain_annotation(columns, row, number)
 
 
@@ -355,6 +355,8 @@ def validate_search_output(
     model,
     model_name,
     model_length,
+    sequence_cutoff,
+    domain_cutoff,
     targets,
     executable,
     cwd,
@@ -426,7 +428,7 @@ def validate_search_output(
         ):
             raise ValueError("unexpected model, target or sequence length in domain table")
         by_target.setdefault(row.target_name, []).append(row)
-    verify_reported_targets(main_text, targets, by_target)
+    verify_reported_targets(main_text, targets, by_target, sequence_cutoff, domain_cutoff)
     return hits
 
 
@@ -481,6 +483,8 @@ def run_model(stage, source_root, model, profile, targets, binary, version_label
         model=model,
         model_name=name,
         model_length=length,
+        sequence_cutoff=cutoff[0],
+        domain_cutoff=cutoff[1],
         targets=targets,
         executable=binary,
         cwd=cwd,

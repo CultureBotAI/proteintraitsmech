@@ -32,6 +32,8 @@ from validate_sfld_hmmsearch_receipt import (  # noqa: E402
 )
 
 PROTEIN = "UniProtKB:P06733"
+UNIPROT_RELEASE = "2026_03"
+SEQUENCE_VERSION = 2
 SEQUENCE_SHA256 = "d3863c07c0d7ffb1d5896e3c8b8065851acf5ff3f4d9bd7e2cd1601071a9e3f4"
 PFAM_BYTES = 418160514
 # https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/md5_checksums
@@ -64,6 +66,8 @@ def domain_matches(table, target_length, traits):
         if row.target_name != PROTEIN or row.target_length != target_length:
             raise ValueError("domain table contains an unexpected target")
         if row.query_accession in DOMAIN_RECORDS:
+            if (row.domain_number, row.domain_count) != (1, 1):
+                raise ValueError(f"expected domain 1 of 1 for {row.query_accession}")
             if row.query_accession in selected:
                 raise ValueError(f"multiple domains for expected model {row.query_accession}")
             selected[row.query_accession] = row
@@ -154,6 +158,8 @@ def run_control(*, archive, executable, registry, traits, output_dir):
         reference = json.loads((cohort / "protein_registry.jsonl").read_bytes())
         if (
             reference["taxon_id"] != "NCBITaxon:9606"
+            or reference["uniprot_release"] != UNIPROT_RELEASE
+            or reference.get("sequence_version") != SEQUENCE_VERSION
             or reference["sequence_sha256"] != SEQUENCE_SHA256
             or not reference["reviewed"]
         ):
@@ -201,6 +207,7 @@ def run_control(*, archive, executable, registry, traits, output_dir):
             "archive_md5": PFAM_MD5,
             "protein_id": PROTEIN,
             "uniprot_release": reference["uniprot_release"],
+            "sequence_version": reference["sequence_version"],
             "sequence_sha256": reference["sequence_sha256"],
             "sequence_length": reference["sequence_length"],
             "parent_registry_sha256": projection["parent_registry_sha256"],
