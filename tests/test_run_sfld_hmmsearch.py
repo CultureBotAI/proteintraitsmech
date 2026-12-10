@@ -17,6 +17,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 import run_sfld_hmmsearch as runner  # noqa: E402
 import validate_sfld_hmmsearch_receipt as receipt  # noqa: E402
 from adhoc import project_sequence_registry as projection_tool  # noqa: E402
+from test_validate_sfld_hmmsearch_receipt import MAIN_QUERY_BLOCKS  # noqa: E402
 
 
 def _sha(raw: bytes) -> str:
@@ -184,7 +185,7 @@ sys.stdout.write(
     + "# model-specific thresholding:     GA cutoffs\\n"
     + "# targ <seqfile> format asserted:  fasta\\n"
     + "# number of worker threads:        0\\n"
-    + "Query: Model_SFLDF00001 [M=4]\\n//\\n"
+    + {MAIN_QUERY_BLOCKS!r}
 )
 """
     path.write_text(program, encoding="utf-8")

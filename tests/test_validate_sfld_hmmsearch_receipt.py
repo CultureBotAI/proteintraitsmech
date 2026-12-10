@@ -102,6 +102,30 @@ DOMTBL_ROW = (
     "UniProtKB:P12345 - 6 Model_SFLDF00001 SFLDF00001 4 "
     "1e-10 10.5 0.0 1 1 1e-10 1e-10 9.3 0.0 1 4 1 6 1 6 0.99 -"
 )
+MAIN_QUERY_BLOCKS = """Query: Model_SFLDS00001 [M=3]
+Accession: SFLDS00001
+//
+# No hits satisfy inclusion thresholds; no alignment saved
+Query: Model_SFLDG00001 [M=3]
+Accession: SFLDG00001
+//
+# No hits satisfy inclusion thresholds; no alignment saved
+Query: Model_SFLDF00001 [M=4]
+Accession: SFLDF00001
+Scores for complete sequences (score includes all domains):
+   1e-10 10.5 0.0 1e-10 9.3 0.0 1.0 1 UniProtKB:P12345
+
+Domain annotation for each sequence (and alignments):
+>> UniProtKB:P12345
+   1 ! 9.3 0.0 1e-10 1e-10 1 4 [] 1 6 [] 1 6 [] 0.99
+
+Internal pipeline statistics summary:
+Query model(s):        1 (4 nodes)
+Target sequences:      1 (6 residues searched)
+//
+# Alignment of 1 hits satisfying inclusion thresholds saved to file.
+[ok]
+"""
 
 
 def _domtblout(directory: pathlib.Path) -> str:
@@ -155,7 +179,7 @@ def _main_output(tmp_path: pathlib.Path) -> str:
         + "# model-specific thresholding:     GA cutoffs\n"
         + "# targ <seqfile> format asserted:  fasta\n"
         + "# number of worker threads:        0\n"
-        + "Query: Model_SFLDF00001 [M=4]\n//\n"
+        + MAIN_QUERY_BLOCKS
     )
 
 
@@ -466,6 +490,31 @@ def test_main_output_cannot_contradict_domtbl_options(tmp_path, declaration, iss
     paths, expected_hashes = _make_bundle(tmp_path)
     text = _main_output(tmp_path).replace("Query:", f"{declaration}\nQuery:")
     paths.main_output.write_text(text, encoding="ascii")
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match=issue):
+        _build_and_install(paths, expected_hashes)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "issue"),
+    [
+        ("[ok]\n", "", "final"),
+        ("[ok]\n", "[ok]\n[ok]\n", "final"),
+        ("Query: Model_SFLDG00001 [M=3]\nAccession: SFLDG00001\n//\n", "", "omits queries"),
+        ("Query: Model_SFLDF00001 [M=4]", "Query: altered [M=4]", "pinned release"),
+        ("Accession: SFLDF00001", "Accession: SFLDS00001", "pinned release"),
+        ("1 (6 residues searched)", "2 (12 residues searched)", "target statistics"),
+        ("1.0 1 UniProtKB:P12345", "1.0 1 UniProtKB:Q99999", "sequence summary"),
+        (">> UniProtKB:P12345", ">> UniProtKB:Q99999", "target is missing"),
+        ("   1 ! 9.3", "   1 ! 9.2", "domain annotation"),
+        ("1 4 [] 1 6 [] 1 6 [] 0.99", "1 4 [] 2 6 .] 1 6 [] 0.99", "domain annotation"),
+        ("\n//\n# Alignment", "\n# Alignment", "incomplete query block"),
+    ],
+)
+def test_selected_native_query_and_target_must_support_the_receipt(tmp_path, old, new, issue):
+    paths, expected_hashes = _make_bundle(tmp_path)
+    main = _main_output(tmp_path)
+    assert old in main
+    paths.main_output.write_text(main.replace(old, new), encoding="ascii")
     with pytest.raises(receipt.SfldHmmsearchReceiptError, match=issue):
         _build_and_install(paths, expected_hashes)
 
