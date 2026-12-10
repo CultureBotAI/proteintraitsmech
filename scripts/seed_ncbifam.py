@@ -13,7 +13,7 @@ Input (fetch via `just fetch-ncbifam`, gitignored):
     ncbi_accession, source_identifier, label, …, family_type, …, product_name,
     gene_symbol, gene_synonyms, ec_numbers, go_terms, …
 
-Idempotent; dry-run unless --apply. Stdlib-only.
+Idempotent; dry-run unless --apply.
 """
 
 from __future__ import annotations
@@ -22,6 +22,8 @@ import argparse
 import re
 import sys
 from pathlib import Path
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from record_io import write_record  # noqa: E402
@@ -63,6 +65,23 @@ def member_terms(accession: str, source: str, source_identifier: str) -> tuple[s
     if source == "EBI-EMBL" and re.fullmatch(r"PF[0-9]{5}(?:\.[0-9]+)?", source_identifier):
         return "CC0-1.0", None
     raise ValueError(f"{accession}: unreviewed PGAP source {source!r}, identifier {source_identifier!r}")
+
+
+def existing_credits() -> dict[str, tuple[Path, str | None, str]]:
+    """Find credited records by stable identifier even if the upstream label changes."""
+    credits = {}
+    for path in OUT_DIR.glob("*/*/ncbifam/*.yaml"):
+        with path.open(encoding="utf-8") as stream:
+            record = yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        if not isinstance(record, dict):
+            raise ValueError(f"{path}: expected a trait record")
+        credit = record.get("source_attribution")
+        if credit:
+            identifier = record.get("identifier")
+            if not identifier or identifier in credits:
+                raise ValueError(f"{path}: missing or duplicate identifier for a credited record")
+            credits[identifier] = (path, record.get("license"), credit)
+    return credits
 
 
 def slugify(text: str) -> str:
@@ -150,6 +169,8 @@ def main() -> int:
     idx = {c: i for i, c in enumerate(header)}
     skipped = total = 0
     pending = []
+    seen = set()
+    credits = None
     for line in lines_in[1:]:
         cols = line.split("\t")
         if len(cols) < len(header):
@@ -166,6 +187,10 @@ def main() -> int:
         label = product or model
         if not label:
             continue
+        if acc in seen:
+            print(f"{acc}: multiple PGAP rows for the same accession", file=sys.stderr)
+            return 2
+        seen.add(acc)
         try:
             license_tag, attribution = member_terms(acc, g("source"), g("source_identifier"))
         except ValueError as exc:
@@ -186,6 +211,25 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        if credits is None:
+            try:
+                credits = existing_credits()
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                print(exc, file=sys.stderr)
+                return 2
+        prior_credit = credits.get(f"NCBIfam:{acc}")
+        if prior_credit:
+            old_path, old_license, old_attribution = prior_credit
+            # An absent new credit can keep a curator's credit under the same terms.
+            # The TIGRFAMs credit itself must remain paired with its member source.
+            compare_credit = attribution is not None or old_attribution == TIGRFAMS_ATTRIBUTION
+            if (old_path != path or old_license != license_tag
+                    or (compare_credit and old_attribution != attribution)):
+                print(f"{old_path}: incoming PGAP record {acc} conflicts with an existing "
+                      "source attribution, license, or record path; resolve manually before reseeding",
+                      file=sys.stderr)
+                return 2
+            attribution = old_attribution
         if args.apply:
             text = build_yaml(acc, label, definition, axis, category, ecs, gos, gene,
                               family_type, model, license_tag=license_tag, attribution=attribution)

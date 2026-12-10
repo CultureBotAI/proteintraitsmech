@@ -61,8 +61,6 @@ def inventory(traits: Path, members: set[str]) -> dict[str, Path]:
             if accession in paths:
                 raise ValueError(f"Duplicate primary identifier {accession} in {path}")
             paths[accession] = path
-        elif is_tigrfams_member(accession):
-            raise ValueError(f"{accession} is absent from the historical table")
     missing = members - paths.keys()
     if missing:
         raise ValueError(f"Missing canonical records for {sorted(missing)}")

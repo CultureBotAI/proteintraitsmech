@@ -18,11 +18,11 @@ def sha256(text: str) -> str:
 
 
 def checked_pin(stored: str, live: str, original: str, corrected: str, path: str) -> str:
-    """Accept the current bytes or a verified licence-only transition on retry."""
-    live_hash = sha256(live)
-    if stored != live_hash and not (live == corrected and stored == sha256(original)):
+    """A retry may find either side of the licence-only edit installed first."""
+    corrected_hash = sha256(corrected)
+    if live not in (original, corrected) or stored not in (sha256(original), corrected_hash):
         raise ValueError(f"{path}: stale record_sha256 cannot be refreshed")
-    return sha256(corrected)
+    return corrected_hash
 
 
 def verified_image(path: Path) -> layout.RegistryImage:

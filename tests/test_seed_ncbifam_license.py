@@ -82,3 +82,70 @@ def test_unreviewed_or_conflicting_terms_block_writes(seed_table, accession, sou
     ]
     assert run(rows, "--apply") == 2
     assert not output.exists()
+
+
+@pytest.mark.parametrize(("contributor", "source_id", "label", "force"), [
+    ("NCBIFAM", "", "enolase", True),
+    ("EBI-EMBL", "PF00001.1", "renamed family", True),
+    ("EBI-EMBL", "PF00001.1", "renamed family", False),
+])
+def test_changed_contributor_blocks_the_entire_reseed(seed_table, contributor, source_id, label, force, capsys):
+    output, run = seed_table
+    assert run([("NF012345.1", "", "JCVI", "enolase", "domain")], "--apply") == 0
+    record = next(output.rglob("*.yaml"))
+    before = record.read_bytes()
+    rows = [
+        ("NF000008.1", "", "NCBIFAM", "new family", "equivalog"),
+        ("NF012345.2", source_id, contributor, label, "domain"),
+    ]
+    flag = ["--force"] if force else []
+    for args in [[], ["--apply"]]:
+        assert run(rows, *flag, *args) == 2
+        error = capsys.readouterr().err
+        assert "NF012345" in error and "resolve manually" in error
+        assert list(output.rglob("*.yaml")) == [record]
+        assert record.read_bytes() == before
+
+
+def test_existing_path_without_force_skips_the_credit_check(seed_table, monkeypatch):
+    output, run = seed_table
+    assert run([("NF012345.1", "", "JCVI", "enolase", "domain")], "--apply") == 0
+    path = next(output.rglob("*.yaml"))
+    before = path.read_bytes()
+    monkeypatch.setattr(seeder, "existing_credits", lambda: pytest.fail("should skip"))
+    assert run([("NF012345.2", "", "NCBIFAM", "enolase", "domain")], "--apply") == 0
+    assert path.read_bytes() == before
+
+
+def test_forced_reseed_requires_review_before_replacing_curator_credit(seed_table):
+    output, run = seed_table
+    rows = [("NF012345.1", "", "JCVI", "enolase", "domain")]
+    assert run(rows, "--apply") == 0
+    path = next(output.rglob("*.yaml"))
+    record = yaml.safe_load(path.read_text())
+    record["source_attribution"] = "Additional source and curator credit."
+    path.write_text(yaml.safe_dump(record))
+    before = path.read_bytes()
+    assert run(rows, "--apply", "--force") == 2
+    assert path.read_bytes() == before
+
+
+def test_forced_reseed_preserves_curator_credit_when_member_terms_match(seed_table):
+    output, run = seed_table
+    rows = [("NF012345.1", "", "NCBIFAM", "family", "domain")]
+    assert run(rows, "--apply") == 0
+    path = next(output.rglob("*.yaml"))
+    with path.open("a") as stream:
+        stream.write("source_attribution: Existing curated credit.\n")
+    assert run(rows, "--apply", "--force") == 0
+    assert yaml.safe_load(path.read_text())["source_attribution"] == "Existing curated credit."
+
+
+def test_conflicting_contributors_in_one_input_are_rejected_before_writing(seed_table):
+    output, run = seed_table
+    rows = [
+        ("NF012345.1", "", "JCVI", "enolase", "domain"),
+        ("NF012345.2", "", "NCBIFAM", "enolase", "domain"),
+    ]
+    assert run(rows, "--apply", "--force") == 2
+    assert not output.exists()

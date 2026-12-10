@@ -45,6 +45,7 @@ def test_inventory_requires_matching_primary_ids_and_complete_coverage(tmp_path)
     control.write_text("identifier: NCBIfam:TIGR01060\n")
     (records / "related-tigr01060.yaml").write_text(
         "identifier: NCBIfam:NF123456\nxrefs:\n  - NCBIfam:TIGR01060\n")
+    (records / "later-model.yaml").write_text("identifier: NCBIfam:TIGR99999\n")
     assert repair.inventory(tmp_path, {"TIGR01060"}) == {"TIGR01060": control}
     with pytest.raises(ValueError, match="Missing"):
         repair.inventory(tmp_path, {"TIGR01060", "TIGR01061"})

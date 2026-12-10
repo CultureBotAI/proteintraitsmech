@@ -33,24 +33,47 @@ def coverage_case(tmp_path):
     return path, identifier, old, new, manifest
 
 
-def test_coverage_matches_original_and_can_resume_after_record_update(tmp_path, coverage_case):
+@pytest.mark.parametrize(("record_installed", "receipt_installed"), [
+    (False, False), (True, False), (False, True), (True, True),
+], ids=["initial", "records-first", "receipts-first", "complete"])
+def test_coverage_can_resume_after_either_interruption(
+    tmp_path, coverage_case, record_installed, receipt_installed
+):
     path, identifier, old, new, manifest = coverage_case
     expected = json.loads(manifest.read_text())
     expected["record_sha256"][path] = sha256(new)
-    for live in (old, new):
-        updates, coverage_count, binding_count = plan_receipts(tmp_path, {path: (identifier, live, old, new)})
+    if receipt_installed:
+        manifest.write_text(json.dumps(expected))
+    live = new if record_installed else old
+    updates, coverage_count, binding_count = plan_receipts(tmp_path, {path: (identifier, live, old, new)})
+    if receipt_installed:
+        assert (updates, coverage_count, binding_count) == ({}, 0, 0)
+    else:
         assert (coverage_count, binding_count) == (1, 0)
         assert set(updates) == {manifest}
         assert json.loads(updates[manifest]) == expected
-    manifest.write_text(updates[manifest])
-    assert plan_receipts(tmp_path, {path: (identifier, new, old, new)}) == ({}, 0, 0)
 
 
-def test_hash_cannot_rebind_unrelated_content_or_an_uninstalled_future_pin():
+@pytest.mark.parametrize(("stored", "live", "original", "corrected"), [
+    ("unrelated", "old", "old", "new"),
+    ("unrelated", "new", "old", "new"),
+    ("new", "unrelated", "old", "new"),
+    ("unrelated", "unrelated", "old", "new"),
+    ("new", "old with another edit", "old with another edit", "new with another edit"),
+])
+def test_hash_cannot_rebind_unrelated_content(stored, live, original, corrected):
     with pytest.raises(ValueError, match="stale record_sha256"):
-        checked_pin(sha256("reviewed bytes"), "new", "old", "new", "record")
-    with pytest.raises(ValueError, match="stale record_sha256"):
-        checked_pin(sha256("new"), "old", "old", "new", "record")
+        checked_pin(sha256(stored), live, original, corrected, "record")
+
+
+def test_receipts_first_retry_still_verifies_the_registry_manifest(tmp_path, coverage_case):
+    path, identifier, old, new, manifest = coverage_case
+    coverage = json.loads(manifest.read_text())
+    coverage["record_sha256"][path] = sha256(new)
+    manifest.write_text(json.dumps(coverage))
+    (tmp_path / "data/grounding/qualified_record_bindings.jsonl.d/manifest.json").write_text("{}")
+    with pytest.raises(ValueError, match="verified sharded registry"):
+        plan_receipts(tmp_path, {path: (identifier, old, old, new)})
 
 
 def test_missing_inventory_pin_is_rejected(tmp_path, coverage_case):

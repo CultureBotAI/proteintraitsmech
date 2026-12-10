@@ -49,10 +49,12 @@ next_round: protein-trait-sources-round2.md
 
 | Candidate | Why deferred |
 |---|---|
-| **NCBIfam** (ex-TIGRFAMs, ~17k prokaryotic HMMs, US-gov PD) | mechanically like PROSITE/Pfam HMM path; not yet done |
+| **NCBIfam** (ex-TIGRFAMs, ~17k prokaryotic HMMs at the time of this survey) | mechanically like PROSITE/Pfam HMM path; not yet done |
 | **CDD** (NCBI, ~68k models w/ hierarchy, ~PD) | direct NCBI FTP; not yet done |
 | **IDEAL** (~950 IDPs, CC-BY 4.0) | small, complements DisProt; not yet done |
 | **PRO** (Protein Ontology) | **poor fit** — entity ontology (families/complexes), not traits; >1 GB reasoned; endpoints flaky. Rejected as a trait source. |
+
+**December 2026 correction.** The original survey labeled the whole NCBIfam collection as public domain. License terms vary by contributor. TIGRFAMs family annotations are available under CC BY-SA 4.0. [Historical attribution notice](../docs/tigrfams-attribution.md)
 
 ## Open gaps identified (targets for Round 2)
 
