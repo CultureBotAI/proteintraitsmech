@@ -10,7 +10,8 @@ separate occurrence evidence and review.
 
 The M5 run used reviewed sequence version 2 (434 residues), UniProt release
 `2026_03`, SHA-256 `d3863c07c0d7ffb1d5896e3c8b8065851acf5ff3f4d9bd7e2cd1601071a9e3f4`.
-Each interval below is a one-based, inclusive alignment on that sequence.
+The table lists the four predefined model matches. Each interval is a
+one-based, inclusive alignment on that sequence.
 
 | Source | Model | Residues | Domain score (bits) |
 | --- | --- | ---: | ---: |
@@ -68,7 +69,8 @@ just run-pfam-enolase-control \
   --executable "$hmmsearch_path" --archive data/raw/pfam/38.2/Pfam-A.hmm.gz \
   --registry "$run_dir/cohort/protein_registry.jsonl" \
   --output-dir "$run_dir/pfam" && \
-  jq '.matches[] | {trait_id, query_accession, alignment_from, alignment_to, domain_score_bits}' \
+  jq '{matches: [.matches[] | {trait_id, query_accession, alignment_from, alignment_to, domain_score_bits}],
+       additional_domains: [.additional_domains[] | {query_accession, query_name, alignment_from, alignment_to, domain_score_bits}]}' \
     "$run_dir/pfam/summary.json"
 ```
 
@@ -77,6 +79,10 @@ The two predefined hits appear in `matches`. Other reported domains appear in
 `additional_domains`. The run retains HMMER's full main report and domain table,
 both trait-record checksums, the model archive checksum and the target FASTA.
 Coordinates are one-based and inclusive.
+
+Across all 30,134 Pfam 38.2 profiles, HMMER also reported PF13378.13
+(`MR_MLE_C`) at residues 272–371 with a domain score of 34.7 bits. This
+computational match overlaps the predefined C-terminal enolase alignment.
 
 The Pfam archive and its publisher checksum are in the
 [38.2 release directory](https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/).
