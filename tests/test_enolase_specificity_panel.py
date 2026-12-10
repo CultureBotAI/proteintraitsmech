@@ -77,13 +77,17 @@ HIT_MAIN = (
 HIT_TABLE = EMPTY_TABLE.replace("\n#\n", f"\n{HIT_ROW}\n#\n")
 
 
-def validate(main_text=EMPTY_MAIN, table_text=EMPTY_TABLE):
+def validate(
+    main_text=EMPTY_MAIN, table_text=EMPTY_TABLE, *, sequence_cutoff="40", domain_cutoff="20"
+):
     return panel.validate_search_output(
         main_text,
         table_text,
         model=panel.MODELS[ACCESSION],
         model_name="Enolase_N",
         model_length=6,
+        sequence_cutoff=sequence_cutoff,
+        domain_cutoff=domain_cutoff,
         targets={NEGATIVE: {"sequence_length": 20}},
         executable=EXECUTABLE,
         cwd=CWD,
@@ -100,9 +104,16 @@ def test_reported_sequence_with_one_domain():
     assert (hit.alignment_from, hit.alignment_to, hit.domain_score) == (2, 7, "22.0")
 
 
+@pytest.mark.parametrize("best", ["1e-06 22.0 0.0", "2e-06 21.9 0.0", "2e-06 22.0 0.1"])
+def test_single_reported_domain_must_match_its_best_domain_summary(best):
+    altered = SCORED.replace("2e-06 22.0 0.0", best)
+    with pytest.raises(ValueError, match="best-domain measurements disagree"):
+        validate(HIT_MAIN.replace(SCORED, altered), HIT_TABLE)
+
+
 def test_two_reported_domains_have_independent_alignment_and_envelope_coordinates():
     main = HIT_MAIN.replace("1.1 1 ", "1.1 2 ").replace(
-        ANNOTATION, ANNOTATION + "\n   2 ? 20.1 0.0 2e-06 3e-06 1 6 [] 11 16 .. 10 17 .. 0.96"
+        ANNOTATION, ANNOTATION + "\n   2 ! 20.1 0.0 2e-06 3e-06 1 6 [] 11 16 .. 10 17 .. 0.96"
     )
     table = HIT_TABLE.replace(
         HIT_ROW,
@@ -123,7 +134,17 @@ def test_reported_sequence_with_no_individual_domain():
         "[No individual domains that satisfy reporting thresholds (although complete target did)]"
     )
     main = HIT_MAIN.replace(f"1.1 1 {NEGATIVE}", f"1.1 0 {NEGATIVE}").replace(ANNOTATION, no_domain)
-    assert list(validate(main, EMPTY_TABLE)) == []
+    assert list(validate(main, EMPTY_TABLE, domain_cutoff="25")) == []
+    with pytest.raises(ValueError, match="sequence score below curated cutoff"):
+        validate(main, EMPTY_TABLE, sequence_cutoff="43.26", domain_cutoff="25")
+
+
+def test_curated_cutoffs_allow_rounded_display_scores():
+    assert len(validate(HIT_MAIN, HIT_TABLE, sequence_cutoff="43.24", domain_cutoff="22.04")) == 1
+    with pytest.raises(ValueError, match="sequence score below curated cutoff"):
+        validate(HIT_MAIN, HIT_TABLE, sequence_cutoff="43.26")
+    with pytest.raises(ValueError, match="domain 1 score below curated cutoff"):
+        validate(HIT_MAIN, HIT_TABLE, domain_cutoff="22.06")
 
 
 @pytest.mark.parametrize(
@@ -175,6 +196,8 @@ def test_changed_native_domain_field_is_rejected(column, replacement):
         (HIT_MAIN.replace(ANNOTATION, ""), HIT_TABLE),
         (HIT_MAIN.replace(ANNOTATION, ANNOTATION + "\n" + NO_TARGETS), HIT_TABLE),
         (HIT_MAIN.replace(SCORED, SCORED + "\n" + NO_HITS), HIT_TABLE),
+        (HIT_MAIN.replace("1 ! 22.0", "1 ? 22.0"), HIT_TABLE),
+        (HIT_MAIN.replace(SCORED, "------ inclusion threshold ------\n" + SCORED), HIT_TABLE),
     ],
     ids=[
         "lost-domain-block",
@@ -185,6 +208,8 @@ def test_changed_native_domain_field_is_rejected(column, replacement):
         "missing-annotation",
         "mixed-domain-report",
         "mixed-score-report",
+        "reported-but-not-included-domain",
+        "distinct-inclusion-threshold",
     ],
 )
 def test_contradictory_native_reports_rejected(main, table):

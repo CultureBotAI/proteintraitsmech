@@ -33,6 +33,7 @@ from validate_sfld_hmmsearch_receipt import (  # noqa: E402
     _capture_regular_file,
     _hmmer_version,
     _require_hmmer_fields,
+    _rounded_score_consistent,
     canonical_json,
     canonical_registry_fasta,
     parse_domtblout,
@@ -84,6 +85,17 @@ MODELS = {
 }
 
 SEQUENCE_PIN_FIELDS = ("uniprot_release", "sequence_version", "sequence_sha256")
+TARGET_RECEIPT_FIELDS = (
+    "protein_id",
+    "taxon_id",
+    "reviewed",
+    "sequence_length",
+    "sequence_sha256",
+    "sequence_version",
+    "uniprot_release",
+    "registry_line",
+    "registry_line_sha256",
+)
 CONTROL_FIELDS = ["protein_id", "expected", "label", "rationale", *SEQUENCE_PIN_FIELDS]
 DOMAIN_FIELDS = [
     "domain_number",
@@ -142,9 +154,15 @@ def project_targets(registry: Path, controls: dict) -> tuple[dict, dict]:
     capture = _capture_regular_file(
         registry.resolve(strict=True), label="registry", max_bytes=_MAX_BYTES["registry"]
     )
+    return project_target_rows(capture.raw, capture.path, controls)
+
+
+def project_target_rows(
+    registry_bytes: bytes, registry_path: Path, controls: dict
+) -> tuple[dict, dict]:
     targets = {}
     previous = ""
-    rows = capture.raw.splitlines(keepends=True)
+    rows = registry_bytes.splitlines(keepends=True)
     for number, raw in enumerate(rows, 1):
         row = json.loads(raw)
         if not isinstance(row, dict) or (canonical_json(row) + "\n").encode("ascii") != raw:
@@ -156,7 +174,7 @@ def project_targets(registry: Path, controls: dict) -> tuple[dict, dict]:
             raise ValueError(f"duplicate or out-of-order registry protein_id at line {number}")
         previous = pid
         if pid in controls:
-            findings = validate_protein_reference(row, path=capture.path, line=number)
+            findings = validate_protein_reference(row, path=registry_path, line=number)
             if findings:
                 raise ValueError(f"invalid registry line {number}: {findings[0].message}")
             if row["taxon_id"] != "NCBITaxon:9606" or row["reviewed"] is not True:
@@ -167,11 +185,15 @@ def project_targets(registry: Path, controls: dict) -> tuple[dict, dict]:
             targets[pid] = dict(row, registry_line=number, registry_line_sha256=sha256(raw))
     if missing := controls.keys() - targets.keys():
         raise ValueError(f"control IDs absent from registry: {sorted(missing)}")
-    return targets, {"sha256": capture.sha256, "rows": len(rows)}
+    return targets, {"sha256": sha256(registry_bytes), "rows": len(rows)}
 
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def receipt_targets(targets: dict) -> list[dict]:
+    return [{key: row[key] for key in TARGET_RECEIPT_FIELDS} for row in targets.values()]
 
 
 def extract_models(source_root: Path) -> dict:
@@ -252,28 +274,23 @@ def verify_domain_annotation(columns, row, number):
         flag = ("[" if start == 1 else ".") + ("]" if end == length else ".")
         return [str(start), str(end), flag]
 
-    # The two output formats print the scores and E-values at the same precision.
-    if (
-        len(columns) != 16
-        or columns[1] not in {"!", "?"}
-        or columns
-        != [
-            str(number),
-            columns[1],
-            row.domain_score,
-            row.domain_bias,
-            row.conditional_evalue,
-            row.independent_evalue,
-            *endpoints(row.hmm_from, row.hmm_to, row.query_length),
-            *endpoints(row.alignment_from, row.alignment_to, row.target_length),
-            *endpoints(row.envelope_from, row.envelope_to, row.target_length),
-            row.accuracy,
-        ]
-    ):
+    # With GA and TC, reporting and inclusion use the same cutoffs.
+    if columns != [
+        str(number),
+        "!",
+        row.domain_score,
+        row.domain_bias,
+        row.conditional_evalue,
+        row.independent_evalue,
+        *endpoints(row.hmm_from, row.hmm_to, row.query_length),
+        *endpoints(row.alignment_from, row.alignment_to, row.target_length),
+        *endpoints(row.envelope_from, row.envelope_to, row.target_length),
+        row.accuracy,
+    ]:
         raise ValueError(f"domain {number} measurements disagree for {row.target_name}")
 
 
-def verify_reported_targets(main_text, targets, by_target):
+def verify_reported_targets(main_text, targets, by_target, sequence_cutoff, domain_cutoff):
     """Reconcile the three native HMMER 3.4 reports before classifying domain hits."""
     _, scores = main_text.split("\nScores for complete sequences (score includes all domains):\n")
     scores, annotations = scores.split("\nDomain annotation for each sequence:\n")
@@ -286,7 +303,7 @@ def verify_reported_targets(main_text, targets, by_target):
     ]:
         raise ValueError("incomplete HMMER sequence score table")
     score_rows = {}
-    rows = [line for line in lines[3:] if line != "------ inclusion threshold ------"]
+    rows = lines[3:]
     if rows != ["[No hits detected that satisfy reporting thresholds]"]:
         if not rows:
             raise ValueError("missing complete-sequence hit or no-hit report")
@@ -294,6 +311,8 @@ def verify_reported_targets(main_text, targets, by_target):
             fields = line.split()
             if len(fields) < 9 or fields[8] not in targets or fields[8] in score_rows:
                 raise ValueError("unexpected row in complete-sequence score table")
+            if not _rounded_score_consistent(fields[1], sequence_cutoff):
+                raise ValueError(f"sequence score below curated cutoff for {fields[8]}")
             score_rows[fields[8]] = fields
     reported = re.findall(
         r"^Domain search space[ \t]+\(domZ\):[ \t]+(\d+)[ \t]+"
@@ -333,6 +352,10 @@ def verify_reported_targets(main_text, targets, by_target):
             ):
                 raise ValueError(f"missing no-domain report for {target}")
             continue
+        if len(domains) == 1:
+            only = domains[0]
+            if summary[3:6] != [only.independent_evalue, only.domain_score, only.domain_bias]:
+                raise ValueError(f"best-domain measurements disagree for {target}")
         native = [
             line.split()
             for line in block.splitlines()
@@ -345,6 +368,8 @@ def verify_reported_targets(main_text, targets, by_target):
                 raise ValueError(f"incomplete or duplicate domain in table for {target}")
             if summary[:3] != [row.full_evalue, row.full_score, row.full_bias]:
                 raise ValueError(f"full sequence scores disagree for {target}")
+            if not _rounded_score_consistent(row.domain_score, domain_cutoff):
+                raise ValueError(f"domain {number} score below curated cutoff for {target}")
             verify_domain_annotation(columns, row, number)
 
 
@@ -355,6 +380,8 @@ def validate_search_output(
     model,
     model_name,
     model_length,
+    sequence_cutoff,
+    domain_cutoff,
     targets,
     executable,
     cwd,
@@ -426,7 +453,7 @@ def validate_search_output(
         ):
             raise ValueError("unexpected model, target or sequence length in domain table")
         by_target.setdefault(row.target_name, []).append(row)
-    verify_reported_targets(main_text, targets, by_target)
+    verify_reported_targets(main_text, targets, by_target, sequence_cutoff, domain_cutoff)
     return hits
 
 
@@ -481,6 +508,8 @@ def run_model(stage, source_root, model, profile, targets, binary, version_label
         model=model,
         model_name=name,
         model_length=length,
+        sequence_cutoff=cutoff[0],
+        domain_cutoff=cutoff[1],
         targets=targets,
         executable=binary,
         cwd=cwd,
@@ -560,24 +589,7 @@ def run_panel(*, controls, registry, source_root, output, protein_ids, executabl
             "grounding_eligible": False,
             "controls": {"file_sha256": sha256(control_raw), "selected": list(selected.values())},
             "registry": registry_meta,
-            "targets": [
-                {
-                    key: row[key]
-                    for key in (
-                        "protein_id",
-                        "taxon_id",
-                        "reviewed",
-                        "sequence_length",
-                        "sequence_sha256",
-                        "sequence_version",
-                        "uniprot_release",
-                        "registry_line",
-                        "registry_line_sha256",
-                    )
-                    if key in row
-                }
-                for row in targets.values()
-            ],
+            "targets": receipt_targets(targets),
             "fasta_sha256": sha256(fasta),
             "models": measurements,
             "results_sha256": sha256(results.read_bytes()),

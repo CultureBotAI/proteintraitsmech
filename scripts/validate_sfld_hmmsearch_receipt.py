@@ -701,6 +701,135 @@ def _require_main_execution_header(
         raise SfldHmmsearchReceiptError("hmmsearch main output contradicts the fixed random seed")
 
 
+_PIPELINE_STATISTICS = re.compile(
+    r"-+\n"
+    r"Query model\(s\):[ \t]+(\d+)[ \t]+\((\d+) nodes\)\n"
+    r"Target sequences:[ \t]+(\d+)[ \t]+\((\d+) residues searched\)\n"
+    r"Passed MSV filter:[ \t]+[^\n]+\n"
+    r"Passed bias filter:[ \t]+[^\n]+\n"
+    r"Passed Vit filter:[ \t]+[^\n]+\n"
+    r"Passed Fwd filter:[ \t]+[^\n]+\n"
+    r"Initial search space \(Z\):[ \t]+(\d+)[ \t]+\[actual number of targets\]\n"
+    r"Domain search space[ \t]+\(domZ\):[ \t]+(\d+)[ \t]+\[number of targets reported over threshold\]\n"
+    r"# CPU time: [^\n]+\n# Mc/sec: [^\n]+"
+)
+
+
+def _query_report_sections(
+    body: str, accession: str, length: str, target_count: int, residues: int
+):
+    """Require the completed native sections and census for each search, including misses."""
+    headings = (
+        "\nScores for complete sequences (score includes all domains):\n",
+        "\nDomain annotation for each sequence (and alignments):\n",
+        "\nInternal pipeline statistics summary:\n",
+    )
+    sections = []
+    for heading in headings:
+        if body.count(heading) != 1:
+            raise SfldHmmsearchReceiptError(f"missing or repeated query section for {accession}")
+        before, _, body = body.partition(heading)
+        sections.append(before)
+    _, scores, domains = sections
+    census = _PIPELINE_STATISTICS.fullmatch(body)
+    if census is None:
+        raise SfldHmmsearchReceiptError(f"incomplete pipeline statistics for {accession}")
+    if census.group(1, 2) != ("1", length):
+        raise SfldHmmsearchReceiptError(f"query model statistics differ for {accession}")
+    if census.group(3, 4, 5) != (str(target_count), str(residues), str(target_count)):
+        raise SfldHmmsearchReceiptError(
+            f"query target statistics disagree with registry for {accession}"
+        )
+    reported = re.findall(r"^>>[ \t]+(\S+)", domains, re.M)
+    if census[6] != str(len(reported)) or len(set(reported)) != len(reported):
+        raise SfldHmmsearchReceiptError(
+            f"reported targets disagree with domain search space for {accession}"
+        )
+    if not reported and (
+        "[No hits detected that satisfy reporting thresholds]" not in scores
+        or domains.strip() != "[No targets detected that satisfy reporting thresholds]"
+    ):
+        raise SfldHmmsearchReceiptError(f"incomplete no-hit report for {accession}")
+    return scores, domains
+
+
+def _require_selected_main_report(
+    text: str, row: DomtblRow, release: SfldRelease, registry_rows: list[dict[str, Any]]
+) -> None:
+    """Reconcile the completed query inventory and the selected native hit with domtblout."""
+    if not text.endswith("\n[ok]\n") or len(re.findall(r"^\[ok\]$", text, re.M)) != 1:
+        raise SfldHmmsearchReceiptError("main report requires exactly one final [ok] marker")
+    seen = set()
+    scores = domains = ""
+    target_count = len(registry_rows)
+    residues = sum(target["sequence_length"] for target in registry_rows)
+    for block in text.removesuffix("[ok]\n").split("\nQuery:")[1:]:
+        header = re.match(
+            r"[ \t]+(\S+)[ \t]+\[M=(\d+)\][ \t]*\nAccession:[ \t]+(\S+)[ \t]*\n", block
+        )
+        body, complete, tail = block.partition("\n//\n")
+        if header is None or not complete or len(tail.splitlines()) != 1:
+            raise SfldHmmsearchReceiptError("incomplete query block in main report")
+        name, length, accession = header.groups()
+        model = release.models.get(accession)
+        if (
+            model is None
+            or accession in seen
+            or (name, length) != (model.name, str(model.model_length))
+        ):
+            raise SfldHmmsearchReceiptError("main report query differs from the pinned release")
+        seen.add(accession)
+        query_scores, query_domains = _query_report_sections(
+            body, accession, length, target_count, residues
+        )
+        if accession == row.query_accession:
+            scores, domains = query_scores, query_domains
+    if seen != release.models.keys():
+        raise SfldHmmsearchReceiptError("main report omits queries from the pinned release")
+
+    summaries = [
+        fields
+        for line in scores.splitlines()
+        if len(fields := line.split()) >= 9 and fields[8] == row.target_name
+    ]
+    if (
+        len(summaries) != 1
+        or summaries[0][:3] != [row.full_evalue, row.full_score, row.full_bias]
+        or summaries[0][7] != str(row.domain_count)
+    ):
+        raise SfldHmmsearchReceiptError("selected target sequence summary disagrees with domtblout")
+    _, *blocks = re.split(r"^>>[ \t]+(\S+)[^\n]*\n", domains, flags=re.M)
+    target_blocks = [
+        body for target, body in zip(blocks[::2], blocks[1::2]) if target == row.target_name
+    ]
+    if len(target_blocks) != 1:
+        raise SfldHmmsearchReceiptError("selected target is missing or repeated in the main report")
+    annotations = target_blocks[0].partition("\n  Alignments for each domain:")[0]
+    selected_rows = [
+        fields
+        for line in annotations.splitlines()
+        if (fields := line.split()) and fields[0] == str(row.domain_number)
+    ]
+    fields = selected_rows[0] if len(selected_rows) == 1 else []
+    if (
+        len(fields) != 16
+        or fields[1:8]
+        != [
+            "!",
+            row.domain_score,
+            row.domain_bias,
+            row.conditional_evalue,
+            row.independent_evalue,
+            str(row.hmm_from),
+            str(row.hmm_to),
+        ]
+        or fields[9:11] != [str(row.alignment_from), str(row.alignment_to)]
+        or fields[12:14] != [str(row.envelope_from), str(row.envelope_to)]
+        or fields[15] != row.accuracy
+    ):
+        raise SfldHmmsearchReceiptError("selected domain annotation disagrees with domtblout")
+
+
 def _require_domtbl_execution_footer(text: str, captures: Mapping[str, ArtifactCapture]) -> str:
     """Check the effective option state that HMMER 3.4 writes with its search results."""
     # Easel's esl_opt_SpoofCmdline emits options in declaration order, followed
@@ -721,12 +850,20 @@ def _require_domtbl_execution_footer(text: str, captures: Mapping[str, ArtifactC
         ),
         "Current dir": str(captures["main_output"].path.parent),
     }
-    _require_hmmer_fields(text, expected, label="domtblout")
-    version_line = _hmmer_field(text, "Version", label="domtblout")
+    body, separator, footer = text.rpartition("\n#\n")
+    if not separator or any(not line.startswith("#") for line in footer.splitlines()):
+        raise SfldHmmsearchReceiptError("domtblout requires a terminal comment-only footer")
+    footer_names = "|".join(re.escape(name) for name in (*expected, "Version", "Date"))
+    if re.search(rf"^# (?:{footer_names}):", body, re.MULTILINE):
+        raise SfldHmmsearchReceiptError(
+            "domtblout contains a footer declaration before the trailer"
+        )
+    _require_hmmer_fields(footer, expected, label="domtblout")
+    version_line = _hmmer_field(footer, "Version", label="domtblout")
     version = re.fullmatch(r"(\S+) \([^()\n]+\)", version_line)
     if version is None:
         raise SfldHmmsearchReceiptError("domtblout has a malformed Version declaration")
-    if not _hmmer_field(text, "Date", label="domtblout"):
+    if not _hmmer_field(footer, "Date", label="domtblout"):
         raise SfldHmmsearchReceiptError("domtblout has an empty Date declaration")
     if len(re.findall(r"^# \[ok\]$", text, re.MULTILINE)) != 1 or not text.endswith("# [ok]\n"):
         raise SfldHmmsearchReceiptError("domtblout requires exactly one final completion marker")
@@ -895,6 +1032,7 @@ def _validate_selected_domain(
     captures: Mapping[str, ArtifactCapture],
     registry_rows: list[dict[str, Any]],
     release: SfldRelease,
+    main_output: str,
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
     domtbl_text = _exact_lf_text(captures["domtblout"].raw, label="domtblout")
     domtbl_version = _require_domtbl_execution_footer(domtbl_text, captures)
@@ -957,6 +1095,7 @@ def _validate_selected_domain(
             "selected Stockholm residues do not equal the registry alignment-coordinate substring"
         )
     site_evaluation = evaluate_sfld_alignment(release, row.query_accession, alignment)
+    _require_selected_main_report(main_output, row, release, registry_rows)
 
     score_evaluation = {
         "cut_ga_command_selected_row": True,
@@ -1091,6 +1230,7 @@ def _build_expected_receipt(
         captures=captures,
         registry_rows=registry_rows,
         release=release,
+        main_output=main_output,
     )
     if domtbl_version != version:
         raise SfldHmmsearchReceiptError(

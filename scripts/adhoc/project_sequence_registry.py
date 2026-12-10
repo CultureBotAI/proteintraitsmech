@@ -24,7 +24,9 @@ from validate_sfld_hmmsearch_receipt import (  # noqa: E402
 from validate_uniprot_grounding import UNIPROT_RE, validate_protein_reference  # noqa: E402
 
 
-def project_registry(registry: Path, protein_id: str, output_dir: Path) -> dict:
+def project_registry(
+    registry: Path, protein_id: str, output_dir: Path, *, expected_row_sha256: str | None = None
+) -> dict:
     """Install a one-protein cohort tied to a stable capture of the parent registry."""
     if not UNIPROT_RE.fullmatch(protein_id):
         raise ValueError(f"expected an exact UniProtKB identifier, got {protein_id!r}")
@@ -48,12 +50,15 @@ def project_registry(registry: Path, protein_id: str, output_dir: Path) -> dict:
     if selected is None:
         raise ValueError(f"protein absent from registry: {protein_id}")
     line_number, selected_bytes, reference = selected
+    projected_sha = hashlib.sha256(selected_bytes).hexdigest()
+    if expected_row_sha256 is not None and projected_sha != expected_row_sha256:
+        raise ValueError(f"registry row for {protein_id} differs from its expected SHA-256")
     manifest = {
         "schema_version": 1,
         "parent_registry_sha256": capture.sha256,
         "parent_registry_rows": number,
         "parent_line_number": line_number,
-        "projected_registry_sha256": hashlib.sha256(selected_bytes).hexdigest(),
+        "projected_registry_sha256": projected_sha,
         "protein_id": protein_id,
         "sequence_sha256": reference["sequence_sha256"],
         "uniprot_release": reference["uniprot_release"],
@@ -78,10 +83,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
     parser.add_argument("--protein-id", required=True)
+    parser.add_argument(
+        "--expected-row-sha256", help="Pin the complete original JSONL row, including LF"
+    )
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        manifest = project_registry(args.registry, args.protein_id, args.output_dir)
+        manifest = project_registry(
+            args.registry,
+            args.protein_id,
+            args.output_dir,
+            expected_row_sha256=args.expected_row_sha256,
+        )
     except (OSError, ValueError) as error:
         parser.exit(1, f"registry projection failed: {error}\n")
     print(canonical_json(manifest))
