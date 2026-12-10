@@ -182,6 +182,25 @@ def test_agreement_with_changed_io_paths_timing_and_true_empty_hits(pair):
     assert verifier.verify(*pair) == 1
 
 
+def test_stream_with_dedicated_descriptor_authenticates_its_diagnostics(pair):
+    _, stream = pair
+    receipt_path = stream / "stream-receipt.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    receipt["schema_version"] = 2
+    for model in receipt["models"]:
+        directory = stream / model["accession"]
+        model["arguments"][2] = "/dev/fd/8"
+        for name, key in (("main.out", "main_sha256"), ("hits.domtblout", "domtblout_sha256")):
+            path = directory / name
+            model[key] = save(path, path.read_bytes().replace(b"/dev/stderr", b"/dev/fd/8"))
+        model["stderr_sha256"] = save(directory / "stderr.log", b"diagnostic\n")
+    receipt_path.write_text(json.dumps(receipt))
+    assert verifier.verify(*pair) == 1
+    (stream / ACCESSION / "stderr.log").write_bytes(b"")
+    with pytest.raises(ValueError, match="stderr.log"):
+        verifier.verify(*pair)
+
+
 @pytest.mark.parametrize(
     ("name", "before", "after"),
     [

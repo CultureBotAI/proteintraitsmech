@@ -1,6 +1,7 @@
 """Check how the diskless worker binds each HMMER cwd to its remote profile root (#1463)."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -48,7 +49,12 @@ def replay(tmp_path, monkeypatch):
             response = stream.measure(json.loads(input))
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(response).encode())
         calls.append(kwargs["cwd"])
-        return subprocess.CompletedProcess(argv, 0, stdout=b"//\n[ok]\n", stderr=b"#\n# [ok]\n")
+        (descriptor,) = kwargs["pass_fds"]
+        assert argv[2] == f"/dev/fd/{descriptor}"
+        os.write(descriptor, b"# native table\n# [ok]\n")
+        return subprocess.CompletedProcess(
+            argv, 0, stdout=b"//\n[ok]\n", stderr=b"diagnostic on stderr\n"
+        )
 
     monkeypatch.setattr(subprocess, "run", run)
     args = SimpleNamespace(
@@ -92,3 +98,15 @@ def test_receipt_records_the_executable_used_for_each_search(replay):
     receipt = json.loads((args.output / "stream-receipt.json").read_bytes())
     assert receipt["executable"] == str(binary)
     assert all(model["arguments"][0] == receipt["executable"] for model in receipt["models"])
+
+
+def test_successful_diagnostic_is_retained_apart_from_native_outputs(replay):
+    args, _ = replay
+    stream.replay(args)
+    receipt = json.loads((args.output / "stream-receipt.json").read_bytes())
+    assert receipt["schema_version"] == 2
+    for model in receipt["models"]:
+        dest = args.output / model["accession"]
+        assert (dest / "hits.domtblout").read_bytes() == b"# native table\n# [ok]\n"
+        assert (dest / "stderr.log").read_bytes() == b"diagnostic on stderr\n"
+        assert model["stderr_sha256"] == stream.sha((dest / "stderr.log").read_bytes())

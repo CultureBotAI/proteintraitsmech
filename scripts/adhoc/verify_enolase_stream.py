@@ -62,7 +62,7 @@ def scientific_main(text, target, table):
 
 def compare_native(local_main, local_table, remote_main, remote_table, argv, cwd):
     if scientific_main(local_main, "../targets.fasta", "hits.domtblout") != scientific_main(
-        remote_main, "-", "/dev/stderr"
+        remote_main, "-", argv[2]
     ):
         raise ValueError("native HMMER main reports differ")
     local_body, _, _ = local_table.rpartition("\n#\n")
@@ -146,8 +146,12 @@ def verify(
 ):
     remote = json.loads((remote_run / "stream-receipt.json").read_bytes())
     local = json.loads(checked_bytes(local_run / "receipt.json", remote["local_receipt_sha256"]))
-    if any(
-        type(r["schema_version"]) is not int or r["schema_version"] != 1 for r in (local, remote)
+    version = remote["schema_version"]
+    if (
+        type(version) is not int
+        or version not in (1, 2)
+        or type(local["schema_version"]) is not int
+        or local["schema_version"] != 1
     ):
         raise ValueError("unsupported receipt version")
     if (
@@ -225,10 +229,24 @@ def verify(
             cwd=reference["cwd"],
             version_label=VERSION,
         )
+        table_path = "/dev/stderr"
+        if version == 2:
+            recorded = capture["arguments"]
+            if (
+                not isinstance(recorded, list)
+                or len(recorded) < 3
+                or not isinstance(recorded[2], str)
+            ):
+                raise ValueError(f"missing streamed domain-table argument for {acc}")
+            table_path = recorded[2]
+            descriptor = re.fullmatch(r"/dev/fd/([1-9][0-9]*)", table_path)
+            if descriptor is None or int(descriptor[1]) < 3:
+                raise ValueError(f"expected a separate domain-table descriptor for {acc}")
+            checked_bytes(remote_run / acc / "stderr.log", capture["stderr_sha256"])
         argv = [
             executable,
             "--domtblout",
-            "/dev/stderr",
+            table_path,
             "--noali",
             f"--cut_{model['threshold'].lower()}",
             "--seed",

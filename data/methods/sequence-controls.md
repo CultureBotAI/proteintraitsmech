@@ -30,14 +30,16 @@ from that archive. It needs neither an expanded file nor a pressed database.
 ## SFLD family and site check
 
 Run the following commands in Bash. Start a fresh directory for each control.
-The projection preserves the selected registry row and records its location and
-the checksum of the parent registry, which can contain multiple UniProt releases.
+The three controls use the same ENO1 projection. The pinned row checksum covers
+the canonical JSONL bytes, including the UniProt release, sequence version and
+sequence. The projection also records the parent registry checksum and row number.
 
 ```bash
 set -euo pipefail
 mkdir -p reports
 run_dir=$(mktemp -d reports/enolase-control-XXXXXXXX)
-just project-sequence-registry --protein-id UniProtKB:P06733 --output-dir "$run_dir/cohort"
+just project-sequence-registry --protein-id UniProtKB:P06733 --output-dir "$run_dir/cohort" \
+  --expected-row-sha256 28220d4af651973b091f7116224622d3468ad425c63b442b50f40acb2b30ef15
 
 hmmsearch_path=$(realpath "$(command -v hmmsearch)")
 "$hmmsearch_path" -h | sed -n '1,3p'
@@ -49,27 +51,32 @@ options=(
 )
 just run-sfld-hmmsearch "${options[@]}" > "$run_dir/plan.json"
 just run-sfld-hmmsearch "${options[@]}" --execution-plan "$run_dir/plan.json" --apply
-just verify-sfld-hmmsearch "$run_dir/sfld"
+just verify-sfld-hmmsearch "$run_dir/sfld" | tee "$run_dir/sfld-verification.json" | \
+  jq -e -f scripts/adhoc/require_eno1_site_match.jq
 ```
 
 The saved plan binds the executable, archive files, target sequence and output
 directory. The run searches all SFLD profiles against the one selected sequence.
 The verifier checks the installed `selected-domain.receipt.json` against the raw
 outputs. Keep the SFLD run directory at its original path for replay.
+The positive control requires a verified correlated-site match for P06733 with SFLDF00002.
 
 ## Pfam domain check
 
 ```bash
 just run-pfam-enolase-control \
   --executable "$hmmsearch_path" --archive data/raw/pfam/38.2/Pfam-A.hmm.gz \
+  --registry "$run_dir/cohort/protein_registry.jsonl" \
   --output-dir "$run_dir/pfam" && \
   jq '.matches[] | {trait_id, query_accession, alignment_from, alignment_to, domain_score_bits}' \
     "$run_dir/pfam/summary.json"
 ```
 
 The control requires one hit to PF03952.22 followed by one hit to PF00113.29.
-It retains the complete domain table, both trait-record checksums, the model
-archive checksum and the target FASTA. Coordinates are one-based and inclusive.
+The two predefined hits appear in `matches`. Other reported domains appear in
+`additional_domains`. The run retains HMMER's full main report and domain table,
+both trait-record checksums, the model archive checksum and the target FASTA.
+Coordinates are one-based and inclusive.
 
 The Pfam archive and its publisher checksum are in the
 [38.2 release directory](https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/).
@@ -80,18 +87,12 @@ Use the same verified FASTA to search TIGR01060.2 at its trusted cutoff. The
 fetch recipe downloads just this model from PGAP 20.0 and verifies its SHA-256.
 
 ```bash
-(
-  set -euo pipefail
-  just fetch-ncbifam-enolase-model
-  mkdir "$run_dir/ncbifam"
-  "$hmmsearch_path" --cut_tc --cpu 0 --seed 42 \
-    --domtblout "$run_dir/ncbifam/hits.domtblout" \
-    data/raw/ncbifam/20.0/TIGR01060.2.HMM "$run_dir/sfld/targets.fasta" \
-    > "$run_dir/ncbifam/hmmsearch.stdout"
-  test "$(tail -n 1 "$run_dir/ncbifam/hits.domtblout")" = '# [ok]'
-  awk '$1=="UniProtKB:P06733" && $5=="TIGR01060.2" {print; hits++} END {exit hits != 1}' \
-    "$run_dir/ncbifam/hits.domtblout"
-)
+set -euo pipefail
+just fetch-ncbifam-enolase-model
+pgap_args=(--executable "$hmmsearch_path" --fasta "$run_dir/sfld/targets.fasta")
+uv run python scripts/adhoc/run_pgap_enolase_control.py "${pgap_args[@]}" --mode single \
+  --source data/raw/ncbifam/20.0/TIGR01060.2.HMM --output "$run_dir/ncbifam"
+test "$(cat "$run_dir/ncbifam/query-accessions.txt")" = "TIGR01060.2"
 ```
 
 The corresponding PTM record is [NCBIfam:TIGR01060](../traits/function/protein_family/ncbifam/phosphopyruvate-hydratase-tigr01060.yaml).
@@ -106,20 +107,16 @@ signatures in its metadata and directs users to EBI for their model files.
 [NCBI release](https://ftp.ncbi.nlm.nih.gov/hmm/20.0/) · [Distribution notes](https://ftp.ncbi.nlm.nih.gov/hmm/README.txt)
 
 The full library also returned one hit to TIGR01060.2 at residues 3–429. To
-repeat that search without expanding the archive onto disk, run the following
-in the same Bash session.
+repeat it in the same Bash session, use the verified single-model canary above
+first. The launcher checks the installed archive checksum, streams its HMMs
+and saves each completed native query accession in `query-accessions.txt`.
+It requires 18,950 distinct queries and the expected ENO1 domain before writing
+the full-run summary.
 
 ```bash
-(
-  set -euo pipefail
-  mkdir "$run_dir/ncbifam-full"
-  tar -xOzf data/raw/ncbifam/20.0/hmm_PGAP.HMM.tgz | \
-    "$hmmsearch_path" --cut_tc --cpu 0 --seed 42 --noali \
-      --domtblout "$run_dir/ncbifam-full/hits.domtblout" - "$run_dir/sfld/targets.fasta" > /dev/null
-  test "$(tail -n 1 "$run_dir/ncbifam-full/hits.domtblout")" = '# [ok]'
-  awk '$1=="UniProtKB:P06733" && $5=="TIGR01060.2" {print; hits++} END {exit hits != 1}' \
-    "$run_dir/ncbifam-full/hits.domtblout"
-)
+just fetch-ncbifam-models
+uv run python scripts/adhoc/run_pgap_enolase_control.py "${pgap_args[@]}" --mode full \
+  --source data/raw/ncbifam/20.0/hmm_PGAP.HMM.tgz --output "$run_dir/ncbifam-full"
 ```
 
 ## Three-protein enolase control panel
@@ -242,8 +239,7 @@ run_dir=$(mktemp -d reports/enolase-control-XXXXXXXX)
 awk 'FNR == 1 && NR != 1 { next } { print }' \
   data/methods/enolase-specificity-controls.tsv data/methods/enolase-family-additional-controls.tsv \
   > "$run_dir/controls.tsv"
-LC_ALL=C sort -m data/grounding/protein_registry.jsonl \
-  data/methods/enolase-eno2-reference/protein_registry.jsonl > "$run_dir/registry.jsonl"
+python3 scripts/adhoc/merge_enolase_control_registry.py > "$run_dir/registry.jsonl"
 args=(--controls "$run_dir/controls.tsv" --registry "$run_dir/registry.jsonl"
       --source-root "${model_root:-.}" --hmmsearch "${hmmsearch_path:-$(command -v hmmsearch)}")
 just run-enolase-specificity-panel "${args[@]}" --protein-id UniProtKB:P09104 --output "$run_dir/canary"
@@ -262,6 +258,9 @@ installed HMMER binary, the four extracted models and the FASTA against that
 run, then returned both native outputs for each profile. For each cohort,
 the sequence scores, domain measurements and search statistics agreed across
 machines. Both raw output bundles were retained on the machine starting the replay.
+New stream receipts keep each model's native main report, domain table and
+standard-error log in separate files. The verifier also accepts the original
+version 1 captures.
 
 To provision a fresh host, run the block below in the same Bash session. It
 checks the four model files against the local canary receipt, copies them into

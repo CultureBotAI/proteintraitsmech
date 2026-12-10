@@ -7,6 +7,7 @@ All native output and checksums are saved in a new local directory (#1453, 2026-
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -32,6 +33,31 @@ def measured_hash(raw, expected, label):
     return digest
 
 
+def search(binary, cwd, cutoff, fasta):
+    """Drain the domain table independently of the process's stdout and stderr."""
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as reader, ThreadPoolExecutor(max_workers=1) as pool:
+        with os.fdopen(write_fd, "wb") as writer:
+            table = pool.submit(reader.read)
+            arguments = [
+                str(binary),
+                "--domtblout",
+                f"/dev/fd/{writer.fileno()}",
+                "--noali",
+                f"--cut_{cutoff.lower()}",
+                "--seed",
+                "42",
+                "--cpu",
+                "0",
+                "model.hmm",
+                "-",
+            ]
+            process = subprocess.run(
+                arguments, cwd=cwd, input=fasta, capture_output=True, pass_fds=(writer.fileno(),)
+            )
+        return arguments, process, table.result()
+
+
 def measure(request):
     """Remote worker. Read fixed files and pass the target FASTA directly to HMMER."""
     binary = Path(request["executable"])
@@ -45,37 +71,22 @@ def measure(request):
     if set(request["model_hashes"]) != CUTOFFS.keys():
         raise ValueError("expected exactly four enolase models")
     models = []
-    for accession, cutoff in CUTOFFS.items():
+    for accession in CUTOFFS:
         cwd = profiles / accession
         if cwd.resolve(strict=True) != cwd:
             raise ValueError(f"remote model directory must resolve to {cwd}")
         model_sha = measured_hash(
             (cwd / "model.hmm").read_bytes(), request["model_hashes"][accession], accession
         )
-        arguments = [
-            str(binary),
-            "--domtblout",
-            "/dev/stderr",
-            "--noali",
-            f"--cut_{cutoff.lower()}",
-            "--seed",
-            "42",
-            "--cpu",
-            "0",
-            "model.hmm",
-            "-",
-        ]
-        models.append(
-            dict(accession=accession, cwd=str(cwd), arguments=arguments, model_sha256=model_sha)
-        )
+        models.append(dict(accession=accession, cwd=str(cwd), model_sha256=model_sha))
 
     for model in models:
-        run = subprocess.run(model["arguments"], cwd=model["cwd"], input=fasta, capture_output=True)
+        arguments, run, table = search(binary, model["cwd"], CUTOFFS[model["accession"]], fasta)
         if run.returncode:
             raise ValueError(
                 f"{model['accession']} hmmsearch failed: {run.stderr.decode(errors='replace')}"
             )
-        if not run.stdout.endswith(b"//\n[ok]\n") or not run.stderr.endswith(b"\n# [ok]\n"):
+        if not run.stdout.endswith(b"//\n[ok]\n") or not table.endswith(b"\n# [ok]\n"):
             raise ValueError(f"{model['accession']} has incomplete native HMMER output")
         measured_hash(
             (Path(model["cwd"]) / "model.hmm").read_bytes(),
@@ -83,10 +94,13 @@ def measure(request):
             model["accession"],
         )
         model.update(
+            arguments=arguments,
             main=run.stdout.decode("ascii"),
-            table=run.stderr.decode("ascii"),
+            table=table.decode("ascii"),
+            stderr_b64=base64.b64encode(run.stderr).decode("ascii"),
             main_sha256=sha(run.stdout),
-            domtblout_sha256=sha(run.stderr),
+            domtblout_sha256=sha(table),
+            stderr_sha256=sha(run.stderr),
         )
     measured_hash(binary.read_bytes(), digest, "M5 hmmsearch after search")
     return {
@@ -166,8 +180,11 @@ def replay(args):
                 data = model.pop(key).encode("ascii")
                 measured_hash(data, model[field], f"{acc}/{name}")
                 (dest / name).write_bytes(data)
+            diagnostics = base64.b64decode(model.pop("stderr_b64"), validate=True)
+            measured_hash(diagnostics, model["stderr_sha256"], f"{acc}/stderr.log")
+            (dest / "stderr.log").write_bytes(diagnostics)
         result.update(
-            schema_version=1,
+            schema_version=2,
             host=args.host,
             local_receipt_sha256=sha(raw),
         )
