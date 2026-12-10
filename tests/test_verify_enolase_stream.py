@@ -54,6 +54,15 @@ def pair(tmp_path, monkeypatch):
     fixture_pins = {}
     monkeypatch.setattr(verifier, "PROFILE_SHA256", fixture_pins)
     target = {k: control[k] for k in ("protein_id", *verifier.panel.SEQUENCE_PIN_FIELDS)}
+    target.update(reviewed=True, taxon_id="NCBITaxon:9606", sequence_length=len(sequence))
+    row = dict(target, sequence=sequence, protein_label="PGK1", taxon_label="Homo sapiens")
+    registry = tmp_path / "independent-registry.jsonl"
+    registry.write_text(verifier.panel.canonical_json(row) + "\n")
+    monkeypatch.setattr(verifier, "REGISTRY", registry)
+    full_registry = registry.read_bytes() + verifier.REFERENCE.read_bytes()
+    target.update(
+        registry_line=1, registry_line_sha256=hashlib.sha256(registry.read_bytes()).hexdigest()
+    )
     receipt = {
         "schema_version": 1,
         "method": "HMMER hmmsearch",
@@ -62,7 +71,8 @@ def pair(tmp_path, monkeypatch):
         "grounding_eligible": False,
         "coordinate_system": "1-based inclusive",
         "hmmsearch_sha256": verifier.M5_BINARY_SHA,
-        "targets": [dict(target, reviewed=True, taxon_id="NCBITaxon:9606", sequence_length=20)],
+        "targets": [target],
+        "registry": {"rows": 2, "sha256": hashlib.sha256(full_registry).hexdigest()},
         "controls": {
             "file_sha256": save(local / "controls.tsv", raw_manifest.encode()),
             "selected": [control],
@@ -285,6 +295,29 @@ def test_full_registered_cohort_cannot_be_replaced_by_a_canary(pair):
     manifest = verifier.METHODS / "enolase-specificity-controls.tsv"
     with pytest.raises(ValueError, match="requested control cohort"):
         verifier.verify(*pair, expected_manifests=[manifest])
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        ("registry", "rows", 1),
+        ("registry", "sha256", "0" * 64),
+        ("target", "registry_line", True),
+        ("target", "registry_line", 5),
+        ("target", "registry_line_sha256", "0" * 64),
+    ],
+)
+def test_rehashed_registry_provenance_is_checked_against_source(pair, section, field, value):
+    receipt = local_receipt(pair)
+    metadata = receipt["registry"] if section == "registry" else receipt["targets"][0]
+    metadata[field] = value
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+def test_explicit_independent_registry_matches_default_projection(pair, tmp_path):
+    registry = tmp_path / "combined.jsonl"
+    registry.write_bytes(verifier.REGISTRY.read_bytes() + verifier.REFERENCE.read_bytes())
+    assert verifier.verify(*pair, expected_registry=registry) == 1
 
 
 @pytest.mark.parametrize(

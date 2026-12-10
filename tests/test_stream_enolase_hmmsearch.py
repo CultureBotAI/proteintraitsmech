@@ -82,3 +82,13 @@ def test_redirected_model_directory_stops_before_any_search(replay, tmp_path):
         stream.replay(args)
     assert calls == []
     assert not args.output.exists()
+
+
+def test_receipt_records_the_executable_used_for_each_search(replay):
+    args, _ = replay
+    binary = Path(args.executable)
+    args.executable = f"{binary.parent}/./{binary.name}"
+    stream.replay(args)
+    receipt = json.loads((args.output / "stream-receipt.json").read_bytes())
+    assert receipt["executable"] == str(binary)
+    assert all(model["arguments"][0] == receipt["executable"] for model in receipt["models"])

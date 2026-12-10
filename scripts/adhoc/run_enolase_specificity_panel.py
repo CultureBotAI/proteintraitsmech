@@ -85,6 +85,17 @@ MODELS = {
 }
 
 SEQUENCE_PIN_FIELDS = ("uniprot_release", "sequence_version", "sequence_sha256")
+TARGET_RECEIPT_FIELDS = (
+    "protein_id",
+    "taxon_id",
+    "reviewed",
+    "sequence_length",
+    "sequence_sha256",
+    "sequence_version",
+    "uniprot_release",
+    "registry_line",
+    "registry_line_sha256",
+)
 CONTROL_FIELDS = ["protein_id", "expected", "label", "rationale", *SEQUENCE_PIN_FIELDS]
 DOMAIN_FIELDS = [
     "domain_number",
@@ -143,9 +154,15 @@ def project_targets(registry: Path, controls: dict) -> tuple[dict, dict]:
     capture = _capture_regular_file(
         registry.resolve(strict=True), label="registry", max_bytes=_MAX_BYTES["registry"]
     )
+    return project_target_rows(capture.raw, capture.path, controls)
+
+
+def project_target_rows(
+    registry_bytes: bytes, registry_path: Path, controls: dict
+) -> tuple[dict, dict]:
     targets = {}
     previous = ""
-    rows = capture.raw.splitlines(keepends=True)
+    rows = registry_bytes.splitlines(keepends=True)
     for number, raw in enumerate(rows, 1):
         row = json.loads(raw)
         if not isinstance(row, dict) or (canonical_json(row) + "\n").encode("ascii") != raw:
@@ -157,7 +174,7 @@ def project_targets(registry: Path, controls: dict) -> tuple[dict, dict]:
             raise ValueError(f"duplicate or out-of-order registry protein_id at line {number}")
         previous = pid
         if pid in controls:
-            findings = validate_protein_reference(row, path=capture.path, line=number)
+            findings = validate_protein_reference(row, path=registry_path, line=number)
             if findings:
                 raise ValueError(f"invalid registry line {number}: {findings[0].message}")
             if row["taxon_id"] != "NCBITaxon:9606" or row["reviewed"] is not True:
@@ -168,11 +185,15 @@ def project_targets(registry: Path, controls: dict) -> tuple[dict, dict]:
             targets[pid] = dict(row, registry_line=number, registry_line_sha256=sha256(raw))
     if missing := controls.keys() - targets.keys():
         raise ValueError(f"control IDs absent from registry: {sorted(missing)}")
-    return targets, {"sha256": capture.sha256, "rows": len(rows)}
+    return targets, {"sha256": sha256(registry_bytes), "rows": len(rows)}
 
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def receipt_targets(targets: dict) -> list[dict]:
+    return [{key: row[key] for key in TARGET_RECEIPT_FIELDS} for row in targets.values()]
 
 
 def extract_models(source_root: Path) -> dict:
@@ -568,24 +589,7 @@ def run_panel(*, controls, registry, source_root, output, protein_ids, executabl
             "grounding_eligible": False,
             "controls": {"file_sha256": sha256(control_raw), "selected": list(selected.values())},
             "registry": registry_meta,
-            "targets": [
-                {
-                    key: row[key]
-                    for key in (
-                        "protein_id",
-                        "taxon_id",
-                        "reviewed",
-                        "sequence_length",
-                        "sequence_sha256",
-                        "sequence_version",
-                        "uniprot_release",
-                        "registry_line",
-                        "registry_line_sha256",
-                    )
-                    if key in row
-                }
-                for row in targets.values()
-            ],
+            "targets": receipt_targets(targets),
             "fasta_sha256": sha256(fasta),
             "models": measurements,
             "results_sha256": sha256(results.read_bytes()),

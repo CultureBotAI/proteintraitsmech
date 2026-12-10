@@ -91,6 +91,7 @@ def measure(request):
     measured_hash(binary.read_bytes(), digest, "M5 hmmsearch after search")
     return {
         "hmmsearch_sha256": digest,
+        "executable": str(binary),
         "fasta_sha256": fasta_hash,
         "profiles": str(profiles),
         "models": models,
@@ -136,7 +137,11 @@ def replay(args):
         check=True,
     )
     result = json.loads(process.stdout)
-    if result["hmmsearch_sha256"] != M5_BINARY_SHA256 or result["fasta_sha256"] != fasta_hash:
+    if (
+        result["hmmsearch_sha256"] != M5_BINARY_SHA256
+        or result["fasta_sha256"] != fasta_hash
+        or result["executable"] != str(Path(args.executable))
+    ):
         raise ValueError("returned binary or FASTA identity disagrees with the reference")
     if [m["accession"] for m in result["models"]] != list(CUTOFFS):
         raise ValueError("incomplete remote model panel")
@@ -164,7 +169,6 @@ def replay(args):
         result.update(
             schema_version=1,
             host=args.host,
-            executable=args.executable,
             local_receipt_sha256=sha(raw),
         )
         (stage / "stream-receipt.json").write_text(json.dumps(result, indent=2) + "\n")

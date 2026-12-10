@@ -13,6 +13,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from merge_enolase_control_registry import REGISTRY, REFERENCE, merged_registry  # noqa: E402
 import run_enolase_specificity_panel as panel  # noqa: E402
 from validate_sfld_hmmsearch_receipt import _hmmer_field, _require_hmmer_fields  # noqa: E402
 
@@ -86,7 +87,7 @@ def compare_native(local_main, local_table, remote_main, remote_table, argv, cwd
         raise ValueError("unexpected content in native domain-table footer")
 
 
-def verified_targets(local_run, receipt, expected_manifests, protein_ids):
+def verified_targets(local_run, receipt, expected_manifests, protein_ids, expected_registry):
     expected = {}
     for path in expected_manifests:
         registered = panel.read_controls(path, [])
@@ -108,27 +109,19 @@ def verified_targets(local_run, receipt, expected_manifests, protein_ids):
     ):
         raise ValueError("selected control rows disagree with registered manifest")
     fasta = checked_bytes(local_run / "targets.fasta", receipt["fasta_sha256"])
-    lines = fasta.decode("ascii").splitlines()
-    if len(lines) != 2 * len(rows):
-        raise ValueError("expected one FASTA header and sequence per target")
-    projection = []
-    for target, sequence in zip(rows, lines[1::2], strict=True):
-        pid = target["protein_id"]
-        control = controls[pid]
-        if (
-            target["reviewed"] is not True
-            or target["taxon_id"] != "NCBITaxon:9606"
-            or type(target["sequence_version"]) is not int
-            or any(target[key] != control[key] for key in panel.SEQUENCE_PIN_FIELDS)
-            or type(target["sequence_length"]) is not int
-            or target["sequence_length"] != len(sequence)
-            or panel.sha256(sequence.encode("ascii")) != control["sequence_sha256"]
-        ):
-            raise ValueError(f"target identity differs from the pinned control {pid}")
-        projection.append({"protein_id": pid, "sequence": sequence})
-    if panel.canonical_registry_fasta(projection) != fasta:
-        raise ValueError("FASTA headers, order or encoding differ from selected targets")
-    return {row["protein_id"]: row for row in rows}, controls
+    if expected_registry is None:
+        projected, registry_meta = panel.project_target_rows(
+            merged_registry(REGISTRY, REFERENCE), REGISTRY, controls
+        )
+    else:
+        projected, registry_meta = panel.project_targets(expected_registry, controls)
+    if panel.canonical_json(receipt.get("registry")) != panel.canonical_json(registry_meta):
+        raise ValueError("receipt differs from the independent registry digest or row count")
+    if panel.canonical_json(rows) != panel.canonical_json(panel.receipt_targets(projected)):
+        raise ValueError("target identity or registry row provenance differs")
+    if panel.canonical_registry_fasta(projected.values()) != fasta:
+        raise ValueError("FASTA differs from the independently projected target sequences")
+    return projected, controls
 
 
 def verify_results(local_run, receipt, rows):
@@ -148,7 +141,9 @@ def verify_results(local_run, receipt, rows):
         raise ValueError("receipt agreement differs from verified HMMER results")
 
 
-def verify(local_run, remote_run, *, expected_manifests=None, protein_ids=()):
+def verify(
+    local_run, remote_run, *, expected_manifests=None, protein_ids=(), expected_registry=None
+):
     remote = json.loads((remote_run / "stream-receipt.json").read_bytes())
     local = json.loads(checked_bytes(local_run / "receipt.json", remote["local_receipt_sha256"]))
     if any(
@@ -172,7 +167,7 @@ def verify(local_run, remote_run, *, expected_manifests=None, protein_ids=()):
     ):
         raise ValueError("streamed binary or target FASTA differs from pin")
     targets, controls = verified_targets(
-        local_run, local, expected_manifests or REGISTERED_MANIFESTS, protein_ids
+        local_run, local, expected_manifests or REGISTERED_MANIFESTS, protein_ids, expected_registry
     )
     baseline, streamed = model_index(local), model_index(remote)
     profiles = Path(remote["profiles"])
@@ -261,6 +256,11 @@ def main(argv=None):
     parser.add_argument("--local-run", required=True, type=Path)
     parser.add_argument("--remote-run", required=True, type=Path)
     parser.add_argument(
+        "--expected-registry",
+        type=Path,
+        help="Independent registry used by the local run. Defaults to the registered ENO2 panel registry.",
+    )
+    parser.add_argument(
         "--expected-controls",
         action="append",
         type=Path,
@@ -279,6 +279,7 @@ def main(argv=None):
             args.remote_run,
             expected_manifests=args.expected_controls,
             protein_ids=args.protein_id,
+            expected_registry=args.expected_registry,
         )
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"enolase stream verification failed: {error}\n")
