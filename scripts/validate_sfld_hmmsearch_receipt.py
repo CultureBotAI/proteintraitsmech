@@ -701,6 +701,58 @@ def _require_main_execution_header(
         raise SfldHmmsearchReceiptError("hmmsearch main output contradicts the fixed random seed")
 
 
+_PIPELINE_STATISTICS = re.compile(
+    r"-+\n"
+    r"Query model\(s\):[ \t]+(\d+)[ \t]+\((\d+) nodes\)\n"
+    r"Target sequences:[ \t]+(\d+)[ \t]+\((\d+) residues searched\)\n"
+    r"Passed MSV filter:[ \t]+[^\n]+\n"
+    r"Passed bias filter:[ \t]+[^\n]+\n"
+    r"Passed Vit filter:[ \t]+[^\n]+\n"
+    r"Passed Fwd filter:[ \t]+[^\n]+\n"
+    r"Initial search space \(Z\):[ \t]+(\d+)[ \t]+\[actual number of targets\]\n"
+    r"Domain search space[ \t]+\(domZ\):[ \t]+(\d+)[ \t]+\[number of targets reported over threshold\]\n"
+    r"# CPU time: [^\n]+\n# Mc/sec: [^\n]+"
+)
+
+
+def _query_report_sections(
+    body: str, accession: str, length: str, target_count: int, residues: int
+):
+    """Require the completed native sections and census for each search, including misses."""
+    headings = (
+        "\nScores for complete sequences (score includes all domains):\n",
+        "\nDomain annotation for each sequence (and alignments):\n",
+        "\nInternal pipeline statistics summary:\n",
+    )
+    sections = []
+    for heading in headings:
+        if body.count(heading) != 1:
+            raise SfldHmmsearchReceiptError(f"missing or repeated query section for {accession}")
+        before, _, body = body.partition(heading)
+        sections.append(before)
+    _, scores, domains = sections
+    census = _PIPELINE_STATISTICS.fullmatch(body)
+    if census is None:
+        raise SfldHmmsearchReceiptError(f"incomplete pipeline statistics for {accession}")
+    if census.group(1, 2) != ("1", length):
+        raise SfldHmmsearchReceiptError(f"query model statistics differ for {accession}")
+    if census.group(3, 4, 5) != (str(target_count), str(residues), str(target_count)):
+        raise SfldHmmsearchReceiptError(
+            f"query target statistics disagree with registry for {accession}"
+        )
+    reported = re.findall(r"^>>[ \t]+(\S+)", domains, re.M)
+    if census[6] != str(len(reported)) or len(set(reported)) != len(reported):
+        raise SfldHmmsearchReceiptError(
+            f"reported targets disagree with domain search space for {accession}"
+        )
+    if not reported and (
+        "[No hits detected that satisfy reporting thresholds]" not in scores
+        or domains.strip() != "[No targets detected that satisfy reporting thresholds]"
+    ):
+        raise SfldHmmsearchReceiptError(f"incomplete no-hit report for {accession}")
+    return scores, domains
+
+
 def _require_selected_main_report(
     text: str, row: DomtblRow, release: SfldRelease, registry_rows: list[dict[str, Any]]
 ) -> None:
@@ -708,13 +760,15 @@ def _require_selected_main_report(
     if not text.endswith("\n[ok]\n") or len(re.findall(r"^\[ok\]$", text, re.M)) != 1:
         raise SfldHmmsearchReceiptError("main report requires exactly one final [ok] marker")
     seen = set()
-    selected = ""
-    for block in text.split("\nQuery:")[1:]:
+    scores = domains = ""
+    target_count = len(registry_rows)
+    residues = sum(target["sequence_length"] for target in registry_rows)
+    for block in text.removesuffix("[ok]\n").split("\nQuery:")[1:]:
         header = re.match(
             r"[ \t]+(\S+)[ \t]+\[M=(\d+)\][ \t]*\nAccession:[ \t]+(\S+)[ \t]*\n", block
         )
-        body, complete, _ = block.partition("\n//\n")
-        if header is None or not complete:
+        body, complete, tail = block.partition("\n//\n")
+        if header is None or not complete or len(tail.splitlines()) != 1:
             raise SfldHmmsearchReceiptError("incomplete query block in main report")
         name, length, accession = header.groups()
         model = release.models.get(accession)
@@ -725,25 +779,14 @@ def _require_selected_main_report(
         ):
             raise SfldHmmsearchReceiptError("main report query differs from the pinned release")
         seen.add(accession)
+        query_scores, query_domains = _query_report_sections(
+            body, accession, length, target_count, residues
+        )
         if accession == row.query_accession:
-            selected = body
+            scores, domains = query_scores, query_domains
     if seen != release.models.keys():
         raise SfldHmmsearchReceiptError("main report omits queries from the pinned release")
 
-    _, _, scores = selected.partition(
-        "\nScores for complete sequences (score includes all domains):\n"
-    )
-    scores, _, domains = scores.partition(
-        "\nDomain annotation for each sequence (and alignments):\n"
-    )
-    domains, _, statistics = domains.partition("\nInternal pipeline statistics summary:\n")
-    totals = re.findall(
-        r"^Target sequences:[ \t]+(\d+)[ \t]+\((\d+) residues searched\)[ \t]*$", statistics, re.M
-    )
-    if totals != [(str(len(registry_rows)), str(sum(r["sequence_length"] for r in registry_rows)))]:
-        raise SfldHmmsearchReceiptError(
-            "selected query target statistics disagree with the registry"
-        )
     summaries = [
         fields
         for line in scores.splitlines()

@@ -103,15 +103,42 @@ DOMTBL_ROW = (
     "UniProtKB:P12345 - 6 Model_SFLDF00001 SFLDF00001 4 "
     "1e-10 10.5 0.0 1 1 1e-10 1e-10 9.3 0.0 1 4 1 6 1 6 0.99 -"
 )
-MAIN_QUERY_BLOCKS = """Query: Model_SFLDS00001 [M=3]
-Accession: SFLDS00001
-//
+
+
+def _query_stats(nodes, hits):
+    return f"""Internal pipeline statistics summary:
+-------------------------------------
+Query model(s):        1 ({nodes} nodes)
+Target sequences:      1 (6 residues searched)
+Passed MSV filter:     {hits} ({hits}); expected 0.0 (0.02)
+Passed bias filter:    {hits} ({hits}); expected 0.0 (0.02)
+Passed Vit filter:     {hits} ({hits}); expected 0.0 (0.001)
+Passed Fwd filter:     {hits} ({hits}); expected 0.0 (1e-05)
+Initial search space (Z):    1 [actual number of targets]
+Domain search space  (domZ): {hits} [number of targets reported over threshold]
+# CPU time: 0.00u 0.00s 00:00:00.00 Elapsed: 00:00:00.00
+# Mc/sec: 45.81
+"""
+
+
+def _no_hit_query(accession):
+    return f"""Query: Model_{accession} [M=3]
+Accession: {accession}
+Scores for complete sequences (score includes all domains):
+   [No hits detected that satisfy reporting thresholds]
+
+Domain annotation for each sequence (and alignments):
+   [No targets detected that satisfy reporting thresholds]
+
+{_query_stats(3, 0)}//
 # No hits satisfy inclusion thresholds; no alignment saved
-Query: Model_SFLDG00001 [M=3]
-Accession: SFLDG00001
-//
-# No hits satisfy inclusion thresholds; no alignment saved
-Query: Model_SFLDF00001 [M=4]
+"""
+
+
+MAIN_QUERY_BLOCKS = (
+    _no_hit_query("SFLDS00001")
+    + _no_hit_query("SFLDG00001")
+    + f"""Query: Model_SFLDF00001 [M=4]
 Accession: SFLDF00001
 Scores for complete sequences (score includes all domains):
    1e-10 10.5 0.0 1e-10 9.3 0.0 1.0 1 UniProtKB:P12345
@@ -120,13 +147,11 @@ Domain annotation for each sequence (and alignments):
 >> UniProtKB:P12345
    1 ! 9.3 0.0 1e-10 1e-10 1 4 [] 1 6 [] 1 6 [] 0.99
 
-Internal pipeline statistics summary:
-Query model(s):        1 (4 nodes)
-Target sequences:      1 (6 residues searched)
-//
-# Alignment of 1 hits satisfying inclusion thresholds saved to file.
+{_query_stats(4, 1)}//
+# Alignment of 1 hits satisfying inclusion thresholds saved to: alignment.sto
 [ok]
 """
+)
 
 
 def _domtblout(directory: pathlib.Path) -> str:
@@ -516,7 +541,7 @@ def test_main_output_cannot_contradict_domtbl_options(tmp_path, declaration, iss
     [
         ("[ok]\n", "", "final"),
         ("[ok]\n", "[ok]\n[ok]\n", "final"),
-        ("Query: Model_SFLDG00001 [M=3]\nAccession: SFLDG00001\n//\n", "", "omits queries"),
+        (_no_hit_query("SFLDG00001"), "", "omits queries"),
         ("Query: Model_SFLDF00001 [M=4]", "Query: altered [M=4]", "pinned release"),
         ("Accession: SFLDF00001", "Accession: SFLDS00001", "pinned release"),
         ("1 (6 residues searched)", "2 (12 residues searched)", "target statistics"),
@@ -534,6 +559,30 @@ def test_selected_native_query_and_target_must_support_the_receipt(tmp_path, old
     paths.main_output.write_text(main.replace(old, new), encoding="ascii")
     with pytest.raises(receipt.SfldHmmsearchReceiptError, match=issue):
         _build_and_install(paths, expected_hashes)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "issue"),
+    [
+        (_query_stats(3, 0), "", "query section"),
+        ("1 (3 nodes)", "2 (3 nodes)", "model statistics"),
+        ("1 (3 nodes)", "1 (4 nodes)", "model statistics"),
+        ("1 (6 residues searched)", "2 (6 residues searched)", "target statistics"),
+        ("1 (6 residues searched)", "1 (7 residues searched)", "target statistics"),
+        ("Passed Fwd filter:", "Other:", "pipeline statistics"),
+        ("# Mc/sec: 45.81\n", "", "pipeline statistics"),
+        ("[No targets detected that satisfy reporting thresholds]", "", "no-hit report"),
+    ],
+)
+def test_nonselected_query_requires_its_own_complete_statistics(tmp_path, old, new, issue):
+    paths, hashes = _make_bundle(tmp_path)
+    nonselected = _no_hit_query("SFLDG00001")
+    assert old in nonselected
+    paths.main_output.write_text(
+        _main_output(tmp_path).replace(nonselected, nonselected.replace(old, new)), encoding="ascii"
+    )
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match=issue):
+        _build_and_install(paths, hashes)
 
 
 def test_scores_visibly_below_ga_fail_even_when_receipt_producer_selects_row(tmp_path):
