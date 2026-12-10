@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import pathlib
+import subprocess
 import sys
 from dataclasses import replace
 from typing import Any
@@ -552,13 +553,33 @@ def test_alignment_must_equal_exact_registry_coordinate_substring(tmp_path):
 
 
 def test_profile_pass_with_correlated_site_mismatch_is_valid_but_not_a_match(tmp_path):
-    paths, expected_hashes = _make_bundle(tmp_path)
+    paths, _ = _make_bundle(tmp_path)
     row = _registry_row(sequence="DACDFG")
     paths.registry.write_text(receipt.canonical_json(row) + "\n", encoding="ascii")
     paths.fasta.write_bytes(receipt.canonical_registry_fasta([row]))
     paths.alignment_output.write_text(ALIGNMENT.replace("DEg", "DFg"), encoding="ascii")
+    # Use the positive control's IDs throughout the synthetic source and evidence.
+    for path in (
+        paths.hmm,
+        paths.sites,
+        paths.hierarchy,
+        paths.registry,
+        paths.fasta,
+        paths.domtblout,
+        paths.alignment_output,
+        paths.main_output,
+    ):
+        data = (
+            path.read_bytes()
+            .replace(b"SFLDF00001", b"SFLDF00002")
+            .replace(b"UniProtKB:P12345", b"UniProtKB:P06733")
+        )
+        path.write_bytes(data)
+    expected_hashes = {
+        f"expected_{role}_sha256": _sha(getattr(paths, role).read_bytes())
+        for role in ("hmm", "hierarchy", "sites")
+    }
     value = _build_and_install(paths, expected_hashes)
-
     assert value["source_native_match_status"] == "PROFILE_MATCH_CORRELATED_SITE_MISMATCH"
     assert (
         value["selected_domain"]["site_evaluation"]["direct_model_evaluation"][
@@ -566,7 +587,18 @@ def test_profile_pass_with_correlated_site_mismatch_is_valid_but_not_a_match(tmp
         ]
         is False
     )
-    assert _verify(paths, expected_hashes)["grounding_eligible"] is False
+    verification = _verify(paths, expected_hashes)
+    assert verification["artifact_and_semantic_bindings_verified"] is True
+    assert verification["grounding_eligible"] is False
+    assert verification["selected_target_sequence_identifier"] == "UniProtKB:P06733"
+    assert verification["selected_model_accession"] == "SFLDF00002"
+    check = subprocess.run(
+        ["jq", "-e", "-f", str(REPO / "scripts/adhoc/require_eno1_site_match.jq")],
+        input=json.dumps(verification),
+        text=True,
+        capture_output=True,
+    )
+    assert (check.returncode, check.stdout.strip()) == (1, "false")
 
 
 def test_invalid_selected_line_version_and_timestamp_fail_closed(tmp_path):

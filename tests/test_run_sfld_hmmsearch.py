@@ -494,6 +494,32 @@ def test_cli_requires_saved_plan_for_apply_before_any_output(tmp_path, monkeypat
     assert not output_dir.exists()
 
 
+@pytest.mark.parametrize(
+    ("field", "value"), [("uniprot_release", "2026_04"), ("sequence_version", 3)]
+)
+def test_pinned_eno1_projection_rejects_sequence_identical_registry_changes(tmp_path, field, value):
+    registry = tmp_path / "registry.jsonl"
+    source = REPO / "data/grounding/protein_registry.jsonl"
+    row = next(
+        json.loads(line)
+        for line in source.read_bytes().splitlines()
+        if b'"protein_id":"UniProtKB:P06733"' in line
+    )
+    original = (receipt.canonical_json(row) + "\n").encode("ascii")
+    pin = "28220d4af651973b091f7116224622d3468ad425c63b442b50f40acb2b30ef15"
+    registry.write_bytes(original)
+    projection_tool.project_registry(
+        registry, row["protein_id"], tmp_path / "ok", expected_row_sha256=pin
+    )
+    row[field] = value
+    registry.write_text(receipt.canonical_json(row) + "\n")
+    with pytest.raises(ValueError, match="expected SHA-256"):
+        projection_tool.project_registry(
+            registry, row["protein_id"], tmp_path / "changed", expected_row_sha256=pin
+        )
+    assert not (tmp_path / "changed").exists()
+
+
 def test_project_one_exact_isoform_from_mixed_release_registry(tmp_path, capsys):
     canonical = _registry_row()
     isoform_id = canonical["protein_id"] + "-2"
