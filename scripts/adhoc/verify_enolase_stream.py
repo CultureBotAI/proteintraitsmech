@@ -18,6 +18,18 @@ from validate_sfld_hmmsearch_receipt import _hmmer_field, _require_hmmer_fields 
 
 M5_BINARY_SHA = "7feb5e85de675ba5db6d9abf6e0edeb13b173f8d944de484b157e825b37cce98"
 VERSION = "3.4 (Aug 2023)"
+METHODS = Path(__file__).resolve().parents[2] / "data" / "methods"
+REGISTERED_MANIFESTS = (
+    METHODS / "enolase-specificity-controls.tsv",
+    METHODS / "enolase-family-additional-controls.tsv",
+)
+# SHA-256 of the individual HMM records extracted from panel.SOURCES, including "//\n".
+PROFILE_SHA256 = {
+    "SFLDF00002": "066a0c86168ba0f16333ee8ee55834aefe3c8c8d3b4a5b7c218121b5faafedd5",
+    "PF03952.22": "6f83d04c85f6b332568cf1a6005d1ca03fa8a274501c34d7fbd7a5459a6c0992",
+    "PF00113.29": "1018f64c6025a3916ba36786ecfa792b1b7ad4c721005d02f323ea309a1cf5e1",
+    "TIGR01060.2": panel.SOURCES["PGAP 20.0"][1],
+}
 
 
 def checked_bytes(path, digest):
@@ -74,14 +86,23 @@ def compare_native(local_main, local_table, remote_main, remote_table, argv, cwd
         raise ValueError("unexpected content in native domain-table footer")
 
 
-def verified_targets(local_run, receipt):
+def verified_targets(local_run, receipt, expected_manifests, protein_ids):
+    expected = {}
+    for path in expected_manifests:
+        registered = panel.read_controls(path, [])
+        if expected.keys() & registered.keys():
+            raise ValueError("duplicate protein in independent control manifests")
+        expected.update(registered)
     rows = receipt["targets"]
     ids = [row["protein_id"] for row in rows]
-    if not ids or ids != sorted(set(ids)):
-        raise ValueError("expected unique targets in canonical protein ID order")
+    cohort = sorted(protein_ids or expected)
+    if not ids or ids != cohort or len(set(ids)) != len(ids) or not set(ids) <= expected.keys():
+        raise ValueError("target identities or order differ from the requested control cohort")
     manifest = local_run / "controls.tsv"
     checked_bytes(manifest, receipt["controls"]["file_sha256"])
     controls = panel.read_controls(manifest, ids)
+    if controls != {pid: expected[pid] for pid in ids}:
+        raise ValueError("control rows differ from the independent control manifests")
     if panel.canonical_json(list(controls.values())) != panel.canonical_json(
         receipt["controls"]["selected"]
     ):
@@ -127,18 +148,32 @@ def verify_results(local_run, receipt, rows):
         raise ValueError("receipt agreement differs from verified HMMER results")
 
 
-def verify(local_run, remote_run):
+def verify(local_run, remote_run, *, expected_manifests=None, protein_ids=()):
     remote = json.loads((remote_run / "stream-receipt.json").read_bytes())
     local = json.loads(checked_bytes(local_run / "receipt.json", remote["local_receipt_sha256"]))
-    if remote["schema_version"] != 1 or local["schema_version"] != 1:
+    if any(
+        type(r["schema_version"]) is not int or r["schema_version"] != 1 for r in (local, remote)
+    ):
         raise ValueError("unsupported receipt version")
+    if (
+        local.get("method") != "HMMER hmmsearch"
+        or local.get("hmmer_version") != panel.SUPPORTED_HMMER_VERSION
+        or local.get("profile_match_only") is not True
+        or local.get("grounding_eligible") is not False
+        or local.get("coordinate_system") != "1-based inclusive"
+    ):
+        raise ValueError(
+            "local receipt disagrees with the method, evidence scope or coordinate system"
+        )
     if (
         remote["hmmsearch_sha256"] != M5_BINARY_SHA
         or local["hmmsearch_sha256"] != M5_BINARY_SHA
         or remote["fasta_sha256"] != local["fasta_sha256"]
     ):
         raise ValueError("streamed binary or target FASTA differs from pin")
-    targets, controls = verified_targets(local_run, local)
+    targets, controls = verified_targets(
+        local_run, local, expected_manifests or REGISTERED_MANIFESTS, protein_ids
+    )
     baseline, streamed = model_index(local), model_index(remote)
     profiles = Path(remote["profiles"])
     executable = remote["executable"]
@@ -147,9 +182,35 @@ def verify(local_run, remote_run):
     rows = []
     for acc, model in panel.MODELS.items():
         reference, capture = baseline[acc], streamed[acc]
-        if capture["model_sha256"] != reference["model_sha256"]:
-            raise ValueError(f"M5 model digest differs for {acc}")
-        checked_bytes(local_run / acc / "model.hmm", reference["model_sha256"])
+        pin = PROFILE_SHA256[acc]
+        if capture["model_sha256"] != pin or reference["model_sha256"] != pin:
+            raise ValueError(f"model digest differs from the release pin for {acc}")
+        profile = checked_bytes(local_run / acc / "model.hmm", pin)
+        name = panel.profile_header(profile, "NAME")
+        length = int(panel.profile_header(profile, "LENG"))
+        cutoffs = panel.profile_header(profile, model["threshold"]).rstrip(";").split()
+        source_path, source_sha = panel.SOURCES[model["source"]]
+        if (
+            panel.profile_header(profile, "ACC") != acc
+            or reference["model_name"] != name
+            or type(reference["model_length"]) is not int
+            or reference["model_length"] != length
+            or reference["threshold"] != model["threshold"]
+            or cutoffs != [reference["sequence_cutoff_bits"], reference["domain_cutoff_bits"]]
+            or reference["source_release"] != model["source"]
+            or reference["source_file"] != source_path
+            or reference["source_sha256"] != source_sha
+        ):
+            raise ValueError(f"model metadata differs from the pinned release for {acc}")
+        arguments = reference["arguments"]
+        if (
+            not isinstance(arguments, list)
+            or not arguments
+            or not isinstance(arguments[0], str)
+            or not Path(arguments[0]).is_absolute()
+            or arguments[1:] != panel.search_args(model)
+        ):
+            raise ValueError(f"unexpected local invocation for {acc}")
         old_main = checked_bytes(local_run / acc / "main.out", reference["main_sha256"]).decode(
             "ascii"
         )
@@ -160,10 +221,12 @@ def verify(local_run, remote_run):
             old_main,
             old_table,
             model=model,
-            model_name=reference["model_name"],
-            model_length=reference["model_length"],
+            model_name=name,
+            model_length=length,
+            sequence_cutoff=cutoffs[0],
+            domain_cutoff=cutoffs[1],
             targets=targets,
-            executable=reference["arguments"][0],
+            executable=arguments[0],
             cwd=reference["cwd"],
             version_label=VERSION,
         )
@@ -197,9 +260,26 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--local-run", required=True, type=Path)
     parser.add_argument("--remote-run", required=True, type=Path)
+    parser.add_argument(
+        "--expected-controls",
+        action="append",
+        type=Path,
+        help="Independent control manifest (repeatable). Defaults to the registered five proteins.",
+    )
+    parser.add_argument(
+        "--protein-id",
+        action="append",
+        default=[],
+        help="Require this selected protein (repeatable). By default require the complete cohort.",
+    )
     args = parser.parse_args(argv)
     try:
-        count = verify(args.local_run, args.remote_run)
+        count = verify(
+            args.local_run,
+            args.remote_run,
+            expected_manifests=args.expected_controls,
+            protein_ids=args.protein_id,
+        )
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"enolase stream verification failed: {error}\n")
     print(f"Verified all {len(panel.MODELS)} streamed models. Target sequences searched: {count}.")

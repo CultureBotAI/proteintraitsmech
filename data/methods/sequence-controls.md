@@ -207,25 +207,24 @@ Consortium under CC BY 4.0. [ENO2 reference](enolase-eno2-reference/protein_regi
 For a single-machine run, use the installed HMMER 3.4 executable and model
 files. To reproduce the two-machine check from a compatible Apple silicon Mac,
 first run the following in Bash from the repository root. It selects the exact
-M5 executable for the local reference and its remote replay. Set
-`M5_HOST_KEY_ALIAS` if the host's key is registered under another SSH name.
+M5 executable for the local reference and its remote replay. Set `M5_HOST` to
+the SSH destination (default `m5`) and `M5_HOST_KEY_ALIAS` if its key is
+registered under another SSH name.
 
 ```bash
 set -euo pipefail
-m5_host=m5
+m5_host=${M5_HOST:-m5}
 m5_hmmsearch=/opt/homebrew/Cellar/hmmer/3.4/bin/hmmsearch
-ssh_opts=(-n -o BatchMode=yes)
+ssh_opts=(-o BatchMode=yes)
 replay_opts=(--host "$m5_host")
 if [[ -n ${M5_HOST_KEY_ALIAS:-} ]]; then
   ssh_opts+=(-o "HostKeyAlias=$M5_HOST_KEY_ALIAS")
   replay_opts+=(--host-key-alias "$M5_HOST_KEY_ALIAS")
 fi
-m5_home=$(ssh "${ssh_opts[@]}" "$m5_host" 'printf "%s" "$HOME"')
-m5_profiles="$m5_home/agent-work/ProteinTraitsMech/enolase-panel-m5-20261209/reports/enolase-control-reviewed-panel"
 mkdir -p reports
 tool_dir=$(mktemp -d reports/enolase-control-XXXXXXXX)
 hmmsearch_path="$tool_dir/hmmsearch"
-ssh "${ssh_opts[@]}" "$m5_host" "cat $m5_hmmsearch" > "$hmmsearch_path"
+ssh -n "${ssh_opts[@]}" "$m5_host" "cat $m5_hmmsearch" > "$hmmsearch_path"
 binary_sha=7feb5e85de675ba5db6d9abf6e0edeb13b173f8d944de484b157e825b37cce98
 printf '%s  %s\n' "$binary_sha" "$hmmsearch_path" | shasum -a 256 -c -
 chmod u+x "$hmmsearch_path"
@@ -262,16 +261,47 @@ full. The local reference run checked the model archives. M5 checked its
 installed HMMER binary, the four extracted models and the FASTA against that
 run, then returned both native outputs for each profile. For each cohort,
 the sequence scores, domain measurements and search statistics agreed across
-machines. Both raw output bundles were retained on the machine starting the
-replay. The following example uses an SSH host with the pinned M5 binary and
-the model directories from a prior verified panel run.
+machines. Both raw output bundles were retained on the machine starting the replay.
+
+To provision a fresh host, run the block below in the same Bash session. It
+checks the four model files against the local canary receipt, copies them into
+a newly created private directory on the remote host, and checks the remote
+copies. Each accession has its own `model.hmm`. To reuse an existing
+installation, set `M5_PROFILES` to its absolute remote path before running the
+block. That path is read only. The original M5 installation was under
+`~/agent-work/ProteinTraitsMech/enolase-panel-m5-20261209/reports/enolase-control-reviewed-panel`.
+
+```bash
+profile_files=(SFLDF00002/model.hmm PF03952.22/model.hmm PF00113.29/model.hmm TIGR01060.2/model.hmm)
+jq -er '.models[] | "\(.model_sha256)  \(.accession)/model.hmm"' \
+  "$run_dir/canary/receipt.json" > "$run_dir/model-sha256.txt"
+(cd "$run_dir/canary" && shasum -a 256 -c -) < "$run_dir/model-sha256.txt"
+if [[ -n ${M5_PROFILES:-} ]]; then
+  m5_profiles=$M5_PROFILES
+  [[ $m5_profiles == /* ]]
+else
+  m5_profiles=$(ssh -n "${ssh_opts[@]}" "$m5_host" \
+    'mkdir -p "$HOME/agent-work/ProteinTraitsMech" && mktemp -d "$HOME/agent-work/ProteinTraitsMech/enolase-profiles-XXXXXXXX"')
+  COPYFILE_DISABLE=1 tar -C "$run_dir/canary" -cf - "${profile_files[@]}" | \
+    ssh "${ssh_opts[@]}" "$m5_host" "cd $(printf '%q' "$m5_profiles") && tar -xf -"
+fi
+ssh "${ssh_opts[@]}" "$m5_host" "cd $(printf '%q' "$m5_profiles") && shasum -a 256 -c -" \
+  < "$run_dir/model-sha256.txt"
+printf '%s\n' "$m5_profiles" > "$run_dir/m5-profiles.txt"
+```
+
+Replay ENO2 first, then the registered five-protein cohort. A successful
+verification checks the selected cohort against the registered controls.
 
 ```bash
 for cohort in canary panel; do
   uv run python scripts/adhoc/stream_enolase_hmmsearch.py \
     "${replay_opts[@]}" --executable "$m5_hmmsearch" --profiles "$m5_profiles" \
     --local-run "$run_dir/$cohort" --output "$run_dir/$cohort-m5"
-  uv run python scripts/adhoc/verify_enolase_stream.py \
-    --local-run "$run_dir/$cohort" --remote-run "$run_dir/$cohort-m5"
+  verify_args=(--local-run "$run_dir/$cohort" --remote-run "$run_dir/$cohort-m5")
+  if [[ $cohort == canary ]]; then
+    verify_args+=(--protein-id UniProtKB:P09104)
+  fi
+  uv run python scripts/adhoc/verify_enolase_stream.py "${verify_args[@]}"
 done
 ```

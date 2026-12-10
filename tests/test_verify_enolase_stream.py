@@ -29,7 +29,7 @@ def save(path, data):
 
 
 @pytest.fixture
-def pair(tmp_path):
+def pair(tmp_path, monkeypatch):
     local, stream = tmp_path / "local", tmp_path / "stream"
     local.mkdir()
     stream.mkdir()
@@ -48,9 +48,19 @@ def pair(tmp_path):
     )
     fields = verifier.panel.CONTROL_FIELDS
     raw_manifest = "\t".join(fields) + "\n" + "\t".join(str(control[k]) for k in fields) + "\n"
+    registered = tmp_path / "independent-controls.tsv"
+    registered.write_text(raw_manifest)
+    monkeypatch.setattr(verifier, "REGISTERED_MANIFESTS", (registered,))
+    fixture_pins = {}
+    monkeypatch.setattr(verifier, "PROFILE_SHA256", fixture_pins)
     target = {k: control[k] for k in ("protein_id", *verifier.panel.SEQUENCE_PIN_FIELDS)}
     receipt = {
         "schema_version": 1,
+        "method": "HMMER hmmsearch",
+        "hmmer_version": "3.4",
+        "profile_match_only": True,
+        "grounding_eligible": False,
+        "coordinate_system": "1-based inclusive",
         "hmmsearch_sha256": verifier.M5_BINARY_SHA,
         "targets": [dict(target, reviewed=True, taxon_id="NCBITaxon:9606", sequence_length=20)],
         "controls": {
@@ -81,7 +91,7 @@ def pair(tmp_path):
         if acc == ACCESSION:
             main = HIT_MAIN.replace("1.1 1 ", "1.1 2 ").replace(
                 ANNOTATION,
-                ANNOTATION + "\n   2 ? 20.1 0.0 2e-06 3e-06 1 6 [] 11 16 .. 10 17 .. 0.96",
+                ANNOTATION + "\n   2 ! 20.1 0.0 2e-06 3e-06 1 6 [] 11 16 .. 10 17 .. 0.96",
             )
             table = HIT_TABLE.replace(
                 HIT_ROW,
@@ -105,12 +115,24 @@ def pair(tmp_path):
             "//\n[ok]\n",
             "# CPU time: 0.00u 0.00s 00:00:00.00 Elapsed: 00:00:00.00\n# Mc/sec: 1.01\n//\n[ok]\n",
         )
-        model_sha = save(local / acc / "model.hmm", acc.encode())
+        # Miniature model headers isolate the native-output checks from the release archives.
+        profile = (
+            f"HMMER3/f\nNAME  Enolase_N\nACC  {acc}\nLENG  6\n{cutoff}  40.0 20.0;\n//\n".encode()
+        )
+        model_sha = save(local / acc / "model.hmm", profile)
+        fixture_pins[acc] = model_sha
+        source_file, source_sha = verifier.panel.SOURCES[spec["source"]]
         reference = {
             "accession": acc,
             "model_name": "Enolase_N",
             "model_length": 6,
             "model_sha256": model_sha,
+            "source_release": spec["source"],
+            "source_file": source_file,
+            "source_sha256": source_sha,
+            "threshold": cutoff,
+            "sequence_cutoff_bits": "40.0",
+            "domain_cutoff_bits": "20.0",
             "cwd": f"/fixture/run/{acc}",
             "arguments": local_args,
             "main_sha256": save(local / acc / "main.out", main.encode()),
@@ -215,6 +237,76 @@ def assert_rehashed_evidence_rejected(pair, receipt):
     (remote / "stream-receipt.json").write_text(json.dumps(stream))
     with pytest.raises(ValueError):
         verifier.verify(local, remote)
+
+
+def test_rehashed_model_substitution_in_both_receipts_is_rejected(pair):
+    local, remote = pair
+    receipt = local_receipt(pair)
+    model = receipt["models"][0]
+    acc = model["accession"]
+    model["model_sha256"] = save(local / acc / "model.hmm", acc.encode())
+    captured = remote / "stream-receipt.json"
+    metadata = json.loads(captured.read_bytes())
+    metadata["models"][0]["model_sha256"] = model["model_sha256"]
+    captured.write_text(json.dumps(metadata))
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+@pytest.mark.parametrize(
+    ("key", "replacement"),
+    [("sequence_cutoff_bits", "0"), ("model_length", 7), ("source_release", "Pfam 1")],
+)
+def test_validated_model_metadata_comes_from_release(pair, key, replacement):
+    receipt = local_receipt(pair)
+    receipt["models"][0][key] = replacement
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+@pytest.mark.parametrize("argv", [[], ["/fixture/hmmsearch"], ["hmmsearch", "--cut_ga"]])
+def test_rejects_incomplete_local_invocation(pair, argv):
+    receipt = local_receipt(pair)
+    receipt["models"][0]["arguments"] = argv
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+def test_rejects_local_threshold_argument_that_disagrees_with_the_native_table(pair):
+    receipt = local_receipt(pair)
+    receipt["models"][0]["arguments"][4] = "--cut_nc"
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+def test_registered_pgk1_cannot_be_replaced_by_a_consistent_synthetic_bundle(pair):
+    manifest = verifier.METHODS / "enolase-specificity-controls.tsv"
+    with pytest.raises(ValueError, match="independent control manifests"):
+        verifier.verify(*pair, expected_manifests=[manifest], protein_ids=[NEGATIVE])
+
+
+def test_full_registered_cohort_cannot_be_replaced_by_a_canary(pair):
+    manifest = verifier.METHODS / "enolase-specificity-controls.tsv"
+    with pytest.raises(ValueError, match="requested control cohort"):
+        verifier.verify(*pair, expected_manifests=[manifest])
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("profile_match_only", 1),
+        ("grounding_eligible", True),
+        ("coordinate_system", "0-based"),
+        ("hmmer_version", "3.1"),
+        ("method", "hmmscan"),
+    ],
+)
+def test_replay_preserves_the_scientific_scope_and_method(pair, field, value):
+    receipt = local_receipt(pair)
+    receipt[field] = value
+    assert_rehashed_evidence_rejected(pair, receipt)
+
+
+def test_replay_requires_the_original_eligibility_declaration(pair):
+    receipt = local_receipt(pair)
+    del receipt["grounding_eligible"]
+    assert_rehashed_evidence_rejected(pair, receipt)
 
 
 @pytest.mark.parametrize(
