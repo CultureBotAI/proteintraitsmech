@@ -3,7 +3,7 @@
 
 Inputs are a ProteinReference registry, the Pfam 38.2 HMM archive, HMMER 3.4
 and the two PTM domain records. A fresh directory receives the input FASTA,
-registry projection, complete domain table, and a summary of the two matches.
+registry projection, both native reports, and the selected and additional domain matches.
 """
 
 import argparse
@@ -32,11 +32,15 @@ from validate_sfld_hmmsearch_receipt import (  # noqa: E402
 )
 
 PROTEIN = "UniProtKB:P06733"
+UNIPROT_RELEASE = "2026_03"
+SEQUENCE_VERSION = 2
 SEQUENCE_SHA256 = "d3863c07c0d7ffb1d5896e3c8b8065851acf5ff3f4d9bd7e2cd1601071a9e3f4"
 PFAM_BYTES = 418160514
 # https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/md5_checksums
 PFAM_MD5 = "7ab3c4e215d0daaea3004e37c4e24f8a"
 PFAM_SHA256 = "2d82087b6c5c60d762cc767f98e8260b273134c215ab7efccf7440614a4e5dab"
+# Release roster: gzip -dc Pfam-A.hmm.gz | awk '$1=="ACC"{print $2}' | LC_ALL=C sort | shasum -a 256
+PFAM_ACCESSIONS_SHA256 = "2a14c6f450461e0ae6b7d5d73351fe5aaf96740e201acd69d4e0e87d9a1c7ec6"
 DOMAIN_RECORDS = {
     "PF03952.22": "sequence/domain/pfam/enolase-n-pf03952.yaml",
     "PF00113.29": "sequence/domain/pfam/enolase-c-pf00113.yaml",
@@ -57,16 +61,25 @@ def archive_digest(stream):
     return sha.hexdigest()
 
 
-def domain_matches(table, target_length, traits):
+def domain_inventory(table, target_length, traits, searched_accessions):
     rows = parse_domtblout(table).values()
     selected = {}
+    additional = []
     for row in rows:
         if row.target_name != PROTEIN or row.target_length != target_length:
             raise ValueError("domain table contains an unexpected target")
+        if row.query_accession not in searched_accessions:
+            raise ValueError(
+                f"domain table query absent from native main report: {row.query_accession}"
+            )
         if row.query_accession in DOMAIN_RECORDS:
+            if (row.domain_number, row.domain_count) != (1, 1):
+                raise ValueError(f"expected domain 1 of 1 for {row.query_accession}")
             if row.query_accession in selected:
                 raise ValueError(f"multiple domains for expected model {row.query_accession}")
             selected[row.query_accession] = row
+        else:
+            additional.append(row.as_dict())
     missing = DOMAIN_RECORDS.keys() - selected.keys()
     if missing:
         raise ValueError(f"expected Pfam domain missing: {', '.join(sorted(missing))}")
@@ -92,7 +105,45 @@ def domain_matches(table, target_length, traits):
                 **selected[accession].as_dict(),
             }
         )
-    return matches
+    return matches, additional
+
+
+def native_query_inventory(path):
+    """Hash the native report and collect the accession of each completed Pfam query."""
+    digest = hashlib.sha256()
+    searched = set()
+    in_query = False
+    accession = None
+    previous = b""
+    with path.open("rb") as stream:
+        for line in stream:
+            digest.update(line)
+            if previous == b"[ok]\n":
+                raise ValueError("unexpected content after the Pfam main report completion marker")
+            if line.startswith(b"Query:"):
+                if in_query:
+                    raise ValueError("incomplete query in the Pfam main report")
+                in_query = True
+            elif line.startswith(b"Accession:"):
+                fields = line.split()
+                if not in_query or accession is not None or len(fields) != 2:
+                    raise ValueError("invalid query accession in the Pfam main report")
+                accession = fields[1].decode("ascii")
+            elif line == b"//\n":
+                if accession is None or accession in searched:
+                    raise ValueError("missing or duplicate query accession in the Pfam main report")
+                searched.add(accession)
+                in_query = False
+                accession = None
+            elif line == b"[ok]\n" and previous != b"//\n":
+                raise ValueError("incomplete Pfam main report before completion marker")
+            previous = line
+    if previous != b"[ok]\n" or in_query or not searched:
+        raise ValueError("incomplete Pfam main report")
+    roster = ("\n".join(sorted(searched)) + "\n").encode("ascii")
+    if hashlib.sha256(roster).hexdigest() != PFAM_ACCESSIONS_SHA256:
+        raise ValueError("native query inventory differs from the released Pfam profiles")
+    return searched, digest.hexdigest()
 
 
 def require_search_footer(table, executable, cwd, version_label):
@@ -154,6 +205,8 @@ def run_control(*, archive, executable, registry, traits, output_dir):
         reference = json.loads((cohort / "protein_registry.jsonl").read_bytes())
         if (
             reference["taxon_id"] != "NCBITaxon:9606"
+            or reference["uniprot_release"] != UNIPROT_RELEASE
+            or reference.get("sequence_version") != SEQUENCE_VERSION
             or reference["sequence_sha256"] != SEQUENCE_SHA256
             or not reference["reviewed"]
         ):
@@ -167,13 +220,14 @@ def run_control(*, archive, executable, registry, traits, output_dir):
             checksum = archive_digest(compressed)
             with subprocess.Popen(["gzip", "-dc"], stdin=compressed, stdout=subprocess.PIPE) as gz:
                 try:
-                    subprocess.run(
-                        [snapshot, *argv],
-                        stdin=gz.stdout,
-                        stdout=subprocess.DEVNULL,
-                        cwd=stage,
-                        check=True,
-                    )
+                    with (stage / "hmmsearch.stdout").open("wb") as main_output:
+                        subprocess.run(
+                            [snapshot, *argv],
+                            stdin=gz.stdout,
+                            stdout=main_output,
+                            cwd=stage,
+                            check=True,
+                        )
                 finally:
                     gz.stdout.close()
                 if gz.wait() != 0:
@@ -190,6 +244,10 @@ def run_control(*, archive, executable, registry, traits, output_dir):
             if line.startswith("# HMMER ")
         )
         require_search_footer(table_text, snapshot, stage.resolve(), version_label)
+        searched, main_sha = native_query_inventory(stage / "hmmsearch.stdout")
+        matches, additional = domain_inventory(
+            table_text, reference["sequence_length"], traits, searched
+        )
         summary = {
             "schema_version": 1,
             "method": "HMMER hmmsearch",
@@ -201,13 +259,19 @@ def run_control(*, archive, executable, registry, traits, output_dir):
             "archive_md5": PFAM_MD5,
             "protein_id": PROTEIN,
             "uniprot_release": reference["uniprot_release"],
+            "sequence_version": reference["sequence_version"],
             "sequence_sha256": reference["sequence_sha256"],
             "sequence_length": reference["sequence_length"],
             "parent_registry_sha256": projection["parent_registry_sha256"],
             "fasta_sha256": hashlib.sha256(fasta).hexdigest(),
             "domtblout_sha256": hashlib.sha256(table).hexdigest(),
+            "main_output_sha256": main_sha,
+            "searched_profile_count": len(searched),
+            "profile_accessions_sha256": PFAM_ACCESSIONS_SHA256,
             "coordinate_system": "1-based inclusive",
-            "matches": domain_matches(table_text, reference["sequence_length"], traits),
+            "control_accessions": list(DOMAIN_RECORDS),
+            "matches": matches,
+            "additional_domains": additional,
             "grounding_eligible": False,
         }
         (stage / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="ascii")
