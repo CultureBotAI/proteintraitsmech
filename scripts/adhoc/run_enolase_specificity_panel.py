@@ -331,6 +331,10 @@ def verify_reported_targets(main_text, targets, by_target, sequence_cutoff, doma
             ):
                 raise ValueError(f"missing no-domain report for {target}")
             continue
+        if len(domains) == 1:
+            only = domains[0]
+            if summary[3:6] != [only.independent_evalue, only.domain_score, only.domain_bias]:
+                raise ValueError(f"best-domain measurements disagree for {target}")
         native = [
             line.split()
             for line in block.splitlines()

@@ -104,6 +104,13 @@ def test_reported_sequence_with_one_domain():
     assert (hit.alignment_from, hit.alignment_to, hit.domain_score) == (2, 7, "22.0")
 
 
+@pytest.mark.parametrize("best", ["1e-06 22.0 0.0", "2e-06 21.9 0.0", "2e-06 22.0 0.1"])
+def test_single_reported_domain_must_match_its_best_domain_summary(best):
+    altered = SCORED.replace("2e-06 22.0 0.0", best)
+    with pytest.raises(ValueError, match="best-domain measurements disagree"):
+        validate(HIT_MAIN.replace(SCORED, altered), HIT_TABLE)
+
+
 def test_two_reported_domains_have_independent_alignment_and_envelope_coordinates():
     main = HIT_MAIN.replace("1.1 1 ", "1.1 2 ").replace(
         ANNOTATION, ANNOTATION + "\n   2 ! 20.1 0.0 2e-06 3e-06 1 6 [] 11 16 .. 10 17 .. 0.96"
