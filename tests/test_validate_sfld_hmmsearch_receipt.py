@@ -479,6 +479,22 @@ def test_duplicated_domtbl_identity_declarations_fail(tmp_path, field, other):
         _build_and_install(paths, expected_hashes)
 
 
+@pytest.mark.parametrize("misplaced", ["declaration", "duplicate", "domain"])
+def test_native_execution_footer_must_follow_all_domain_rows(tmp_path, misplaced):
+    paths, expected_hashes = _make_bundle(tmp_path)
+    body, marker, footer = _domtblout(tmp_path).rpartition("\n#\n")
+    program = footer.splitlines(keepends=True)[0]
+    if misplaced == "domain":
+        footer = footer.replace("# [ok]\n", DOMTBL_ROW + "\n# [ok]\n")
+    else:
+        body = program + body
+        if misplaced == "declaration":
+            footer = footer.removeprefix(program)
+    paths.domtblout.write_text(body + marker + footer, encoding="ascii")
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match="footer"):
+        _build_and_install(paths, expected_hashes)
+
+
 @pytest.mark.parametrize(
     ("declaration", "issue"),
     [

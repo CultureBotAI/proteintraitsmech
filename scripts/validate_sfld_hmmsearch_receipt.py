@@ -807,12 +807,20 @@ def _require_domtbl_execution_footer(text: str, captures: Mapping[str, ArtifactC
         ),
         "Current dir": str(captures["main_output"].path.parent),
     }
-    _require_hmmer_fields(text, expected, label="domtblout")
-    version_line = _hmmer_field(text, "Version", label="domtblout")
+    body, separator, footer = text.rpartition("\n#\n")
+    if not separator or any(not line.startswith("#") for line in footer.splitlines()):
+        raise SfldHmmsearchReceiptError("domtblout requires a terminal comment-only footer")
+    footer_names = "|".join(re.escape(name) for name in (*expected, "Version", "Date"))
+    if re.search(rf"^# (?:{footer_names}):", body, re.MULTILINE):
+        raise SfldHmmsearchReceiptError(
+            "domtblout contains a footer declaration before the trailer"
+        )
+    _require_hmmer_fields(footer, expected, label="domtblout")
+    version_line = _hmmer_field(footer, "Version", label="domtblout")
     version = re.fullmatch(r"(\S+) \([^()\n]+\)", version_line)
     if version is None:
         raise SfldHmmsearchReceiptError("domtblout has a malformed Version declaration")
-    if not _hmmer_field(text, "Date", label="domtblout"):
+    if not _hmmer_field(footer, "Date", label="domtblout"):
         raise SfldHmmsearchReceiptError("domtblout has an empty Date declaration")
     if len(re.findall(r"^# \[ok\]$", text, re.MULTILINE)) != 1 or not text.endswith("# [ok]\n"):
         raise SfldHmmsearchReceiptError("domtblout requires exactly one final completion marker")

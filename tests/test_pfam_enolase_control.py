@@ -22,6 +22,14 @@ def table_row(accession, start, end):
 
 N_TERM = table_row("PF03952.22", 1, 6)
 C_TERM = table_row("PF00113.29", 13, 18)
+OTHER = table_row("PF00001.1", 7, 12)
+MAIN = (
+    "".join(
+        f"Query: test [M=6]\nAccession: {acc}\n//\n"
+        for acc in ("PF03952.22", "PF00113.29", "PF00001.1")
+    )
+    + "[ok]\n"
+)
 FOOTER = (
     "#\n# Program:         hmmsearch\n"
     "# Version:         3.4 (Aug 2023)\n"
@@ -43,6 +51,11 @@ def inputs(tmp_path, monkeypatch):
     archive.write_bytes(models)
     monkeypatch.setattr(control, "PFAM_BYTES", len(models))
     monkeypatch.setattr(control, "PFAM_SHA256", hashlib.sha256(models).hexdigest())
+    monkeypatch.setattr(
+        control,
+        "PFAM_ACCESSIONS_SHA256",
+        hashlib.sha256(b"PF00001.1\nPF00113.29\nPF03952.22\n").hexdigest(),
+    )
     monkeypatch.setattr(control, "PFAM_MD5", hashlib.md5(models, usedforsecurity=False).hexdigest())
     seq = "ACDEFGHIKLMNPQRSTVWY"
     sha = hashlib.sha256(seq.encode("ascii")).hexdigest()
@@ -80,7 +93,8 @@ def inputs(tmp_path, monkeypatch):
         "assert sys.argv[-2:] == ['-', 'target.fasta']\n"
         "assert pathlib.Path('target.fasta').read_text().startswith('>UniProtKB:P06733\\n')\n"
         f"footer = {FOOTER!r}.format(executable=sys.argv[0], cwd=pathlib.Path.cwd())\n"
-        f"pathlib.Path('hits.domtblout').write_text({(N_TERM + C_TERM)!r} + footer)\n"
+        f"pathlib.Path('hits.domtblout').write_text({(N_TERM + C_TERM + OTHER)!r} + footer)\n"
+        f"sys.stdout.write({MAIN!r})\n"
     )
     executable.chmod(0o700)
     return dict(
@@ -107,6 +121,11 @@ def test_stream_and_publish_two_domains(inputs):
     )
     assert [row["trait_id"] for row in summary["matches"]] == ["Pfam:PF03952", "Pfam:PF00113"]
     assert [row["alignment_from"] for row in summary["matches"]] == [1, 13]
+    assert summary["control_accessions"] == list(control.DOMAIN_RECORDS)
+    assert [row["query_accession"] for row in summary["additional_domains"]] == ["PF00001.1"]
+    assert (out / "hmmsearch.stdout").read_bytes() == MAIN.encode("ascii")
+    assert summary["main_output_sha256"] == hashlib.sha256(MAIN.encode("ascii")).hexdigest()
+    assert summary["searched_profile_count"] == 3
     assert summary["uniprot_release"] == "2026_03"
     assert summary["sequence_version"] == 2
     assert summary["grounding_eligible"] is False
@@ -151,6 +170,21 @@ def test_complete_matches_without_footer_do_not_publish(inputs):
 
 
 @pytest.mark.parametrize(
+    ("new", "error"),
+    [
+        (MAIN.removesuffix("[ok]\n"), "incomplete Pfam main report"),
+        (MAIN.replace("PF00001.1", "PF00002.1"), "differs from the released Pfam profiles"),
+    ],
+)
+def test_intact_domain_table_requires_completed_native_queries(inputs, new, error):
+    executable = inputs["executable"]
+    executable.write_text(executable.read_text().replace(repr(MAIN), repr(new)))
+    with pytest.raises(ValueError, match=error):
+        control.run_control(**inputs)
+    assert not inputs["output_dir"].exists()
+
+
+@pytest.mark.parametrize(
     "old,new",
     [
         ("hmmsearch\n", "hmmscan\n"),
@@ -179,6 +213,7 @@ def test_rejects_inconsistent_domain_footer(old, new):
     [
         (N_TERM, "expected Pfam domain missing"),
         (N_TERM + N_TERM + C_TERM, "multiple domains"),
+        (N_TERM + C_TERM + OTHER, "query absent from native main report"),
         (N_TERM.replace("0.1 1 1 1e-3", "0.1 2 2 1e-3") + C_TERM, "domain 1 of 1"),
         (N_TERM + C_TERM.replace("0.1 1 1 1e-3", "0.1 1 2 1e-3"), "domain 1 of 1"),
         (N_TERM.replace("P06733", "P00000") + C_TERM, "unexpected target"),
@@ -187,4 +222,4 @@ def test_rejects_inconsistent_domain_footer(old, new):
 )
 def test_rejects_incomplete_or_ambiguous_control(inputs, table, error):
     with pytest.raises(ValueError, match=error):
-        control.domain_matches(table, 20, inputs["traits"])
+        control.domain_inventory(table, 20, inputs["traits"], set(control.DOMAIN_RECORDS))
