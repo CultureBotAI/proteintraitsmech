@@ -143,6 +143,8 @@ BYPASS = {
 # explicit review gate.  The audit verifies the call structurally and rejects stale or
 # overlapping entries.
 VALIDATED_WRITERS = {
+    "repair_tigrfams_attribution": "corrects historical TIGRFAMs license and credit "
+                                   "after matching the original PGAP source inventory",
     "ground_uniprot_examples": "review-bound UniProt grounding promotion; every applied "
                                "record uses write_validated_record after closed LinkML and "
                                "sequence-dependent semantic validation",

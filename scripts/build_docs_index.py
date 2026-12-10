@@ -15,7 +15,8 @@ Output:
                                   intersecting shards.
   docs/data/detail/NNN.json     — bucketed sidecars holding every field the
                                   list + facet views don't need: the full
-                                  definition, path, parent_traits, xrefs,
+                                  definition, source attribution and its license,
+                                  path, parent_traits, xrefs,
                                   mapped_xrefs, chemical_participants, example
                                   proteins (with their heavy sequences + feature
                                   tracks), residue_sequence, and pattern. The
@@ -514,6 +515,7 @@ def load_record(path: Path, *,
     if not identifier:
         return None
     rel = path.relative_to(REPO_ROOT).as_posix()
+    source_attribution = data.get("source_attribution")
     return {
         "id": identifier,
         "label": (data.get("label") if str(data.get("label") or "").strip() not in {"", "-"}
@@ -522,6 +524,8 @@ def load_record(path: Path, *,
         "axis": data.get("trait_axis") or "",
         "cat": data.get("trait_category") or "",
         "src": infer_source(identifier, path),
+        "source_attribution": source_attribution,
+        "license": data.get("license") if source_attribution else None,
         "sta": data.get("mapping_status") or "",
         "pat": data.get("sequence_pattern") or None,
         "rs": data.get("residue_sequence") or None,
@@ -605,7 +609,8 @@ MAX_SHARD_RECORDS = 25000
 # upfront payload small as the corpus changes.
 # `def` is special-cased: the list keeps a short snippet (card preview +
 # search); the full text goes to the sidecar.
-DETAIL_ONLY = ("path", "pt", "xr", "mx", "cp", "ex", "eq", "ss", "geo", "rs", "pat", "ev", "escope", "defs", "dm", "cg", "history", "gf")
+DETAIL_ONLY = ("path", "source_attribution", "license", "pt", "xr", "mx", "cp", "ex", "eq",
+               "ss", "geo", "rs", "pat", "ev", "escope", "defs", "dm", "cg", "history", "gf")
 LIST_DEF = 140
 
 

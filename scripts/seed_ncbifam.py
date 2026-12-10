@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seed protein-family traits from NCBIfam (ex-TIGRFAMs, US Gov public domain)
+"""Seed protein-family traits from the mixed-source NCBIfam/PGAP collection
 → SEQUENCE (SEQ_DOMAIN / SEQ_FAMILY-superfamily / SEQ_REPEAT) or FUNCTION
 (FUNC_PROTEIN_FAMILY for equivalog/subfamily) — routed by TIGRFAM isology type;
 see route().
@@ -36,8 +36,33 @@ from enrich_ncbifam_definitions import (  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RAW = REPO_ROOT / "data" / "raw" / "ncbifam" / "hmm_PGAP.tsv"
 OUT_DIR = REPO_ROOT / "data" / "traits"
-LICENSE = "US Government public domain"
+TIGRFAMS_LICENSE = "CC-BY-SA-4.0"
+TIGRFAMS_ATTRIBUTION = (
+    "ProteinTraitsMech adapted the TIGRFAMs family annotations developed by "
+    "The Institute for Genomic Research and the J. Craig Venter Institute and "
+    "maintained by NCBI. Source: https://www.ncbi.nlm.nih.gov/refseq/annotation_prok/tigrfams/ "
+    "License: https://creativecommons.org/licenses/by-sa/4.0/"
+)
 _SLUG_RE = re.compile(r"[^A-Za-z0-9]+")
+
+
+def is_tigrfams_member(accession: str, source: str = "") -> bool:
+    """NCBI identifies a TIGRFAMs model by its TIGR accession or JCVI source."""
+    return source.strip() == "JCVI" or re.fullmatch(r"TIGR[0-9]+(?:\.[0-9]+)?", accession) is not None
+
+
+def member_terms(accession: str, source: str, source_identifier: str) -> tuple[str, str | None]:
+    if is_tigrfams_member(accession, source):
+        if source not in ("", "JCVI"):
+            raise ValueError(f"{accession}: TIGRFAMs accession conflicts with PGAP source {source!r}")
+        return TIGRFAMS_LICENSE, TIGRFAMS_ATTRIBUTION
+    if source in {"NCBIFAM", "NCBI Protein Cluster (PRK)"}:
+        return "US Government public domain", None
+    # The EBI-EMBL field identifies the contributor. A Pfam entry in that
+    # contributor's source_identifier identifies the CC0 member collection.
+    if source == "EBI-EMBL" and re.fullmatch(r"PF[0-9]{5}(?:\.[0-9]+)?", source_identifier):
+        return "CC0-1.0", None
+    raise ValueError(f"{accession}: unreviewed PGAP source {source!r}, identifier {source_identifier!r}")
 
 
 def slugify(text: str) -> str:
@@ -84,7 +109,7 @@ def route(family_type: str):
 
 
 def build_yaml(acc, label, definition, axis, category, ecs, gos, gene, family_type,
-               model=""):
+               model="", *, license_tag, attribution):
     lines = [f"identifier: NCBIfam:{acc}", f"label: {yaml_escape(label)}"]
     f = folded(definition)
     lines += [f"definition: {f[0]}", *f[1:]]
@@ -103,7 +128,9 @@ def build_yaml(acc, label, definition, axis, category, ecs, gos, gene, family_ty
     xrefs = [f"EC:{e}" for e in ecs] + list(gos)
     if xrefs:
         lines += ["xrefs:"] + [f"  - {x}" for x in xrefs]
-    lines.append(f"license: {LICENSE}")
+    lines.append(f"license: {license_tag}")
+    if attribution:
+        lines.append(f"source_attribution: {yaml_escape(attribution)}")
     return "\n".join(lines) + "\n"
 
 
@@ -121,7 +148,8 @@ def main() -> int:
     lines_in = RAW.read_text(encoding="utf-8", errors="replace").splitlines()
     header = lines_in[0].lstrip("#").split("\t")
     idx = {c: i for i, c in enumerate(header)}
-    written = skipped = total = 0
+    skipped = total = 0
+    pending = []
     for line in lines_in[1:]:
         cols = line.split("\t")
         if len(cols) < len(header):
@@ -138,6 +166,11 @@ def main() -> int:
         label = product or model
         if not label:
             continue
+        try:
+            license_tag, attribution = member_terms(acc, g("source"), g("source_identifier"))
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
         family_type = g("family_type")
         gene = g("gene_symbol")
         ecs = [e.strip() for e in re.split(r"[;, ]+", g("ec_numbers")) if e.strip()]
@@ -154,15 +187,18 @@ def main() -> int:
             skipped += 1
             continue
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, build_yaml(acc, label, definition, axis, category,
-                                          ecs, gos, gene, family_type, model))
-            written += 1
+            text = build_yaml(acc, label, definition, axis, category, ecs, gos, gene,
+                              family_type, model, license_tag=license_tag, attribution=attribution)
+            pending.append((path, text))
 
+    # Check every member's terms before writing, including on a forced re-seed.
+    for path, text in pending:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_record(path, text)
     print(f"{total} NCBIfam families → SEQ_DOMAIN / SEQ_HOMOLOGOUS_SUPERFAMILY / "
           f"SEQ_REPEAT / FUNC_PROTEIN_FAMILY (by isology type).")
     if args.apply:
-        print(f"Wrote {written}; skipped {skipped} existing.")
+        print(f"Wrote {len(pending)}; skipped {skipped} existing.")
     else:
         print(f"Dry-run — would write {total - skipped}; {skipped} exist.")
     return 0

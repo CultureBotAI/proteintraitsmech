@@ -48,6 +48,12 @@ search includes hidden and ignored trait YAMLs. Generated outputs:
   with release/checksum, plus generic annotations where the frame agrees.
 - [coverage.json](coverage.json): input hashes, counts and explicit limitations.
 
+In `protein_inventory.jsonl`, each `ptm_examples` entry with a `trait_id` of
+the form `NCBIfam:TIGR…` copies its `label` from the linked PTM record. Those
+labels derive from TIGRFAMs, developed by TIGR and the J. Craig Venter Institute
+and maintained by NCBI, and are available under CC BY-SA 4.0. Each entry’s
+`record_path` identifies the source PTM record. [NCBI’s TIGRFAMs notice](https://www.ncbi.nlm.nih.gov/refseq/annotation_prok/tigrfams/) · [License terms](https://creativecommons.org/licenses/by-sa/4.0/)
+
 For available generic UniProt tracks, supply
 `--residue-frame data/raw/align_cache/residue_frame.json`. To discover current
 sequences/annotations for the entire accession cohort, canary and then run:

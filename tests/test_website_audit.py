@@ -55,6 +55,24 @@ def test_lookup_is_complete_bounded_and_cleans_stale_files(tmp_path, monkeypatch
     assert len(list((tmp_path / "lookup").glob("*.json"))) == 1
 
 
+def test_source_attribution_travels_with_the_detail_text(tmp_path, monkeypatch):
+    monkeypatch.setattr(BUILD, "REPO_ROOT", tmp_path)
+    raw = {"identifier": "NCBIfam:TIGR01060", "definition": "Family definition",
+           "source_attribution": "TIGRFAMs attribution", "license": "CC-BY-SA-4.0"}
+    path = tmp_path / "trait.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    record, detail = BUILD.split_detail([BUILD.load_record(path)])[0]
+    assert detail["def"] == raw["definition"]
+    for key in ("license", "source_attribution"):
+        assert detail[key] == raw[key]
+        assert key not in record
+
+    del raw["source_attribution"]
+    path.write_text(yaml.safe_dump(raw))
+    record, detail = BUILD.split_detail([BUILD.load_record(path)])[0]
+    assert "license" not in detail and "source_attribution" not in detail
+
+
 def test_map_coverage_compares_identities_without_changing_points(tmp_path, monkeypatch):
     monkeypatch.setattr(BUILD, "OUT_DIR", tmp_path)
     path = tmp_path / "corpus_map.json"
