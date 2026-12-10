@@ -67,21 +67,19 @@ def member_terms(accession: str, source: str, source_identifier: str) -> tuple[s
     raise ValueError(f"{accession}: unreviewed PGAP source {source!r}, identifier {source_identifier!r}")
 
 
-def existing_credits() -> dict[str, tuple[Path, str | None, str]]:
-    """Find credited records by stable identifier even if the upstream label changes."""
-    credits = {}
+def existing_records() -> dict[str, tuple[Path, str | None, str | None]]:
+    """Index existing records by accession, independently of labels and attribution."""
+    records = {}
     for path in OUT_DIR.glob("*/*/ncbifam/*.yaml"):
         with path.open(encoding="utf-8") as stream:
             record = yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         if not isinstance(record, dict):
             raise ValueError(f"{path}: expected a trait record")
-        credit = record.get("source_attribution")
-        if credit:
-            identifier = record.get("identifier")
-            if not identifier or identifier in credits:
-                raise ValueError(f"{path}: missing or duplicate identifier for a credited record")
-            credits[identifier] = (path, record.get("license"), credit)
-    return credits
+        identifier = record.get("identifier")
+        if not identifier or identifier in records:
+            raise ValueError(f"{path}: missing or duplicate NCBIfam identifier")
+        records[identifier] = (path, record.get("license"), record.get("source_attribution"))
+    return records
 
 
 def slugify(text: str) -> str:
@@ -170,7 +168,7 @@ def main() -> int:
     skipped = total = 0
     pending = []
     seen = set()
-    credits = None
+    prior_records = None
     for line in lines_in[1:]:
         cols = line.split("\t")
         if len(cols) < len(header):
@@ -211,25 +209,29 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
-        if credits is None:
+        if prior_records is None:
             try:
-                credits = existing_credits()
+                prior_records = existing_records()
             except (OSError, ValueError, yaml.YAMLError) as exc:
                 print(exc, file=sys.stderr)
                 return 2
-        prior_credit = credits.get(f"NCBIfam:{acc}")
-        if prior_credit:
-            old_path, old_license, old_attribution = prior_credit
+        previous = prior_records.get(f"NCBIfam:{acc}")
+        if previous:
+            old_path, old_license, old_attribution = previous
+            if old_path != path:
+                print(f"{acc} already exists at {old_path}; resolve manually before "
+                      f"seeding {path}", file=sys.stderr)
+                return 2
             # An absent new credit can keep a curator's credit under the same terms.
             # The TIGRFAMs credit itself must remain paired with its member source.
             compare_credit = attribution is not None or old_attribution == TIGRFAMS_ATTRIBUTION
-            if (old_path != path or old_license != license_tag
-                    or (compare_credit and old_attribution != attribution)):
+            if old_attribution and (old_license != license_tag
+                                    or (compare_credit and old_attribution != attribution)):
                 print(f"{old_path}: incoming PGAP record {acc} conflicts with an existing "
                       "source attribution, license, or record path; resolve manually before reseeding",
                       file=sys.stderr)
                 return 2
-            attribution = old_attribution
+            attribution = old_attribution or attribution
         if args.apply:
             text = build_yaml(acc, label, definition, axis, category, ecs, gos, gene,
                               family_type, model, license_tag=license_tag, attribution=attribution)

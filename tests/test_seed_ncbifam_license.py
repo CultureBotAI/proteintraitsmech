@@ -112,7 +112,7 @@ def test_existing_path_without_force_skips_the_credit_check(seed_table, monkeypa
     assert run([("NF012345.1", "", "JCVI", "enolase", "domain")], "--apply") == 0
     path = next(output.rglob("*.yaml"))
     before = path.read_bytes()
-    monkeypatch.setattr(seeder, "existing_credits", lambda: pytest.fail("should skip"))
+    monkeypatch.setattr(seeder, "existing_records", lambda: pytest.fail("should skip"))
     assert run([("NF012345.2", "", "NCBIFAM", "enolase", "domain")], "--apply") == 0
     assert path.read_bytes() == before
 
@@ -128,6 +128,21 @@ def test_forced_reseed_requires_review_before_replacing_curator_credit(seed_tabl
     before = path.read_bytes()
     assert run(rows, "--apply", "--force") == 2
     assert path.read_bytes() == before
+
+
+def test_previously_uncredited_member_cannot_gain_a_second_record(seed_table):
+    output, run = seed_table
+    assert run([("NF012345.1", "", "NCBIFAM", "old label", "domain")], "--apply") == 0
+    path = next(output.rglob("*.yaml"))
+    before = path.read_bytes()
+    for flags in [("--apply",), ("--apply", "--force")]:
+        assert run([("NF012345.2", "", "JCVI", "new label", "domain")], *flags) == 2
+        assert list(output.rglob("*.yaml")) == [path]
+        assert path.read_bytes() == before
+    assert run([("NF012345.2", "", "JCVI", "old label", "domain")], "--apply", "--force") == 0
+    record = yaml.safe_load(path.read_text())
+    assert record["source_attribution"] == seeder.TIGRFAMS_ATTRIBUTION
+    assert record["license"] == seeder.TIGRFAMS_LICENSE
 
 
 def test_forced_reseed_preserves_curator_credit_when_member_terms_match(seed_table):
