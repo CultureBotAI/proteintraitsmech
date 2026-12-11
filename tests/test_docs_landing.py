@@ -36,6 +36,7 @@ def test_new_categories_sources_and_accurate_totals_render_without_a_fetch():
     page = (ROOT / "docs/index.html").read_text()
     rendered = LANDING.render_page(page, facets(), metadata())
     assert '<b data-count="total">3</b>' in rendered
+    assert not re.search(r'placeholder="Search [\d,]+ (?:protein|trait)', rendered)
     assert '<b data-count="sources">2</b>' in rendered
     assert 'browse.html#cat=NEW_CATEGORY">2</a>' in rendered
     assert 'browse.html#src=New%20%26%20%3Csource%3E%20%22x%22">2</a>' in rendered
