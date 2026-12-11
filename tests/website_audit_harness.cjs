@@ -4,11 +4,28 @@ const {gzipSync}=require('node:zlib');
 const vm = require('node:vm');
 const crypto = require('node:crypto').webcrypto;
 const nodes = new Map();
-const node = id => { if (!nodes.has(id)) nodes.set(id, {innerHTML:'',textContent:'',focus(){}}); return nodes.get(id); };
+const node = id => {
+  if (!nodes.has(id)) {
+    nodes.set(id, {innerHTML:'', textContent:'', focus(){ context.document.activeElement=this; }});
+  }
+  return nodes.get(id);
+};
 let reject = false, payload = {}, calls = [], shardLoad = async()=>{};
-const context = vm.createContext({console, Map, Set, TextEncoder, crypto, Uint8Array, URLSearchParams, Response, DecompressionStream, Blob,
-  history:{replaceState:(_s,_t,hash)=>{context.window.location.hash=hash;}},
-  window:{location:{hash:'#record=test%3A1'}},
+const location = new URL('https://example.org/browse.html#record=test%3A1');
+const history = {
+  state: null,
+  pushed: [],
+  replaceState(state, _title, url) {
+    this.state = state;
+    if (url !== undefined) location.href = new URL(url, location.href).href;
+  },
+  pushState(state, title, url) {
+    this.pushed.push(String(url));
+    this.replaceState(state, title, url);
+  },
+};
+const context = vm.createContext({console, Map, Set, TextEncoder, crypto, Uint8Array, URL, URLSearchParams, Response, DecompressionStream, Blob, history,
+  window:{location},
   document:{getElementById:node,querySelectorAll:()=>[]},
   BrowseShards:{createLoader:()=>({loaded:new Set(),loadMany:files=>shardLoad(files)})},
   fetch:async url=>{calls.push(url);if(reject) throw new Error('offline');return {ok:true,json:async()=>payload,body:new Blob([gzipSync(JSON.stringify(payload))]).stream()};}});
@@ -145,7 +162,7 @@ const run=code=>vm.runInContext(code,context);
  node('q').value='aacCA2'; context.window.location.hash='#cat=A';
  run('syncResultsHash()'); const saved=context.window.location.hash;
  assert.ok(saved.includes('cat=B') && saved.includes('src=Source') && saved.includes('q=aacCA2') && saved.includes('page=2'));
- run('SELECTED.cat.clear(); QUERY=""; PAGE=0; refreshFacetCounts=()=>{}; renderList=()=>{};');
+ run('SELECTED.cat.clear(); QUERY=""; PAGE=0; refreshFacetCounts=()=>{}; const originalRenderList=renderList; renderList=()=>{};');
  await run('route()');
  assert.equal(run('[...SELECTED.cat][0]'),'B'); assert.equal(run('QUERY'),'aacca2'); assert.equal(run('PAGE'),2);
  run('SELECTED.src=new Set(["LinkML LSF","A+B"]);'); node('q').value='malformed % query';
@@ -166,16 +183,61 @@ const run=code=>vm.runInContext(code,context);
  assert.equal(node('q').value, '');
  assert.equal(run('LAST_RESULTS_HASH'), catalogueHash);
  assert.equal(context.document.title, 'Catalytic diagrams — ProteinTraitsMech');
+ assert.equal(context.document.activeElement, node('diagram-list-title'));
+ assert.match(node('results').innerHTML, /<h1 id="diagram-list-title" tabindex="-1">/);
+ assert.deepEqual(JSON.parse(run('JSON.stringify(Object.values(SELECTED).map(values=>values.size))')), [0,0,0,0]);
+ assert.equal(node('nav-diagrams').ariaCurrent, 'page');
+ assert.equal(node('nav-browse').ariaCurrent, null);
+ assert.equal(node('sort').disabled, true);
+ assert.equal(node('clear-facets').disabled, true);
  const entries = [...node('results').innerHTML.matchAll(/<a href="#record=([^"]+)">([^<]+)<\/a>/g)];
- assert.deepEqual(entries.map(link => decodeURIComponent(link[1])), JSON.parse(run('JSON.stringify([...diagramTraits.keys()])')));
+ const expectedAccessions = ['MCSA:1','MCSA:40','MCSA:324','MCSA:578','MCSA:613','MCSA:645','MCSA:785'];
+ assert.deepEqual(entries.map(link => decodeURIComponent(link[1])).sort(), expectedAccessions.sort());
  assert.ok(entries.every(link => link[2] && !link[2].startsWith('MCSA:')));
+ location.search = '?mode=compact&q=previous';
+ run('SORT="label"; syncResultsHash()');
+ assert.equal(history.pushed.length, 1);
+ assert.equal(location.search, '?mode=compact');
+ assert.equal(location.hash, '#sort=label');
+ run('syncResultsHash()');
+ assert.equal(history.pushed.length, 1);
+ assert.equal(node('nav-browse').ariaCurrent, 'page');
+ assert.equal(node('sort').disabled, false);
+ run('renderList=originalRenderList;');
  context.window.location.hash=''; context.window.location.search='?q=PF01758'; run('INITIAL_SEARCH_CONSUMED=false; QUERY="";'); await run('route()');
  assert.equal(run('QUERY'),'pf01758'); assert.equal(node('q').value,'PF01758');
+ assert.equal(context.document.title, 'Browse — ProteinTraitsMech');
+ assert.doesNotMatch(node('results').innerHTML, /id="diagram-list-title"/);
  run('let rejectOld; exactRecord=()=>new Promise((_, reject)=>{rejectOld=reject;});');
  context.window.location.hash='#record=slow%3Aold'; const old=run('route()');
+ assert.equal(history.state.resultsHash, '#q=PF01758');
  context.window.location.hash='#record=new%3Arecord'; node('results').innerHTML='new record remains';
  run('rejectOld(new Error("offline"))'); await old;
  assert.equal(node('results').innerHTML,'new record remains');
+ // Returning to that historical record restores its original search breadcrumb.
+ run('LAST_RESULTS_HASH="#diagrams"; exactRecord=async()=>null;');
+ location.hash = '#record=slow%3Aold';
+ await run('route()');
+ assert.equal(run('LAST_RESULTS_HASH'), '#q=PF01758');
+ assert.equal(context.document.title, 'Record not found — ProteinTraitsMech');
+ assert.match(node('results').innerHTML, /href="#q=PF01758">← back to results/);
+ assert.match(run('LAST_RESULTS_HASH="#diagrams"; resultsBreadcrumb()'), /href="#diagrams">← back to catalytic diagrams/);
+ // Simulate an input followed by navigation before the search timeout fires.
+ const events = new Map();
+ context.window.addEventListener = (name, callback) => events.set(name, callback);
+ node('q').addEventListener = (name, callback) => events.set(name, callback);
+ const timers = new Map();
+ context.setTimeout = callback => { timers.set(1, callback); return 1; };
+ context.clearTimeout = timer => timers.delete(timer);
+ run('wireInputs()');
+ node('q').value = 'pending';
+ events.get('input')();
+ assert.equal(timers.size, 1);
+ location.hash = catalogueHash;
+ events.get('hashchange')();
+ await run('route()');
+ assert.equal(timers.size, 0);
+ assert.equal(context.document.title, 'Catalytic diagrams — ProteinTraitsMech');
  run('METHODS = ' + fs.readFileSync('docs/data/methods.json', 'utf8'));
  const elmHtml = run('methodsHtml({id:"ELM:ELME000001",src:"ELM",cat:"SEQ_TARGETING_SIGNAL",pat:"KR[KR].{3,5}K",dm:[{name:"CustomNLS",method_type:"SEQUENCE_PATTERN",edam_operation:"EDAM:operation_0239",evidence_code:"ECO:0000203",tool:"hmmer",reference:"PMID:12345",recipe:"scan_nls --id {id} --curie {curie} --regex \'{pat}\'"},{name:"UnsafeTool",method_type:"SEQUENCE_PATTERN",tool:"javascript:alert(1)",recipe:"echo ok"}]})');
  assert.match(elmHtml, /CustomNLS/);
