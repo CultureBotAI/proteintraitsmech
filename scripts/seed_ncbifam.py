@@ -25,14 +25,14 @@ import hashlib
 import json
 import re
 import sys
-from contextlib import nullcontext
+from contextlib import ExitStack
 from pathlib import Path
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import grounding_registry_layout as layout  # noqa: E402
-from record_io import merge_on_reseed, write_record  # noqa: E402
+from record_io import merge_on_reseed, ncbifam_writer_lock, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 # The definition composer is shared with enrich_ncbifam_definitions.py so a fresh
@@ -74,18 +74,19 @@ def member_terms(accession: str, source: str, source_identifier: str) -> tuple[s
     raise ValueError(f"{accession}: unreviewed PGAP source {source!r}, identifier {source_identifier!r}")
 
 
-def existing_records() -> dict[str, tuple[Path, str | None, str | None]]:
+def existing_records() -> dict[str, tuple[Path, str | None, str | None, bytes]]:
     """Index existing records by accession, independently of labels and attribution."""
     records = {}
     for path in OUT_DIR.glob("*/*/ncbifam/*.yaml"):
-        with path.open(encoding="utf-8") as stream:
-            record = yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        snapshot = path.read_bytes()
+        record = yaml.load(snapshot.decode("utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         if not isinstance(record, dict):
             raise ValueError(f"{path}: expected a trait record")
         identifier = record.get("identifier")
         if not identifier or identifier in records:
             raise ValueError(f"{path}: missing or duplicate NCBIfam identifier")
-        records[identifier] = (path, record.get("license"), record.get("source_attribution"))
+        records[identifier] = (path, record.get("license"), record.get("source_attribution"),
+                               hashlib.sha256(snapshot).digest())
     return records
 
 
@@ -158,12 +159,24 @@ def build_yaml(acc, label, definition, axis, category, ecs, gos, gene, family_ty
     return "\n".join(lines) + "\n"
 
 
-def checked_seed_batch(pending: list[tuple[Path, str]], apply: bool) -> int:
+def check_seed_preimage(path: Path, expected: bytes | None) -> None:
+    """Compare to the exact input used for the license check, including a missing file."""
+    try:
+        current = hashlib.sha256(path.read_bytes()).digest()
+    except FileNotFoundError:
+        current = None
+    if current != expected:
+        raise ValueError(f"{path}: record changed after PGAP license preflight")
+
+
+def checked_seed_batch(pending: list[tuple[Path, str, bytes | None]], apply: bool) -> int:
     """Count or install seeds after checking every affected external record pin."""
     if not pending:
         return 0
     grounding = REPO_ROOT / "data/grounding"
-    with layout.registry_lock(grounding) if apply else nullcontext():
+    with ExitStack() as locks:
+        if apply:
+            locks.enter_context(layout.registry_lock(grounding))
         coverage = json.loads((REPO_ROOT / "data/cross_mech/coverage.json").read_bytes())
         pins = {path: {digest} for path, digest in coverage["record_sha256"].items()}
         bindings = layout.read_registry(grounding / "qualified_record_bindings.jsonl.d")
@@ -175,10 +188,10 @@ def checked_seed_batch(pending: list[tuple[Path, str]], apply: bool) -> int:
             pins.setdefault(row["record_path"], set()).add(row["record_sha256"])
 
         writable = []
-        for path, text in pending:
+        for path, text, expected in pending:
             hashes = pins.get(path.relative_to(REPO_ROOT).as_posix())
             if hashes is None:
-                writable.append((path, text))
+                writable.append((path, text, expected))
                 continue
             if path.is_file():
                 before = path.read_bytes()
@@ -188,8 +201,15 @@ def checked_seed_batch(pending: list[tuple[Path, str]], apply: bool) -> int:
             raise ValueError(f"{path}: a coverage or grounding receipt pins this record; "
                              "use a receipt-aware migration before reseeding")
         if apply:
-            for path, text in writable:
-                path.parent.mkdir(parents=True, exist_ok=True)
+            for directory in sorted({path.parent for path, _, _ in writable}):
+                directory.mkdir(parents=True, exist_ok=True)
+                locks.enter_context(ncbifam_writer_lock(directory))
+            # Refuse the entire batch if a checked target changed while planning.
+            for path, _, expected in writable:
+                check_seed_preimage(path, expected)
+            for path, text, expected in writable:
+                # A manual file edit can bypass the cooperating writer locks.
+                check_seed_preimage(path, expected)
                 write_record(path, text)
     return len(writable)
 
@@ -257,12 +277,13 @@ def main() -> int:
                 print(exc, file=sys.stderr)
                 return 2
         previous = prior_records.get(f"NCBIfam:{acc}")
+        expected = None
         if previous is None and path.exists():
             print(f"{path}: existing identifier differs from NCBIfam:{acc}; resolve manually",
                   file=sys.stderr)
             return 2
         if previous:
-            old_path, old_license, old_attribution = previous
+            old_path, old_license, old_attribution, expected = previous
             if old_path != path:
                 print(f"{acc} already exists at {old_path}; resolve manually before "
                       f"seeding {path}", file=sys.stderr)
@@ -293,7 +314,7 @@ def main() -> int:
             attribution = old_attribution or attribution
         text = build_yaml(acc, label, definition, axis, category, ecs, gos, gene,
                           family_type, model, license_tag=license_tag, attribution=attribution)
-        pending.append((path, text))
+        pending.append((path, text, expected))
 
     if deferred_pfam:
         print(f"Deferred {deferred_pfam} historical Pfam record(s) with the blanket "

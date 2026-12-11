@@ -234,6 +234,28 @@ def test_forced_reseed_rejects_a_conflicting_standalone_license_before_any_write
     assert path.read_bytes() == before
 
 
+@pytest.mark.parametrize("existed", [False, True])
+def test_reseed_refuses_post_review_changes_before_any_write(seed_table, monkeypatch, existed):
+    output, run = seed_table
+    member = ("NF012345.1", "", "NCBIFAM", "family", "domain")
+    assert run([member], "--apply") == 0
+    path = next(output.rglob("*.yaml"))
+    curated = path.read_bytes().replace(seeder.PUBLIC_DOMAIN.encode(), b"CC-BY-4.0")
+    if not existed:
+        path.unlink()
+    original_batch = seeder.checked_seed_batch
+
+    def install_curator_edit_then_check(pending, apply):
+        path.write_bytes(curated)
+        return original_batch(pending, apply)
+
+    monkeypatch.setattr(seeder, "checked_seed_batch", install_curator_edit_then_check)
+    new = ("NF000008.1", "", "NCBIFAM", "new family", "equivalog")
+    assert run([new, member], "--apply", "--force") == 2
+    assert list(output.rglob("*.yaml")) == [path]
+    assert path.read_bytes() == curated
+
+
 def test_conflicting_contributors_in_one_input_are_rejected_before_writing(seed_table):
     output, run = seed_table
     rows = [
