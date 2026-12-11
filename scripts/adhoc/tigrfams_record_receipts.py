@@ -5,6 +5,7 @@ registries. Output: a plan for the historical migration's rollback-capable write
 """
 
 import hashlib
+import io
 import json
 from pathlib import Path
 
@@ -47,10 +48,10 @@ def plan_receipts(
     coverage = json.loads(coverage_path.read_text(encoding="utf-8"))
     pins = coverage["record_sha256"]
     inventory = cross_mech / "protein_inventory.jsonl"
-    with inventory.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != coverage["artifact_sha256"][inventory.name]:
-            raise ValueError(f"{inventory}: does not match its coverage manifest")
-    with inventory.open(encoding="utf-8") as stream:
+    snapshot = inventory.read_bytes()
+    if hashlib.sha256(snapshot).hexdigest() != coverage["artifact_sha256"][inventory.name]:
+        raise ValueError(f"{inventory}: does not match its coverage manifest")
+    with io.BytesIO(snapshot) as stream:
         projected = {item["record_path"] for line in stream
                      for item in json.loads(line)["ptm_examples"] if item["record_path"] in records}
     if projected != records.keys() & pins.keys():

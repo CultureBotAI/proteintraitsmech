@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import grounding_registry_layout as layout
+import repair_tigrfams_attribution as repair
 from adhoc.tigrfams_record_receipts import checked_pin, plan_receipts, sha256
 
 
@@ -83,3 +84,32 @@ def test_missing_inventory_pin_is_rejected(tmp_path, coverage_case):
     manifest.write_text(json.dumps(coverage))
     with pytest.raises(ValueError, match="published example paths"):
         plan_receipts(tmp_path, {path: (identifier, old, old, new)})
+
+
+def test_repair_uses_verified_snapshots_when_inputs_are_replaced(tmp_path, coverage_case, monkeypatch):
+    path, identifier, old, new, manifest = coverage_case
+    table = tmp_path / "hmm_PGAP.tsv"
+    table_text = "#ncbi_accession\tsource\nTIGR01060.2\tJCVI\n"
+    table.write_text(table_text)
+    monkeypatch.setattr(repair, "SNAPSHOT_SHA256", sha256(table_text))
+    inventory = manifest.with_name("protein_inventory.jsonl")
+    replacements = {
+        table: table.with_suffix(".next"),
+        inventory: inventory.with_suffix(".next"),
+    }
+    replacements[table].write_text(table_text.replace("TIGR01060", "TIGR99999"))
+    replacements[inventory].write_text('{"ptm_examples": []}\n')
+    original_open = Path.open
+
+    def open_then_refresh(source, *args, **kwargs):
+        handle = original_open(source, *args, **kwargs)
+        if source in replacements:
+            replacements.pop(source).replace(source)
+        return handle
+
+    monkeypatch.setattr(Path, "open", open_then_refresh)
+    assert repair.historical_accessions(table) == {"TIGR01060"}
+    updates, coverage_count, _ = plan_receipts(tmp_path, {path: (identifier, old, old, new)})
+    assert coverage_count == 1
+    assert json.loads(updates[manifest])["record_sha256"][path] == sha256(new)
+    assert not replacements

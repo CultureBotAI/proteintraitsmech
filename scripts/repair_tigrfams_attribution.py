@@ -7,6 +7,7 @@ inventory, or validated credit edits and corresponding record hashes with --appl
 import argparse
 import csv
 import hashlib
+import io
 import re
 from contextlib import nullcontext
 from pathlib import Path
@@ -26,10 +27,10 @@ CREDIT = f"source_attribution: {yaml_escape(TIGRFAMS_ATTRIBUTION)}"
 
 
 def historical_accessions(tsv: Path) -> set[str]:
-    with tsv.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != SNAPSHOT_SHA256:
-            raise ValueError("Expected the original PTM import table, SHA-256 " + SNAPSHOT_SHA256)
-    with tsv.open(encoding="utf-8", newline="") as stream:
+    snapshot = tsv.read_bytes()
+    if hashlib.sha256(snapshot).hexdigest() != SNAPSHOT_SHA256:
+        raise ValueError("Expected the original PTM import table, SHA-256 " + SNAPSHOT_SHA256)
+    with io.StringIO(snapshot.decode("utf-8"), newline="") as stream:
         rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
         return {r["#ncbi_accession"].split(".")[0] for r in rows
                 if is_tigrfams_member(r["#ncbi_accession"], r["source"])}
