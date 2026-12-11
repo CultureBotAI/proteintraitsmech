@@ -757,6 +757,13 @@ class RecordChangedError(RecordError):
     """The checked bytes changed before the new record could be installed."""
 
 
+def _ncbifam_terms(text: str) -> tuple:
+    record = yaml.load(text, Loader=_Loader)
+    if not isinstance(record, dict):
+        raise RecordError("Expected an NCBIfam trait mapping when checking source terms")
+    return record.get("license"), record.get("source_attribution")
+
+
 def write_validated_record(
     path, text: str, encoding: str = "utf-8", *, expected_bytes: bytes | None = None,
 ) -> None:
@@ -785,6 +792,9 @@ def write_validated_record(
             candidate.chmod(mode)
             if expected_bytes is not None and (not path.is_file() or path.read_bytes() != expected_bytes):
                 raise RecordChangedError(f"Record changed after preflight: {path}")
+            if expected_bytes is None and path.parent.name == "ncbifam" and path.is_file():
+                if _ncbifam_terms(path.read_text(encoding=encoding)) != _ncbifam_terms(text):
+                    raise RecordChangedError(f"{path}: changing NCBIfam source terms requires a checked preimage")
             os.replace(candidate, path)
     finally:
         candidate.unlink(missing_ok=True)

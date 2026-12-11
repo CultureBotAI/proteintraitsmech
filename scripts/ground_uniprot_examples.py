@@ -5027,14 +5027,14 @@ def _install_promotion_transaction(
         for path in sorted(trait_updates):
             resolved = path.resolve()
             attempted.append(resolved)
-            if expected_traits is None:
-                write_validated_record(resolved, trait_updates[path], encoding="utf-8")
-            else:
-                try:
+            try:
+                if expected_traits is None:
+                    write_validated_record(resolved, trait_updates[path], encoding="utf-8")
+                else:
                     write_validated_record(resolved, trait_updates[path], expected_bytes=expected_traits[path])
-                except RecordChangedError:
-                    attempted.pop()  # this replacement refused a competing edit
-                    raise
+            except RecordChangedError:
+                attempted.pop()  # this replacement refused a competing edit
+                raise
     except BaseException as exc:
         with _interrupts_held() as interrupts:
             rollback_errors: list[str] = []

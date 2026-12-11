@@ -160,7 +160,8 @@ def main() -> int:
     # would eat the rest of the file.
     DEF_RE = re.compile(r"(?m)^definition:[ \t]*>-\n(?:[ \t]+.*\n)+?definition_source:.*$")
     for p in files:
-        text = p.read_text(encoding="utf-8")
+        original = p.read_bytes()
+        text = original.decode("utf-8")
         if not should_enrich(text):
             curated += 1
             continue
@@ -180,7 +181,7 @@ def main() -> int:
             continue
         done += 1
         if args.apply:
-            write_validated_record(p, new, encoding="utf-8")
+            write_validated_record(p, new, encoding="utf-8", expected_bytes=original)
 
     if curated:
         print(f"  skipped {curated:,} showing curation (definition left alone, #175)")

@@ -8,6 +8,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import repair_tigrfams_attribution as repair  # noqa: E402
+import backfill_source_definitions as backfill
 import record_io
 from ground_uniprot_examples import GroundingError, _install_promotion_transaction
 
@@ -109,3 +110,26 @@ def test_normal_ncbifam_reseed_holds_directory_lock_while_merging(tmp_path, monk
     monkeypatch.setattr(record_io, "merge_on_reseed", check_lock)
     record_io.write_record(target, "new\n")
     assert target.read_text() == "new\n"
+
+
+def test_ncbifam_backfill_cannot_reinstall_terms_from_a_stale_read(tmp_path, monkeypatch):
+    directory = tmp_path / "ncbifam"
+    directory.mkdir()
+    path = directory / "member.yaml"
+    old = "identifier: NCBIfam:TIGR02156\nlabel: old label\n" + repair.OLD_LICENSE + "\n"
+    path.write_text(old)
+    monkeypatch.setattr(backfill, "TRAITS", tmp_path)
+    monkeypatch.setattr(backfill, "load_ncbifam", lambda: {"TIGR02156": ("fresh label", "", "")})
+    monkeypatch.setattr(sys, "argv", ["backfill", "--source", "ncbifam", "--apply"])
+
+    def finish_migration(candidate):
+        path.write_text(repair.corrected(old))
+        return []
+
+    monkeypatch.setattr(record_io, "_strict_validation_errors", finish_migration)
+    with pytest.raises(record_io.RecordChangedError, match="changed after preflight"):
+        backfill.main()
+    assert path.read_text() == repair.corrected(old)
+    with pytest.raises(record_io.RecordChangedError, match="requires a checked preimage"):
+        record_io.write_validated_record(path, old)
+    assert path.read_text() == repair.corrected(old)
