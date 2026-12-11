@@ -5006,10 +5006,15 @@ def _install_promotion_transaction(
     """
 
     planned, verify = _plan_artifact_updates(artifact_updates)
+    trait_writes = [
+        (path.resolve(), text, expected_traits[path] if expected_traits is not None else None)
+        for path, text in sorted(trait_updates.items())
+    ]
     targets = [path for path, _payload in planned]
-    targets.extend(path.resolve() for path in sorted(trait_updates))
+    targets.extend(path for path, _text, _expected in trait_writes)
     if len(targets) != len(set(targets)):
         raise GroundingError("promotion transaction contains duplicate output paths")
+    guarded_traits = {path: text for path, text, expected in trait_writes if expected is not None}
     snapshots = {path: path.read_bytes() if path.is_file() else None for path in targets}
     created = _missing_directories(targets)
     attempted: list[Path] = []
@@ -5024,14 +5029,13 @@ def _install_promotion_transaction(
                     f"installed sharded registry does not verify as the intended image: "
                     f"{path} ({installed} != {expected})"
                 )
-        for path in sorted(trait_updates):
-            resolved = path.resolve()
-            attempted.append(resolved)
+        for path, text, expected in trait_writes:
+            attempted.append(path)
             try:
-                if expected_traits is None:
-                    write_validated_record(resolved, trait_updates[path], encoding="utf-8")
+                if expected is None:
+                    write_validated_record(path, text, encoding="utf-8")
                 else:
-                    write_validated_record(resolved, trait_updates[path], expected_bytes=expected_traits[path])
+                    write_validated_record(path, text, expected_bytes=expected)
             except RecordChangedError:
                 attempted.pop()  # this replacement refused a competing edit
                 raise
@@ -5041,9 +5045,9 @@ def _install_promotion_transaction(
             for path in reversed(attempted):
                 try:
                     snapshot = snapshots[path]
-                    if expected_traits is not None and path in trait_updates:
+                    if path in guarded_traits:
                         observed = path.read_bytes() if path.is_file() else None
-                        if observed not in (snapshot, trait_updates[path].encode("utf-8")):
+                        if observed not in (snapshot, guarded_traits[path].encode("utf-8")):
                             rollback_errors.append(f"{path}: preserved a later edit during rollback")
                             continue
                     if snapshot is None:
