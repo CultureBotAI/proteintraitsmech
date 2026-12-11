@@ -13,20 +13,26 @@ Input (fetch via `just fetch-ncbifam`, gitignored):
     ncbi_accession, source_identifier, label, …, family_type, …, product_name,
     gene_symbol, gene_synonyms, ec_numbers, go_terms, …
 
-Idempotent; dry-run unless --apply.
+Dry-run unless --apply. Historical Pfam records with the blanket public-domain
+label stay pending their separate audit (#1498). Changes to records pinned by
+cross-Mech coverage or qualified grounding require a receipt-aware migration.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+import grounding_registry_layout as layout  # noqa: E402
+from record_io import merge_on_reseed, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 # The definition composer is shared with enrich_ncbifam_definitions.py so a fresh
@@ -152,6 +158,42 @@ def build_yaml(acc, label, definition, axis, category, ecs, gos, gene, family_ty
     return "\n".join(lines) + "\n"
 
 
+def checked_seed_batch(pending: list[tuple[Path, str]], apply: bool) -> int:
+    """Count or install seeds after checking every affected external record pin."""
+    if not pending:
+        return 0
+    grounding = REPO_ROOT / "data/grounding"
+    with layout.registry_lock(grounding) if apply else nullcontext():
+        coverage = json.loads((REPO_ROOT / "data/cross_mech/coverage.json").read_bytes())
+        pins = {path: {digest} for path, digest in coverage["record_sha256"].items()}
+        bindings = layout.read_registry(grounding / "qualified_record_bindings.jsonl.d")
+        if bindings.kind != "sharded" or bindings.issues:
+            raise ValueError(f"{bindings.path}: expected verified qualified bindings, got "
+                             f"{bindings.kind}, {bindings.issues[:1]}")
+        for _, _, line in bindings.lines:
+            row = json.loads(line)
+            pins.setdefault(row["record_path"], set()).add(row["record_sha256"])
+
+        writable = []
+        for path, text in pending:
+            hashes = pins.get(path.relative_to(REPO_ROOT).as_posix())
+            if hashes is None:
+                writable.append((path, text))
+                continue
+            if path.is_file():
+                before = path.read_bytes()
+                if (hashes == {hashlib.sha256(before).hexdigest()} and
+                        merge_on_reseed(before.decode("utf-8"), text).encode("utf-8") == before):
+                    continue  # Matching receipts and unchanged bytes need no write.
+            raise ValueError(f"{path}: a coverage or grounding receipt pins this record; "
+                             "use a receipt-aware migration before reseeding")
+        if apply:
+            for path, text in writable:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                write_record(path, text)
+    return len(writable)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
@@ -166,7 +208,8 @@ def main() -> int:
     lines_in = RAW.read_text(encoding="utf-8", errors="replace").splitlines()
     header = lines_in[0].lstrip("#").split("\t")
     idx = {c: i for i, c in enumerate(header)}
-    skipped = total = 0
+    skipped = deferred_pfam = total = 0
+    first_deferred_pfam = ""
     pending = []
     seen = set()
     prior_records = None
@@ -207,9 +250,6 @@ def main() -> int:
         definition = compose_definition(meta, acc, axis, ec_names, go_names)
         total += 1
         path = OUT_DIR / subdir / f"{slugify(label)}-{acc.lower()}.yaml"
-        if path.exists() and not args.force:
-            skipped += 1
-            continue
         if prior_records is None:
             try:
                 prior_records = existing_records()
@@ -217,6 +257,10 @@ def main() -> int:
                 print(exc, file=sys.stderr)
                 return 2
         previous = prior_records.get(f"NCBIfam:{acc}")
+        if previous is None and path.exists():
+            print(f"{path}: existing identifier differs from NCBIfam:{acc}; resolve manually",
+                  file=sys.stderr)
+            return 2
         if previous:
             old_path, old_license, old_attribution = previous
             if old_path != path:
@@ -228,28 +272,44 @@ def main() -> int:
             compare_credit = attribution is not None or old_attribution == TIGRFAMS_ATTRIBUTION
             # The old importer applied the public-domain label to every member.
             legacy_label = old_license == PUBLIC_DOMAIN and not old_attribution
+            if legacy_label and license_tag == "CC0-1.0":
+                deferred_pfam += 1
+                first_deferred_pfam = first_deferred_pfam or acc
+                continue  # Historical Pfam terms are audited and migrated separately (#1498).
             license_conflict = old_license != license_tag and not legacy_label
             if license_conflict or (old_attribution and compare_credit and old_attribution != attribution):
                 print(f"{old_path}: incoming PGAP record {acc} conflicts with an existing "
                       "source attribution, license, or record path; resolve manually before reseeding",
                       file=sys.stderr)
                 return 2
+            if not args.force:
+                if old_license != license_tag or (attribution and not old_attribution):
+                    print(f"{old_path}: {acc} lacks the incoming {license_tag} terms or "
+                          "required attribution; resolve manually before reseeding",
+                          file=sys.stderr)
+                    return 2
+                skipped += 1
+                continue
             attribution = old_attribution or attribution
-        if args.apply:
-            text = build_yaml(acc, label, definition, axis, category, ecs, gos, gene,
-                              family_type, model, license_tag=license_tag, attribution=attribution)
-            pending.append((path, text))
+        text = build_yaml(acc, label, definition, axis, category, ecs, gos, gene,
+                          family_type, model, license_tag=license_tag, attribution=attribution)
+        pending.append((path, text))
 
-    # Check every member's terms before writing, including on a forced re-seed.
-    for path, text in pending:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_record(path, text)
+    if deferred_pfam:
+        print(f"Deferred {deferred_pfam} historical Pfam record(s) with the blanket "
+              f"public-domain label (first: {first_deferred_pfam}); see #1498.", file=sys.stderr)
+    try:
+        writes = checked_seed_batch(pending, args.apply)
+    except (OSError, ValueError, KeyError) as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    skipped += len(pending) - writes
     print(f"{total} NCBIfam families → SEQ_DOMAIN / SEQ_HOMOLOGOUS_SUPERFAMILY / "
           f"SEQ_REPEAT / FUNC_PROTEIN_FAMILY (by isology type).")
     if args.apply:
-        print(f"Wrote {len(pending)}; skipped {skipped} existing.")
+        print(f"Wrote {writes}; skipped {skipped} existing.")
     else:
-        print(f"Dry-run — would write {total - skipped}; {skipped} exist.")
+        print(f"Dry-run — would write {writes}; skipped {skipped} existing.")
     return 0
 
 

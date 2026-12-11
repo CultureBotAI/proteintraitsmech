@@ -1,5 +1,7 @@
 """Verify that the PGAP seeder publishes the terms of each member collection (#1445)."""
 
+import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -13,7 +15,14 @@ import seed_ncbifam as seeder
 @pytest.fixture
 def seed_table(tmp_path, monkeypatch):
     source = tmp_path / "hmm_PGAP.tsv"
-    output = tmp_path / "traits"
+    output = tmp_path / "data/traits"
+    coverage = tmp_path / "data/cross_mech/coverage.json"
+    coverage.parent.mkdir(parents=True)
+    coverage.write_text(json.dumps({"record_sha256": {}}))
+    bindings = tmp_path / "data/grounding/qualified_record_bindings.jsonl.d"
+    bindings.mkdir(parents=True)
+    (bindings / "manifest.json").write_text(seeder.layout.build_manifest_text({}))
+    monkeypatch.setattr(seeder, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(seeder, "RAW", source)
     monkeypatch.setattr(seeder, "OUT_DIR", output)
     monkeypatch.setattr(seeder, "load_go_names", dict)
@@ -86,6 +95,7 @@ def test_unreviewed_or_conflicting_terms_block_writes(seed_table, accession, sou
 
 @pytest.mark.parametrize(("contributor", "source_id", "label", "force"), [
     ("NCBIFAM", "", "enolase", True),
+    ("NCBIFAM", "", "enolase", False),
     ("EBI-EMBL", "PF00001.1", "renamed family", True),
     ("EBI-EMBL", "PF00001.1", "renamed family", False),
 ])
@@ -107,14 +117,69 @@ def test_changed_contributor_blocks_the_entire_reseed(seed_table, contributor, s
         assert record.read_bytes() == before
 
 
-def test_existing_path_without_force_skips_the_credit_check(seed_table, monkeypatch):
+def test_existing_path_missing_required_credit_blocks_nonforced_batch(seed_table):
     output, run = seed_table
-    assert run([("NF012345.1", "", "JCVI", "enolase", "domain")], "--apply") == 0
+    member = ("NF012345.1", "", "JCVI", "enolase", "domain")
+    assert run([member], "--apply") == 0
+    path = next(output.rglob("*.yaml"))
+    path.write_text(path.read_text().split("source_attribution:")[0])
+    before = path.read_bytes()
+    new = ("NF000008.1", "", "NCBIFAM", "new family", "equivalog")
+    for flags in [[], ["--apply"]]:
+        assert run([new, member], *flags) == 2
+        assert list(output.rglob("*.yaml")) == [path]
+        assert path.read_bytes() == before
+
+
+def test_historical_pfam_terms_are_reported_and_deferred_in_both_modes(seed_table, capsys):
+    output, run = seed_table
+    member = ("NF012345.1", "PF00001.1", "EBI-EMBL", "family", "domain")
+    new = ("NF000008.1", "", "NCBIFAM", "new family", "equivalog")
+    assert run([member], "--apply") == 0
+    path = next(output.rglob("*.yaml"))
+    path.write_text(path.read_text().replace("CC0-1.0", seeder.PUBLIC_DOMAIN))
+    before = path.read_bytes()
+    for flags in [[], ["--force"], ["--apply"], ["--apply", "--force"]]:
+        assert run([new, member], *flags) == 0
+        error = capsys.readouterr().err
+        assert "Deferred 1 historical Pfam" in error and "NF012345" in error and "#1498" in error
+        assert path.read_bytes() == before
+    assert len(list(output.rglob("*.yaml"))) == 2
+
+
+@pytest.mark.parametrize("pin", ["coverage", "binding"])
+def test_forced_seed_preserves_external_pins_before_any_write(seed_table, tmp_path, pin, capsys):
+    output, run = seed_table
+    member = ("NF012345.1", "", "NCBIFAM", "family", "domain")
+    assert run([member], "--apply") == 0
     path = next(output.rglob("*.yaml"))
     before = path.read_bytes()
-    monkeypatch.setattr(seeder, "existing_records", lambda: pytest.fail("should skip"))
-    assert run([("NF012345.2", "", "NCBIFAM", "enolase", "domain")], "--apply") == 0
-    assert path.read_bytes() == before
+    relative = path.relative_to(tmp_path).as_posix()
+    digest = hashlib.sha256(before).hexdigest()
+    if pin == "coverage":
+        coverage = tmp_path / "data/cross_mech/coverage.json"
+        coverage.write_text(json.dumps({"record_sha256": {relative: digest}}))
+    else:
+        registry = tmp_path / "data/grounding/qualified_record_bindings.jsonl.d"
+        row = {"evidence_id": "ug-evidence:" + "a" * 64, "record_path": relative,
+               "record_sha256": digest}
+        for target, data in seeder.layout.plan_sharded_write(registry, seeder.layout.canonical_line(row)):
+            target.write_bytes(data)
+    # A pinned record whose prospective bytes and receipts already match needs no write.
+    assert run([member], "--apply", "--force") == 0
+    assert "Wrote 0; skipped 1" in capsys.readouterr().out
+    changed = ("NF012345.2", "", "JCVI", "family", "domain")
+    new = ("NF000008.1", "", "NCBIFAM", "new family", "equivalog")
+    for flags in [["--force"], ["--apply", "--force"]]:
+        assert run([new, changed], *flags) == 2
+        assert "receipt-aware migration" in capsys.readouterr().err
+        assert list(output.rglob("*.yaml")) == [path]
+        assert path.read_bytes() == before
+
+    # A missing pinned target cannot be silently re-created with fresh bytes either.
+    path.unlink()
+    assert run([new, changed], "--apply") == 2
+    assert not list(output.rglob("*.yaml"))
 
 
 def test_forced_reseed_requires_review_before_replacing_curator_credit(seed_table):
