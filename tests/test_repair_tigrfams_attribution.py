@@ -1,6 +1,7 @@
 """Historical TIGRFAMs migration scope and text preservation (#1445)."""
 
 from pathlib import Path
+import os
 import sys
 
 import pytest
@@ -10,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import repair_tigrfams_attribution as repair  # noqa: E402
 import backfill_source_definitions as backfill
 import backfill_source_citations as citations
+import enrich_ncbifam_definitions as enrichment
 import record_io
 from ground_uniprot_examples import GroundingError, _install_promotion_transaction
 
@@ -162,19 +164,26 @@ def test_record_only_batch_rolls_back_if_a_later_validation_fails(tmp_path, monk
     assert {path: path.read_text() for path in originals} == originals
 
 
-def test_ncbifam_citation_job_preserves_a_newer_attribution(tmp_path, monkeypatch):
+@pytest.fixture
+def citation_member(tmp_path, monkeypatch):
     subdir = "function/protein_family/ncbifam"
     directory = tmp_path / subdir
     directory.mkdir(parents=True)
     path = directory / "member.yaml"
-    old = "identifier: NCBIfam:TIGR00351\n" + repair.OLD_LICENSE + "\n"
-    path.write_text(old)
+    path.write_text("identifier: NCBIfam:TIGR00351\nlabel: member\ntrait_axis: FUNCTION\n"
+                    + repair.OLD_LICENSE + "\n")
     monkeypatch.setattr(citations, "TRAITS", tmp_path)
     monkeypatch.setattr(citations, "SOURCES", {
         "ncbifam": ([subdir], lambda: {"NCBIfam:TIGR00351": ["12345678"]})
     })
     monkeypatch.setattr(citations, "resolve_dois", lambda _pmids: {})
     monkeypatch.setattr(sys, "argv", ["backfill", "--sources", "ncbifam", "--apply"])
+    return path
+
+
+def test_ncbifam_citation_job_preserves_a_newer_attribution(citation_member, monkeypatch):
+    path = citation_member
+    old = path.read_text()
     build_evidence = citations.evidence_block
 
     def finish_migration(*args):
@@ -190,3 +199,87 @@ def test_ncbifam_citation_job_preserves_a_newer_attribution(tmp_path, monkeypatc
     assert citations.main() == 0
     assert "PMID:12345678" in path.read_text()
     assert repair.CREDIT in path.read_text()
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r", b"\r\n"])
+@pytest.mark.parametrize("existing_evidence", [False, True])
+def test_checked_citations_preserve_existing_evidence(citation_member, newline, existing_evidence):
+    path = citation_member
+    original = path.read_bytes()
+    if existing_evidence:
+        original += b"evidence:\n- reference: PMID:87654321\n"
+    original = original.replace(b"\n", newline)
+    path.write_bytes(original)
+    assert citations.main() == 0
+    evidence = yaml.safe_load(path.read_bytes())["evidence"]
+    if existing_evidence:
+        assert path.read_bytes() == original
+        assert evidence == [{"reference": "PMID:87654321"}]
+    else:
+        assert [item["reference"] for item in evidence] == ["PMID:12345678"]
+        assert b"\r" not in path.read_bytes()
+
+
+def test_checked_citations_follow_the_original_link(citation_member, tmp_path):
+    target = tmp_path / "backing.yaml"
+    citation_member.rename(target)
+    citation_member.symlink_to(target)
+    assert citations.main() == 0
+    assert citation_member.is_symlink()
+    assert yaml.safe_load(target.read_bytes())["evidence"][0]["reference"] == "PMID:12345678"
+
+
+def test_checked_citations_reject_a_retargeted_link_with_identical_bytes(citation_member, tmp_path, monkeypatch):
+    original = citation_member.read_bytes()
+    first, second = tmp_path / "first.yaml", tmp_path / "second.yaml"
+    citation_member.rename(first)
+    second.write_bytes(original)
+    citation_member.symlink_to(first)
+
+    def retarget(_candidate):
+        citation_member.unlink()
+        citation_member.symlink_to(second)
+        return []
+
+    monkeypatch.setattr(record_io, "_strict_validation_errors", retarget)
+    with pytest.raises(record_io.RecordChangedError, match="changed after preflight"):
+        citations.main()
+    assert citation_member.resolve() == second
+    assert first.read_bytes() == second.read_bytes() == original
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write read-only records")
+def test_checked_citations_require_write_permission_on_the_file(citation_member):
+    original = citation_member.read_bytes()
+    citation_member.chmod(0o444)
+    with pytest.raises(PermissionError):
+        citations.main()
+    assert citation_member.read_bytes() == original
+    assert citation_member.stat().st_mode & 0o777 == 0o444
+
+
+@pytest.mark.parametrize("newline", [b"\r", b"\r\n"])
+def test_definition_editors_parse_normalized_lines_and_match_raw_preimages(tmp_path, monkeypatch, newline):
+    directory = tmp_path / "function/protein_family/ncbifam"
+    directory.mkdir(parents=True)
+    path = directory / "member.yaml"
+    text = ("identifier: NCBIfam:TIGR02156\nlabel: old label\ntrait_axis: FUNCTION\n"
+            "definition: >-\n  Old definition.\ndefinition_source: NCBIfam\n" + repair.OLD_LICENSE + "\n")
+    original = text.encode().replace(b"\n", newline)
+    path.write_bytes(original)
+    monkeypatch.setattr(backfill, "TRAITS", tmp_path)
+    monkeypatch.setattr(backfill, "load_ncbifam", lambda: {"TIGR02156": ("fresh label", "", "")})
+    monkeypatch.setattr(sys, "argv", ["backfill", "--source", "ncbifam", "--apply"])
+    assert backfill.main() == 0
+    assert yaml.safe_load(path.read_text())["label"] == "fresh label"
+    path.write_bytes(original)
+    monkeypatch.setattr(enrichment, "TRAITS", tmp_path)
+    for name in ("TSV", "GO_OBO", "EC_DAT"):
+        monkeypatch.setattr(enrichment, name, path)
+    monkeypatch.setattr(enrichment, "load_meta", lambda: {"TIGR02156": {}})
+    monkeypatch.setattr(enrichment, "load_go_names", dict)
+    monkeypatch.setattr(enrichment, "load_ec_names", dict)
+    monkeypatch.setattr(enrichment, "compose", lambda *_: "New definition.")
+    monkeypatch.setattr(sys, "argv", ["enrich", "--apply"])
+    assert enrichment.main() == 0
+    assert yaml.safe_load(path.read_text())["definition"] == "New definition."

@@ -21,7 +21,7 @@ import re
 import sys
 from pathlib import Path
 
-from record_io import insert_before_license, write_validated_record
+from record_io import decode_record_snapshot, insert_before_license, write_validated_record
 from yaml_emit import yaml_escape  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -179,7 +179,7 @@ def main() -> int:
             if "/ncbifam/" not in str(path):
                 continue
             original = path.read_bytes()
-            text = original.decode("utf-8")
+            text = decode_record_snapshot(original, errors="replace")
             if not should_enrich(text):
                 curated += 1
                 continue

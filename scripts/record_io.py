@@ -726,6 +726,17 @@ def _strict_validation_errors(path: Path) -> list[dict]:
     return validate_one(path)
 
 
+def validate_record_candidate(path: Path, candidate: Path) -> None:
+    errors = _strict_validation_errors(candidate)
+    if errors:
+        raise RecordValidationError(path, errors)
+
+
+def decode_record_snapshot(data: bytes, *, errors: str = "strict") -> str:
+    """Match UTF-8 read_text's universal newlines while retaining the caller's preimage."""
+    return data.decode("utf-8", errors=errors).replace("\r\n", "\n").replace("\r", "\n")
+
+
 _locked_directories = ContextVar("locked_record_directories", default=frozenset())
 
 
@@ -786,9 +797,7 @@ def write_validated_record(
     candidate = Path(tmp_name)
     try:
         candidate.write_text(text, encoding=encoding)
-        errors = _strict_validation_errors(candidate)
-        if errors:
-            raise RecordValidationError(path, errors)
+        validate_record_candidate(path, candidate)
         with ncbifam_writer_lock(path.parent):
             mode = (path.stat().st_mode & 0o777) if path.exists() else 0o644
             candidate.chmod(mode)

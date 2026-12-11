@@ -33,7 +33,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import grounding_registry_layout as layout  # noqa: E402
-from record_io import merge_on_reseed, ncbifam_writer_lock, write_record  # noqa: E402
+from record_io import decode_record_snapshot, merge_on_reseed, ncbifam_writer_lock, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 # The definition composer is shared with enrich_ncbifam_definitions.py so a fresh
@@ -205,7 +205,7 @@ def checked_seed_batch(pending: list[PlannedSeed], apply: bool) -> int:
             if path.is_file():
                 before = path.read_bytes()
                 if (hashes == {hashlib.sha256(before).hexdigest()} and
-                        merge_on_reseed(before.decode("utf-8"), seed.text).encode("utf-8") == before):
+                        merge_on_reseed(decode_record_snapshot(before), seed.text).encode("utf-8") == before):
                     continue  # Matching receipts and unchanged bytes need no write.
             raise ValueError(f"{path}: a coverage or grounding receipt pins this record; "
                              "use a receipt-aware migration before reseeding")
