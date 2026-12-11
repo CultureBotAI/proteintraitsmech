@@ -63,9 +63,10 @@ def test_pgaps_member_terms_survive_a_forced_reseed(seed_table):
                         "https://creativecommons.org/licenses/by-sa/4.0/"):
         assert attribution in tigr_record["source_attribution"]
     assert records["NCBIfam:NF100001"]["license"] == "CC0-1.0"
+    assert "Pfam PF00001 family data (CC0-1.0) via NCBI PGAP" in records["NCBIfam:NF100001"]["source_attribution"]
     for key in ("NCBIfam:NF000008", "NCBIfam:NF100000"):
         assert records[key]["license"] == "US Government public domain"
-    for key in ("NCBIfam:NF000008", "NCBIfam:NF100000", "NCBIfam:NF100001"):
+    for key in ("NCBIfam:NF000008", "NCBIfam:NF100000"):
         assert "source_attribution" not in records[key]
     after = tigr.read_bytes()
     assert run(rows, "--apply", "--force") == 0
@@ -138,7 +139,7 @@ def test_historical_pfam_terms_are_reported_and_deferred_in_both_modes(seed_tabl
     new = ("NF000008.1", "", "NCBIFAM", "new family", "equivalog")
     assert run([member], "--apply") == 0
     path = next(output.rglob("*.yaml"))
-    path.write_text(path.read_text().replace("CC0-1.0", seeder.PUBLIC_DOMAIN))
+    path.write_text(path.read_text().split("source_attribution:")[0].replace("CC0-1.0", seeder.PUBLIC_DOMAIN))
     before = path.read_bytes()
     for flags in [[], ["--force"], ["--apply"], ["--apply", "--force"]]:
         assert run([new, member], *flags) == 0
@@ -146,6 +147,21 @@ def test_historical_pfam_terms_are_reported_and_deferred_in_both_modes(seed_tabl
         assert "Deferred 1 historical Pfam" in error and "NF012345" in error and "#1498" in error
         assert path.read_bytes() == before
     assert len(list(output.rglob("*.yaml"))) == 2
+
+
+def test_pfam_reseed_preserves_family_identity_and_handles_prior_cc0_records(seed_table):
+    output, run = seed_table
+    row = ("NF012345.1", "PF00001.1", "EBI-EMBL", "family", "domain")
+    assert run([row], "--apply") == 0
+    path = next(output.rglob("*.yaml"))
+    credited = path.read_bytes()
+    prior = credited.split(b"source_attribution:")[0]
+    path.write_bytes(prior)
+    assert run([row], "--apply") == 0 and path.read_bytes() == prior
+    assert run([row], "--force", "--apply") == 0 and path.read_bytes() == credited
+    assert run([(row[0], "PF00001.2", *row[2:])], "--apply", "--force") == 0
+    assert run([(row[0], "PF00002.1", *row[2:])], "--apply", "--force") == 2
+    assert path.read_bytes() == credited
 
 
 @pytest.mark.parametrize("pin", ["coverage", "binding"])

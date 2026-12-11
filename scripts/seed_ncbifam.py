@@ -13,8 +13,8 @@ Input (fetch via `just fetch-ncbifam`, gitignored):
     ncbi_accession, source_identifier, label, …, family_type, …, product_name,
     gene_symbol, gene_synonyms, ec_numbers, go_terms, …
 
-Dry-run unless --apply. Historical Pfam records with the blanket public-domain
-label stay pending their separate audit (#1498). Changes to records pinned by
+Dry-run unless --apply. Use the historical member repair for Pfam records with
+the blanket public-domain label (#1498). Changes to records pinned by
 cross-Mech coverage or qualified grounding require a receipt-aware migration.
 """
 
@@ -71,7 +71,11 @@ def member_terms(accession: str, source: str, source_identifier: str) -> tuple[s
     # The EBI-EMBL field identifies the contributor. A Pfam entry in that
     # contributor's source_identifier identifies the CC0 member collection.
     if source == "EBI-EMBL" and re.fullmatch(r"PF[0-9]{5}(?:\.[0-9]+)?", source_identifier):
-        return "CC0-1.0", None
+        family = source_identifier.split(".")[0]
+        return "CC0-1.0", (
+            f"Pfam {family} family data (CC0-1.0) via NCBI PGAP. "
+            "PTM uses PGAP annotations to describe the trait. Separately sourced annotations retain their terms."
+        )
     raise ValueError(f"{accession}: unreviewed PGAP source {source!r}, identifier {source_identifier!r}")
 
 
@@ -326,7 +330,9 @@ def main() -> int:
                       file=sys.stderr)
                 return 2
             if not args.force:
-                if old_license != license_tag or (attribution and not old_attribution):
+                # CC0 Pfam records from the preceding seeder lack a source note.
+                # They can be skipped normally or acquire it on a forced reseed.
+                if old_license != license_tag or (attribution == TIGRFAMS_ATTRIBUTION and not old_attribution):
                     print(f"{old_path}: {acc} lacks the incoming {license_tag} terms or "
                           "required attribution; resolve manually before reseeding",
                           file=sys.stderr)
