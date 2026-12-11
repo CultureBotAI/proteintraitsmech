@@ -137,6 +137,7 @@ const run=code=>vm.runInContext(code,context);
  assert.match(retry,/Records could not be loaded/); assert.match(retry,/_retryShardLoad/);
  finishOld(); await oldList; assert.equal(node('results').innerHTML,retry);
  shardLoad=async()=>{}; await run('renderList()'); assert.match(node('results').innerHTML,/2 records/);
+ assert.equal(context.document.title, 'Browse — ProteinTraitsMech');
  assert.deepEqual(JSON.parse(run('JSON.stringify(parseHashParams("#src=LinkML+LSF&src=A%2BB&cat=A&cat=B"))')),
   {axis:[],src:['LinkML LSF','A+B'],cat:['A','B'],sta:[]});
  assert.equal(run('parseHashParams("#src=bad%escape&__proto__=ignored").src[0]'),'bad%escape');
@@ -164,6 +165,7 @@ const run=code=>vm.runInContext(code,context);
  await run('route()');
  assert.equal(node('q').value, '');
  assert.equal(run('LAST_RESULTS_HASH'), catalogueHash);
+ assert.equal(context.document.title, 'Catalytic diagrams — ProteinTraitsMech');
  const entries = [...node('results').innerHTML.matchAll(/<a href="#record=([^"]+)">([^<]+)<\/a>/g)];
  assert.deepEqual(entries.map(link => decodeURIComponent(link[1])), JSON.parse(run('JSON.stringify([...diagramTraits.keys()])')));
  assert.ok(entries.every(link => link[2] && !link[2].startsWith('MCSA:')));

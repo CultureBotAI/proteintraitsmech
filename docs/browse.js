@@ -217,6 +217,7 @@ async function route() {
   applyHashFacets(params);
   PAGE = Math.max(0, Number.parseInt(state.get("page"), 10) || 0);
   if (h === "#diagrams") {
+    document.title = "Catalytic diagrams — ProteinTraitsMech";
     const links = [...diagramTraits].map(([id, label]) =>
       `<li><a href="#record=${encodeURIComponent(id)}">${escapeHTML(label)}</a></li>`).join("");
     document.getElementById("results").innerHTML = `<section class="landing">
@@ -481,6 +482,7 @@ function filterRecords() {
 /* ------------------------------------------------------------------ */
 
 async function renderList() {
+  document.title = "Browse — ProteinTraitsMech";
   const generation = ++LIST_RENDER_GENERATION;
   const hash = window.location.hash;
   const isCurrent = () => generation === LIST_RENDER_GENERATION && window.location.hash === hash;

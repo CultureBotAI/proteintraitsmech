@@ -19,13 +19,18 @@ def main():
             page = browser.new_page(viewport={"width": width, "height": 800})
             errors = []
             page.on("pageerror", lambda error, *, captured=errors: captured.append(str(error)))
+            heading = page.get_by_role("heading", name="Catalytic diagrams")
+            catalogue_title = "Catalytic diagrams — ProteinTraitsMech"
+            page.goto(urljoin(args.base_url, "browse.html#diagrams"))
+            expect(heading).to_be_focused()
+            expect(page).to_have_title(catalogue_title)
             for entry in ("index.html", "browse.html"):
                 page.goto(urljoin(args.base_url, entry))
                 link = page.get_by_role("link", name=re.compile(r"^Catalytic diagrams"))
                 link.focus()
                 page.keyboard.press("Enter")
-                heading = page.get_by_role("heading", name="Catalytic diagrams")
                 expect(heading).to_be_focused()
+                expect(page).to_have_title(catalogue_title)
             links = page.locator("#results li a")
             examples = [(link.inner_text(), link.get_attribute("href")) for link in links.all()]
             assert examples and len({href for _, href in examples}) == len(examples)
@@ -34,12 +39,14 @@ def main():
                 item.focus()
                 page.keyboard.press("Enter")
                 expect(page.locator(".detail h1")).to_have_text(label, timeout=60000)
+                expect(page).to_have_title(f"{label} — ProteinTraitsMech")
                 expect(page.locator(".detail .cid")).to_have_text(unquote(href.split("=", 1)[1]))
                 expect(page.locator(".causal-figure svg").first).to_be_visible()
                 back = page.get_by_role("link", name=re.compile("back to catalytic diagrams"))
                 back.focus()
                 page.keyboard.press("Enter")
                 expect(heading).to_be_focused()
+                expect(page).to_have_title(catalogue_title)
             assert not errors, errors
             print(f"{width}px: both entry points, {len(examples)} named diagrams, keyboard return")
             page.close()
