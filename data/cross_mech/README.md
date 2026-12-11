@@ -75,6 +75,9 @@ just build-cross-mech-inventory --residue-frame data/raw/align_cache/residue_fra
 Use the same builder inputs with `--check` to verify reproducibility. Existing
 input lanes and previous review batches cannot be silently omitted when replacing
 an existing inventory; a minimal/cold build must use a separate `--out` directory.
+During `--apply`, the builder holds the grounding and NCBIfam writer locks while
+reading traits and installing the inventory. If a grounding writer holds the lock,
+retry after it finishes. Each record pin hashes the YAML bytes used for its example.
 Discovery snapshots/receipts are ignored; normalized sequences and annotations credit
 [UniProt (CC BY 4.0)](https://www.uniprot.org/help/license). They are **not**
 promotion evidence. Generic annotations retain source features/evidence codes,
