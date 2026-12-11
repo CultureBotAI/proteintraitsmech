@@ -22,6 +22,9 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from seed_ncbifam import member_terms  # noqa: E402
+
 IMPORT = "f13d82c30479c85a99704384435759fbf6a21377"
 OCTOBER = "93c1a021d76a94fd299e0a1e3cf8f1b9671a3703"
 BASELINE = "b9b0b3836dde9fa7731f1f21c1c04421041f1697"
@@ -117,10 +120,10 @@ def snapshot(rev, cohort):
             "mapping_status",
         ):
             fields[field][record.get(field) or "(absent)"] += 1
-        for field in ("canonical_examples", "evidence", "cross_references", "synonyms"):
-            if record.get(field):
-                counts["with_" + field] += 1
-                counts[field + "_items"] += len(record[field])
+        for field in ("canonical_examples", "evidence", "xrefs", "mapped_xrefs", "synonyms"):
+            items = record.get(field) or []
+            counts["with_" + field] += bool(items)
+            counts[field + "_items"] += len(items)
         for column in ("label", "product_name", "name_orig", "hmm_name"):
             if label == row[column]:
                 counts["label_equals_pgap_" + column] += 1
@@ -215,6 +218,33 @@ def published_surfaces(folder, records):
     }
 
 
+def verify_credit(record, row):
+    """Allow curator credit alongside the complete family-specific, scoped source statement.
+
+    >>> row = {"#ncbi_accession": "NF023289.7", "source": "EBI-EMBL", "source_identifier": "PF11861.14"}
+    >>> license_tag, scoped = member_terms(row["#ncbi_accession"], row["source"], row["source_identifier"])
+    >>> "https://creativecommons.org/publicdomain/zero/1.0/" in scoped
+    True
+    >>> record = {"identifier": "NCBIfam:NF023289", "license": license_tag}
+    >>> verify_credit({**record, "source_attribution": "Earlier credit. " + scoped + " Later credit."}, row)
+    >>> verify_credit({**record, "source_attribution": "The whole record is Pfam PF11861 CC0."}, row)
+    Traceback (most recent call last):
+        ...
+    ValueError: Incomplete Pfam source credit: NCBIfam:NF023289
+    """
+    license_tag, expected = member_terms(
+        row["#ncbi_accession"], row["source"], row["source_identifier"]
+    )
+    credit = record.get("source_attribution")
+    if (
+        license_tag != "CC0-1.0"
+        or record.get("license") != license_tag
+        or not expected
+        or (not isinstance(credit, str) or expected not in credit)
+    ):
+        raise ValueError(f"Incomplete Pfam source credit: {record['identifier']}")
+
+
 def verify_working(cohort, records):
     """Reverse the two-line rights edit in memory and compare to each immutable baseline byte hash."""
     if records.keys() != cohort.keys():
@@ -233,10 +263,7 @@ def verify_working(cohort, records):
                 f"Reversing the rights change did not reproduce the exact input: {key}"
             )
         record = yaml.load(raw, Loader=LOADER)
-        family = cohort[key]["source_identifier"].split(".")[0]
-        credit = record.get("source_attribution") or ""
-        if record["license"] != "CC0-1.0" or not re.search(rf"\bPfam {family}\b", credit):
-            raise ValueError(f"Missing Pfam family credit: {key}")
+        verify_credit(record, cohort[key])
         result[key] = {
             **baseline,
             "sha256": hashlib.sha256(raw).hexdigest(),
@@ -272,7 +299,6 @@ def audit_history(cohort, detail):
 
 def verify_browser_canary(record_path, output, cohort):
     """Use the production YAML reader and writer, then reopen the routed disk bucket."""
-    sys.path.insert(0, str(ROOT / "scripts"))
     import build_docs_index as browser
 
     path = ROOT / record_path
@@ -283,9 +309,7 @@ def verify_browser_canary(record_path, output, cohort):
     if changed != sorted(RIGHTS):
         raise ValueError(f"Unexpected changed fields: {changed}")
     key = after["identifier"]
-    family = cohort[key]["source_identifier"].split(".")[0]
-    if after["license"] != "CC0-1.0" or family not in after["source_attribution"]:
-        raise ValueError(f"Uncorrected Pfam attribution for {key}")
+    verify_credit(after, cohort[key])
     output.mkdir(parents=True, exist_ok=False)
     browser.OUT_DIR = output
     loaded = browser.load_record(

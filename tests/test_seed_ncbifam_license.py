@@ -63,7 +63,10 @@ def test_pgaps_member_terms_survive_a_forced_reseed(seed_table):
                         "https://creativecommons.org/licenses/by-sa/4.0/"):
         assert attribution in tigr_record["source_attribution"]
     assert records["NCBIfam:NF100001"]["license"] == "CC0-1.0"
-    assert "Pfam PF00001 family data (CC0-1.0) via NCBI PGAP" in records["NCBIfam:NF100001"]["source_attribution"]
+    pfam = records["NCBIfam:NF100001"]["source_attribution"]
+    for part in ("Pfam PF00001 family data", "CC0-1.0", "https://creativecommons.org/publicdomain/zero/1.0/",
+                 "via NCBI PGAP", "Separately sourced annotations retain their terms."):
+        assert part in pfam
     for key in ("NCBIfam:NF000008", "NCBIfam:NF100000"):
         assert records[key]["license"] == "US Government public domain"
     for key in ("NCBIfam:NF000008", "NCBIfam:NF100000"):

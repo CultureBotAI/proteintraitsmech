@@ -73,7 +73,7 @@ def member_terms(accession: str, source: str, source_identifier: str) -> tuple[s
     if source == "EBI-EMBL" and re.fullmatch(r"PF[0-9]{5}(?:\.[0-9]+)?", source_identifier):
         family = source_identifier.split(".")[0]
         return "CC0-1.0", (
-            f"Pfam {family} family data (CC0-1.0) via NCBI PGAP. "
+            f"Pfam {family} family data (CC0-1.0, https://creativecommons.org/publicdomain/zero/1.0/) via NCBI PGAP. "
             "PTM uses PGAP annotations to describe the trait. Separately sourced annotations retain their terms."
         )
     raise ValueError(f"{accession}: unreviewed PGAP source {source!r}, identifier {source_identifier!r}")

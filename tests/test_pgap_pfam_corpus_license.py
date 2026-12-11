@@ -10,6 +10,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from repair_tigrfams_attribution import inventory  # noqa: E402
+from seed_ncbifam import member_terms  # noqa: E402
 
 
 def test_pgap_pfam_records_keep_the_correct_source_family_and_terms():
@@ -28,7 +29,7 @@ def test_pgap_pfam_records_keep_the_correct_source_family_and_terms():
     for accession, path in paths.items():
         record = yaml.load(path.read_bytes(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         family = families[accession]
-        if (record.get("license") != "CC0-1.0"
-                or f"Pfam {family} " not in (record.get("source_attribution") or "")):
-            errors.append(f"{accession} requires CC0-1.0 and credit to Pfam {family}")
+        license_tag, credit = member_terms(accession, "EBI-EMBL", family)
+        if record.get("license") != license_tag or credit not in (record.get("source_attribution") or ""):
+            errors.append(f"{accession} requires {license_tag} and the scoped credit to Pfam {family}")
     assert not errors, "\n".join(errors[:20])
