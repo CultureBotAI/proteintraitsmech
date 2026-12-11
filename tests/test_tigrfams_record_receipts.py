@@ -135,7 +135,7 @@ def test_torn_shard_install_must_match_verified_preimage_and_intended_update(tmp
     original = binding_preimage(tmp_path, bindings)
     assert original.path != bindings
     assert original.logical_sha256 == sha256(before)
-    verify_partial_install(bindings, original.path, after)
+    assert verify_partial_install(bindings, original.path, after) == 1
     first.write_bytes(payload.replace(b"b" * 64, b"c" * 64))
     with pytest.raises(ValueError, match="differs from both"):
         verify_partial_install(bindings, original.path, after)

@@ -136,6 +136,8 @@ def main() -> int:
         print(f"{len(paths)} historical records checked; {len(changes)} record(s), "
               f"{coverage_count} coverage pin(s), and {binding_count} grounding binding(s) "
               f"{'corrected' if args.apply else 'requiring correction'}.")
+        if not binding_count and ROOT / "data/grounding/qualified_record_bindings.jsonl.d" in receipts:
+            print("Binding registry manifest " + ("corrected." if args.apply else "requires correction."))
         return int(args.check and bool(changes or receipts))
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")

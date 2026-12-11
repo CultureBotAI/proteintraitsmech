@@ -70,15 +70,20 @@ def binding_preimage(root: Path, path: Path) -> layout.RegistryImage:
     raise ValueError(f"{path}: expected a verified sharded registry or its saved preimage: {image.issues[:1]}")
 
 
-def verify_partial_install(path: Path, original: Path, prospective: str) -> None:
-    """A stopped license repair can leave only complete old or intended shards."""
+def verify_partial_install(path: Path, original: Path, prospective: str) -> int:
+    """Check each live shard and count the binding rows still awaiting repair."""
     final_shards = layout.split_registry_text(prospective)
     if {p.name for p in path.iterdir()} != set(final_shards) | {layout.MANIFEST_NAME}:
         raise ValueError(f"{path}: binding shard set changed during the interrupted install")
+    pending = 0
     for name, new in final_shards.items():
         observed = (path / name).read_bytes()
-        if observed != new and observed != (original / name).read_bytes():
+        if observed == new:
+            continue
+        if observed != (original / name).read_bytes():
             raise ValueError(f"{path / name}: binding shard differs from both verified images")
+        pending += sum(a != b for a, b in zip(observed.split(b"\n"), new.split(b"\n"), strict=True))
+    return pending
 
 
 def plan_receipts(
@@ -177,6 +182,6 @@ def plan_receipts(
     if binding_count or bindings.path != bindings_path:
         prospective = "".join(lines)
         if bindings.path != bindings_path:
-            verify_partial_install(bindings_path, bindings.path, prospective)
+            binding_count = verify_partial_install(bindings_path, bindings.path, prospective)
         outputs[bindings_path] = prospective
     return outputs, coverage_count, binding_count
