@@ -20,10 +20,12 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def checked_pin(stored: str, live: str, original: str, corrected: str, path: str) -> str:
-    """A retry may find either side of the licence-only edit installed first."""
+def checked_pin(stored: str, live: str, originals: tuple[str, ...], corrected: str, path: str) -> str:
+    """A retry may find the record or its receipts already installed."""
     corrected_hash = sha256(corrected)
-    if live not in (original, corrected) or stored not in (sha256(original), corrected_hash):
+    if (live != corrected and live not in originals) or (
+        stored != corrected_hash and all(stored != sha256(original) for original in originals)
+    ):
         raise ValueError(f"{path}: stale record_sha256 cannot be refreshed")
     return corrected_hash
 
@@ -88,14 +90,23 @@ def verify_partial_install(path: Path, original: Path, prospective: str) -> int:
 
 
 def plan_receipts(
-    root: Path, records: dict[str, tuple[str, str, str, str]]
+    root: Path, records: dict[str, tuple[str, str, tuple[str, ...], str]]
 ) -> tuple[dict[Path, str], int, int]:
     """Return prospective outputs and changed row counts, preserving evidence and gate IDs.
 
-    records maps a relative path to (identifier, live text, exact original text,
+    records maps a relative path to (identifier, live text, possible exact preimages,
     corrected text). Both a first run and a retry after an interrupted older
     version of the migration must pass the same stored-preimage check.
     """
+    prior_pins = {}
+
+    def target_hash(path, stored):
+        _, live, originals, corrected = records[path]
+        updated = checked_pin(stored, live, originals, corrected, path)
+        if stored != updated and prior_pins.setdefault(path, stored) != stored:
+            raise ValueError(f"{path}: receipts disagree on the record's pre-migration hash")
+        return updated
+
     outputs = {}
     cross_mech = root / "data/cross_mech"
     coverage_path = cross_mech / "coverage.json"
@@ -119,8 +130,7 @@ def plan_receipts(
         raise ValueError("selected cross-Mech record pins do not match the published example paths")
     coverage_count = 0
     for path in projected:
-        _, live, original, corrected = records[path]
-        updated = checked_pin(pins[path], live, original, corrected, path)
+        updated = target_hash(path, pins[path])
         if updated != pins[path]:
             pins[path] = updated
             coverage_count += 1
@@ -169,8 +179,7 @@ def plan_receipts(
             if required.get(evidence_id) != path or evidence_id in seen:
                 raise ValueError(f"{evidence_id}: binding does not identify one selected occurrence")
             seen.add(evidence_id)
-            _, live, original, corrected = records[path]
-            updated = checked_pin(row["record_sha256"], live, original, corrected, path)
+            updated = target_hash(path, row["record_sha256"])
             if row["record_sha256"] != updated:
                 row["record_sha256"] = updated
                 line = layout.canonical_line(row)

@@ -12,6 +12,8 @@ import re
 from contextlib import ExitStack
 from pathlib import Path
 
+import yaml
+
 import grounding_registry_layout as layout
 from adhoc.tigrfams_record_receipts import plan_receipts, preserve_binding_preimage
 from ground_uniprot_examples import _install_promotion_transaction
@@ -53,14 +55,29 @@ def historical_pfam_terms(tsv: Path) -> dict[str, tuple[str, str]]:
     return members
 
 
+def prior_license_lines(new_license: str) -> tuple[str, ...]:
+    """Only Pfam was also emitted without a note under its correct license."""
+    if new_license == "license: CC0-1.0":
+        return OLD_LICENSE, new_license
+    return (OLD_LICENSE,)
+
+
 def corrected(text: str, new_license: str = NEW_LICENSE, credit: str = CREDIT) -> str:
     licenses = re.findall(r"^license:.*$", text, re.MULTILINE)
     credits = re.findall(r"^source_attribution:.*$", text, re.MULTILINE)
+    if new_license == "license: CC0-1.0":
+        # A quoted key or YAML merge can supply an existing curator credit
+        # without a literal source_attribution: line. Never write over it.
+        document = yaml.compose(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        keys = [key.value for key, _ in document.value] if isinstance(document, yaml.MappingNode) else []
+        if ("<<" in keys or keys.count("license") != len(licenses)
+                or keys.count("source_attribution") != len(credits)):
+            raise ValueError("Unexpected license or attribution. Inspect this record individually.")
     if licenses == [new_license] and credits == [credit]:
         return text
-    if licenses != [OLD_LICENSE] or credits:
+    if len(licenses) != 1 or licenses[0] not in prior_license_lines(new_license) or credits:
         raise ValueError("Unexpected license or attribution. Inspect this record individually.")
-    return re.sub(r"^" + re.escape(OLD_LICENSE) + r"$",
+    return re.sub(r"^" + re.escape(licenses[0]) + r"$",
                   lambda _: f"{new_license}\n{credit}", text, flags=re.MULTILINE)
 
 
@@ -125,12 +142,16 @@ def main() -> int:
                     new = corrected(live, new_license, credit)
                 except ValueError as error:
                     raise ValueError(f"{path}: {error}") from error
-                # Reconstruct the exact preimage even if a prior run installed the
-                # YAML alone. A stale external receipt must still match those bytes.
-                original = re.sub("^" + re.escape(new_license + "\n" + credit) + "$",
-                                  OLD_LICENSE, new, flags=re.MULTILINE)
+                # Before installation the observed input is the only possible
+                # preimage. After installation an outstanding receipt can identify
+                # either of the historical Pfam labels, with all other bytes fixed.
+                originals = (live,)
+                if live == new:
+                    installed = "^" + re.escape(new_license + "\n" + credit) + "$"
+                    originals = tuple(re.sub(installed, label, new, flags=re.MULTILINE)
+                                      for label in prior_license_lines(new_license))
                 relative = path.relative_to(ROOT).as_posix()
-                records[relative] = (f"NCBIfam:{accession}", live, original, new)
+                records[relative] = (f"NCBIfam:{accession}", live, originals, new)
                 if new != live:
                     changes[path] = new
             coverage_path = ROOT / "data/cross_mech/coverage.json"
@@ -155,7 +176,7 @@ def main() -> int:
         if not binding_count and ROOT / "data/grounding/qualified_record_bindings.jsonl.d" in receipts:
             print("Binding registry manifest " + ("corrected." if args.apply else "requires correction."))
         return int(args.check and bool(changes or receipts))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, yaml.YAMLError) as error:
         parser.exit(1, f"{error}\n")
 
 

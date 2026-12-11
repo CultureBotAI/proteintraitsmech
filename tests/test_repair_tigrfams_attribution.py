@@ -87,6 +87,14 @@ def test_pfam_repair_is_specific_to_the_original_member(tmp_path, monkeypatch):
     for conflict in (after.replace("PF11861", "PF00001"), before + "source_attribution: curator\n"):
         with pytest.raises(ValueError, match="Inspect"):
             repair.corrected(conflict, label, credit)
+    uncredited = before.replace(repair.OLD_LICENSE, label)
+    assert repair.corrected(uncredited, label, credit) == after
+    for extra in ("source_attribution: curator\n", '"source_attribution": curator\n',
+                  f'"license": {repair.TIGRFAMS_LICENSE}\n', "<<: {source_attribution: curator}\n"):
+        with pytest.raises(ValueError, match="Inspect"):
+            repair.corrected(uncredited + extra, label, credit)
+    with pytest.raises(ValueError, match="Inspect"):
+        repair.corrected(before.replace(repair.OLD_LICENSE, repair.NEW_LICENSE))
 
 
 def test_later_curator_edit_survives_aborted_receipt_transaction(tmp_path, monkeypatch):
