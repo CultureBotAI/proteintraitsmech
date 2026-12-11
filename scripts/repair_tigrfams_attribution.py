@@ -9,13 +9,13 @@ import csv
 import hashlib
 import io
 import re
-from contextlib import nullcontext
+from contextlib import ExitStack
 from pathlib import Path
 
 import grounding_registry_layout as layout
 from adhoc.tigrfams_record_receipts import plan_receipts, preserve_binding_preimage
 from ground_uniprot_examples import _install_promotion_transaction
-from record_io import write_validated_record
+from record_io import ncbifam_writer_lock, write_validated_record
 from seed_ncbifam import TIGRFAMS_ATTRIBUTION, TIGRFAMS_LICENSE, is_tigrfams_member
 from yaml_emit import yaml_escape
 
@@ -47,17 +47,19 @@ def corrected(text: str) -> str:
                   lambda _: f"{NEW_LICENSE}\n{CREDIT}", text, flags=re.MULTILINE)
 
 
+def primary_accession(lines, path: Path) -> str:
+    match = next((re.fullmatch(r"identifier: NCBIfam:([A-Za-z0-9]+)\s*", line)
+                  for line in lines if line.startswith("identifier:")), None)
+    if match is None:
+        raise ValueError(f"Unrecognized primary identifier in {path}")
+    return match[1]
+
+
 def inventory(traits: Path, members: set[str]) -> dict[str, Path]:
     paths = {}
     for path in traits.glob("*/*/ncbifam/*.yaml"):
         with path.open(encoding="utf-8") as stream:
-            # Match the primary identifier, including on records carrying other
-            # families in their xrefs, definitions, or example annotations.
-            match = next((re.fullmatch(r"identifier: NCBIfam:([A-Za-z0-9]+)\s*", line)
-                          for line in stream if line.startswith("identifier:")), None)
-        if match is None:
-            raise ValueError(f"Unrecognized primary identifier in {path}")
-        accession = match[1]
+            accession = primary_accession(stream, path)
         if accession in members:
             if accession in paths:
                 raise ValueError(f"Duplicate primary identifier {accession} in {path}")
@@ -87,12 +89,17 @@ def main() -> int:
             for accession, path in sorted(paths.items()):
                 print(f"NCBIfam:{accession}\t{path.relative_to(ROOT)}")
             return 0
-        lock = layout.registry_lock(ROOT / "data/grounding") if args.apply else nullcontext()
-        with lock:
+        with ExitStack() as locks:
+            if args.apply:
+                locks.enter_context(layout.registry_lock(ROOT / "data/grounding"))
+                for directory in sorted({path.parent for path in paths.values()}):
+                    locks.enter_context(ncbifam_writer_lock(directory))
             records = {}
             changes = {}
             for accession, path in sorted(paths.items()):
                 live = path.read_bytes().decode("utf-8")
+                if primary_accession(io.StringIO(live), path) != accession:
+                    raise ValueError(f"{path}: primary identifier changed after inventory")
                 try:
                     new = corrected(live)
                 except ValueError as error:
@@ -114,16 +121,18 @@ def main() -> int:
                         raise ValueError(f"Record changed after preflight: {relative}")
                 if coverage_path.read_bytes() != coverage_before:
                     raise ValueError("Cross-Mech coverage changed during the repair")
+                expected = {path: records[path.relative_to(ROOT).as_posix()][1].encode("utf-8")
+                            for path in changes}
                 if receipts:
                     bindings = ROOT / "data/grounding/qualified_record_bindings.jsonl.d"
                     if bindings in receipts:
                         preserve_binding_preimage(ROOT, bindings)
                     # The grounding installer validates each record, restores all
                     # previous bytes on failure and verifies the registry manifest.
-                    _install_promotion_transaction(list(receipts.items()), changes)
+                    _install_promotion_transaction(list(receipts.items()), changes, expected_traits=expected)
                 else:
                     for path, new in changes.items():
-                        write_validated_record(path, new)
+                        write_validated_record(path, new, expected_bytes=expected[path])
         print(f"{len(paths)} historical records checked; {len(changes)} record(s), "
               f"{coverage_count} coverage pin(s), and {binding_count} grounding binding(s) "
               f"{'corrected' if args.apply else 'requiring correction'}.")

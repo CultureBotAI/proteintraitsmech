@@ -77,7 +77,7 @@ from prints_snapshot import (
     PrintsSnapshotError,
     verify_prints_manifest,
 )
-from record_io import replace_block, write_validated_record
+from record_io import RecordChangedError, replace_block, write_validated_record
 from uniprot_record_content_gate import (
     DEFAULT_PANTHER_CLASSIFICATIONS as DEFAULT_CONTENT_GATE_PANTHER_CLASSIFICATIONS,
     DEFAULT_PFAM_CLANS as DEFAULT_CONTENT_GATE_PFAM_CLANS,
@@ -4986,6 +4986,7 @@ def _interrupts_held() -> Iterator[list[int]]:
 def _install_promotion_transaction(
     artifact_updates: list[tuple[Path, str | None]],
     trait_updates: dict[Path, str],
+    *, expected_traits: dict[Path, bytes] | None = None,
 ) -> None:
     """Install a prevalidated promotion set with exact in-process rollback.
 
@@ -5026,13 +5027,25 @@ def _install_promotion_transaction(
         for path in sorted(trait_updates):
             resolved = path.resolve()
             attempted.append(resolved)
-            write_validated_record(resolved, trait_updates[path], encoding="utf-8")
+            if expected_traits is None:
+                write_validated_record(resolved, trait_updates[path], encoding="utf-8")
+            else:
+                try:
+                    write_validated_record(resolved, trait_updates[path], expected_bytes=expected_traits[path])
+                except RecordChangedError:
+                    attempted.pop()  # this replacement refused a competing edit
+                    raise
     except BaseException as exc:
         with _interrupts_held() as interrupts:
             rollback_errors: list[str] = []
             for path in reversed(attempted):
                 try:
                     snapshot = snapshots[path]
+                    if expected_traits is not None and path in trait_updates:
+                        observed = path.read_bytes() if path.is_file() else None
+                        if observed not in (snapshot, trait_updates[path].encode("utf-8")):
+                            rollback_errors.append(f"{path}: preserved a later edit during rollback")
+                            continue
                     if snapshot is None:
                         path.unlink(missing_ok=True)
                     else:

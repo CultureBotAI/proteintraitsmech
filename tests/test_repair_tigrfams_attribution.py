@@ -8,6 +8,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import repair_tigrfams_attribution as repair  # noqa: E402
+import record_io
+from ground_uniprot_examples import GroundingError, _install_promotion_transaction
 
 
 def test_only_two_metadata_fields_change():
@@ -59,3 +61,51 @@ def test_rejects_changed_original_table(tmp_path: Path):
     table.write_text("#ncbi_accession\tsource\nTIGR01060.2\tJCVI\n")
     with pytest.raises(ValueError, match="SHA-256"):
         repair.historical_accessions(table)
+
+
+def test_later_curator_edit_survives_aborted_receipt_transaction(tmp_path, monkeypatch):
+    directory = tmp_path / "ncbifam"
+    directory.mkdir()
+    first, later = (directory / name for name in ("a.yaml", "b.yaml"))
+    for path in (first, later):
+        path.write_bytes(b"original\n")
+    receipt = tmp_path / "coverage.json"
+    receipt.write_text("old receipt\n")
+
+    def validate(candidate):
+        if candidate.name.startswith(".b.yaml."):
+            later.write_bytes(b"curator edit\n")
+        return []
+
+    monkeypatch.setattr(record_io, "_strict_validation_errors", validate)
+    with record_io.ncbifam_writer_lock(directory), pytest.raises(GroundingError, match="changed after preflight"):
+        _install_promotion_transaction(
+            [(receipt, "new receipt\n")], {first: "corrected\n", later: "corrected\n"},
+            expected_traits={first: b"original\n", later: b"original\n"},
+        )
+    assert later.read_bytes() == b"curator edit\n"
+    assert first.read_bytes() == b"original\n"
+    assert receipt.read_text() == "old receipt\n"
+
+
+def test_normal_ncbifam_reseed_holds_directory_lock_while_merging(tmp_path, monkeypatch):
+    import fcntl
+    import os
+
+    directory = tmp_path / "ncbifam"
+    directory.mkdir()
+    target = directory / "example.yaml"
+    target.write_text("old\n")
+
+    def check_lock(old, fresh):
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(descriptor)
+        return fresh
+
+    monkeypatch.setattr(record_io, "merge_on_reseed", check_lock)
+    record_io.write_record(target, "new\n")
+    assert target.read_text() == "new\n"

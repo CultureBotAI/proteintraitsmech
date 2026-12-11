@@ -37,6 +37,8 @@ import atexit
 import os
 import re
 import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 import yaml
@@ -722,8 +724,41 @@ def _strict_validation_errors(path: Path) -> list[dict]:
     return validate_one(path)
 
 
+_locked_directories = ContextVar("locked_record_directories", default=frozenset())
+
+
+@contextmanager
+def ncbifam_writer_lock(directory: Path):
+    """Serialize normal NCBIfam writers with multi-record attribution repairs."""
+    if directory.name != "ncbifam":
+        yield
+        return
+    import fcntl
+
+    key = (os.getpid(), directory.resolve())
+    held = _locked_directories.get()
+    if key in held:
+        yield
+        return
+    # Directory inodes stay stable across atomic replacements of their YAMLs.
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        token = _locked_directories.set(held | {key})
+        try:
+            yield
+        finally:
+            _locked_directories.reset(token)
+    finally:
+        os.close(descriptor)
+
+
+class RecordChangedError(RecordError):
+    """The checked bytes changed before the new record could be installed."""
+
+
 def write_validated_record(
-    path, text: str, encoding: str = "utf-8"
+    path, text: str, encoding: str = "utf-8", *, expected_bytes: bytes | None = None,
 ) -> None:
     """Atomically replace one record only after strict closed-schema validation.
 
@@ -745,9 +780,12 @@ def write_validated_record(
         errors = _strict_validation_errors(candidate)
         if errors:
             raise RecordValidationError(path, errors)
-        mode = (path.stat().st_mode & 0o777) if path.exists() else 0o644
-        candidate.chmod(mode)
-        os.replace(candidate, path)
+        with ncbifam_writer_lock(path.parent):
+            mode = (path.stat().st_mode & 0o777) if path.exists() else 0o644
+            candidate.chmod(mode)
+            if expected_bytes is not None and (not path.is_file() or path.read_bytes() != expected_bytes):
+                raise RecordChangedError(f"Record changed after preflight: {path}")
+            os.replace(candidate, path)
     finally:
         candidate.unlink(missing_ok=True)
 
@@ -791,9 +829,13 @@ def write_record(
     text given, unchanged -- which is what a repair, migration or errata script wants,
     and what `path.write_text` would have done.
     """
-    if merge and path.exists():
-        text = merge_on_reseed(path.read_text(encoding=encoding), text)
+    path = Path(path)
     if validate:
-        write_validated_record(path, text, encoding=encoding)
-    else:
-        path.write_text(text, encoding=encoding)
+        path.parent.mkdir(parents=True, exist_ok=True)
+    with ncbifam_writer_lock(path.parent):
+        if merge and path.exists():
+            text = merge_on_reseed(path.read_text(encoding=encoding), text)
+        if validate:
+            write_validated_record(path, text, encoding=encoding)
+        else:
+            path.write_text(text, encoding=encoding)
