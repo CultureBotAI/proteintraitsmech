@@ -216,9 +216,12 @@ const run=code=>vm.runInContext(code,context);
  assert.equal(node('results').innerHTML,'new record remains');
  // Returning to that historical record restores its original search breadcrumb.
  run('LAST_RESULTS_HASH="#diagrams"; exactRecord=async()=>null;');
+ node('q').value = 'uncommitted input';
  location.hash = '#record=slow%3Aold';
  await run('route()');
  assert.equal(run('LAST_RESULTS_HASH'), '#q=PF01758');
+ assert.equal(node('q').value, 'PF01758');
+ assert.equal(run('QUERY'), 'pf01758');
  assert.equal(context.document.title, 'Record not found — ProteinTraitsMech');
  assert.match(node('results').innerHTML, /href="#q=PF01758">← back to results/);
  assert.match(run('LAST_RESULTS_HASH="#diagrams"; resultsBreadcrumb()'), /href="#diagrams">← back to catalytic diagrams/);

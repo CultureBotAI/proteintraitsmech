@@ -51,6 +51,8 @@ def check_record_history(page, base_url):
     expect(page.locator("#diagram-list-title")).to_be_focused()
     page.go_back()
     expect(back).to_be_visible(timeout=10000)
+    expect(page.locator("#q")).to_have_value("triosephosphate isomerase")
+    expect(page.locator('input[data-facet="src"][value="M-CSA"]')).to_be_checked()
     back.click()
     expect(page).to_have_url(filtered_url)
 
@@ -68,6 +70,23 @@ def check_pending_search(page, base_url):
     expect(page.locator("#diagram-list-title")).to_be_focused()
     page.evaluate("() => new Promise(resolve => setTimeout(resolve, 250))")
     expect(page.locator("#diagram-list-title")).to_be_focused()
+
+
+def check_cancelled_record_search(page, base_url):
+    page.goto(urljoin(base_url, "browse.html#diagrams"))
+    expect(page.locator("#diagram-list-title")).to_be_focused()
+    page.evaluate("""() => {
+        const input = document.getElementById("q");
+        input.value = "review-1537-no-match";
+        input.dispatchEvent(new Event("input", {bubbles: true}));
+        document.querySelector("#results li a").click();
+    }""")
+    expect(page.locator(".detail h1")).to_be_visible(timeout=60000)
+    expect(page.locator("#q")).to_have_value("")
+    select_source(page)
+    page.reload()
+    expect(page.locator('input[data-facet="src"][value="M-CSA"]')).to_be_checked()
+    expect(page.locator("#q")).to_have_value("")
 
 
 def check_current_navigation(page, base_url):
@@ -109,7 +128,7 @@ def check_lookup_error(page, base_url):
 def check_history(browser, base_url):
     failures = []
     for check in (check_catalogue_controls, check_removed_query, check_record_history, check_pending_search,
-                  check_current_navigation, check_detail_focus, check_lookup_error):
+                  check_cancelled_record_search, check_current_navigation, check_detail_focus, check_lookup_error):
         page = browser.new_page()
         try:
             check(page, base_url)

@@ -182,6 +182,19 @@ function setCatalogueView(active) {
   document.getElementById("clear-facets").disabled = active;
 }
 
+// The sidebar describes the active list, including while viewing one of its records.
+function restoreBrowseControls(hash, initialQuery = "") {
+  const state = new URLSearchParams(hash.replace(/^#/, ""));
+  const query = state.get("q") || initialQuery;
+  QUERY = query.trim().toLowerCase();
+  document.getElementById("q").value = query;
+  const sort = state.get("sort") || "id";
+  SORT = ["id", "label", "label-desc", "axis", "source"].includes(sort) ? sort : "id";
+  document.getElementById("sort").value = SORT;
+  applyHashFacets(parseHashParams(hash));
+  PAGE = Math.max(0, Number.parseInt(state.get("page"), 10) || 0);
+}
+
 async function route() {
   const h = window.location.hash;
   setCatalogueView(h === "#diagrams");
@@ -194,6 +207,7 @@ async function route() {
     } else {
       history.replaceState({...history.state, resultsHash: LAST_RESULTS_HASH}, "");
     }
+    restoreBrowseControls(LAST_RESULTS_HASH);
     const id = decodeURIComponent(h.slice("#record=".length));
     let rec = ID_INDEX.get(id);
     if (!rec) {
@@ -213,27 +227,10 @@ async function route() {
     return renderNotFound(id);
   }
   LAST_RESULTS_HASH = h || "#";
-  // Facet deep-links (e.g. "#cat=STRUCT_FOLD", "#axis=SEQUENCE&src=PROSITE").
-  // Query, facets and page are restored from the complete results URL.
-  const params = parseHashParams(h);
-  const state = new URLSearchParams(h.replace(/^#/, ""));
-  let query = state.get("q") || "";
-  if (!query && !INITIAL_SEARCH_CONSUMED) {
-    INITIAL_SEARCH_CONSUMED = true;
-    if (h !== "#diagrams" && window.location && window.location.search) {
-      query = new URLSearchParams(window.location.search).get("q") || "";
-    }
-  } else {
-    INITIAL_SEARCH_CONSUMED = true;
-  }
-  QUERY = query.trim().toLowerCase();
-  document.getElementById("q").value = query;
-  const sortParam = state.get("sort") || "id";
-  SORT = ["id", "label", "label-desc", "axis", "source"].includes(sortParam) ? sortParam : "id";
-  const sortEl = document.getElementById("sort");
-  if (sortEl) sortEl.value = SORT;
-  applyHashFacets(params);
-  PAGE = Math.max(0, Number.parseInt(state.get("page"), 10) || 0);
+  const initialQuery = INITIAL_SEARCH_CONSUMED || h === "#diagrams" ? ""
+    : new URLSearchParams(window.location.search).get("q") || "";
+  INITIAL_SEARCH_CONSUMED = true;
+  restoreBrowseControls(LAST_RESULTS_HASH, initialQuery);
   if (h === "#diagrams") {
     document.title = "Catalytic diagrams — ProteinTraitsMech";
     const links = [...diagramTraits].map(([id, label]) =>
