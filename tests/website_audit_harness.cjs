@@ -4,7 +4,7 @@ const {gzipSync}=require('node:zlib');
 const vm = require('node:vm');
 const crypto = require('node:crypto').webcrypto;
 const nodes = new Map();
-const node = id => { if (!nodes.has(id)) nodes.set(id, {innerHTML:'',textContent:''}); return nodes.get(id); };
+const node = id => { if (!nodes.has(id)) nodes.set(id, {innerHTML:'',textContent:'',focus(){}}); return nodes.get(id); };
 let reject = false, payload = {}, calls = [], shardLoad = async()=>{};
 const context = vm.createContext({console, Map, Set, TextEncoder, crypto, Uint8Array, URLSearchParams, Response, DecompressionStream, Blob,
   history:{replaceState:(_s,_t,hash)=>{context.window.location.hash=hash;}},
@@ -153,6 +153,20 @@ const run=code=>vm.runInContext(code,context);
  assert.equal(run('QUERY'),'malformed % query');
  context.window.location.hash='#src=bad%escape&q=bad%escape'; await run('route()');
  assert.equal(run('[...SELECTED.src][0]'),'bad%escape'); assert.equal(run('QUERY'),'bad%escape');
+ const catalogueHash = '#diagrams';
+ for (const shell of ['docs/index.html', 'docs/browse.html']) {
+   const target = shell.endsWith('index.html') ? 'browse.html' + catalogueHash : catalogueHash;
+   assert.ok(fs.readFileSync(shell, 'utf8').includes('href="' + target + '"'), shell);
+ }
+ context.window.location.hash = catalogueHash;
+ context.window.location.search = '?q=previous';
+ run('INITIAL_SEARCH_CONSUMED=false');
+ await run('route()');
+ assert.equal(node('q').value, '');
+ assert.equal(run('LAST_RESULTS_HASH'), catalogueHash);
+ const entries = [...node('results').innerHTML.matchAll(/<a href="#record=([^"]+)">([^<]+)<\/a>/g)];
+ assert.deepEqual(entries.map(link => decodeURIComponent(link[1])), JSON.parse(run('JSON.stringify([...diagramTraits.keys()])')));
+ assert.ok(entries.every(link => link[2] && !link[2].startsWith('MCSA:')));
  context.window.location.hash=''; context.window.location.search='?q=PF01758'; run('INITIAL_SEARCH_CONSUMED=false; QUERY="";'); await run('route()');
  assert.equal(run('QUERY'),'pf01758'); assert.equal(node('q').value,'PF01758');
  run('let rejectOld; exactRecord=()=>new Promise((_, reject)=>{rejectOld=reject;});');

@@ -202,7 +202,7 @@ async function route() {
   let query = state.get("q") || "";
   if (!query && !INITIAL_SEARCH_CONSUMED) {
     INITIAL_SEARCH_CONSUMED = true;
-    if (window.location && window.location.search) {
+    if (h !== "#diagrams" && window.location && window.location.search) {
       query = new URLSearchParams(window.location.search).get("q") || "";
     }
   } else {
@@ -216,6 +216,14 @@ async function route() {
   if (sortEl) sortEl.value = SORT;
   applyHashFacets(params);
   PAGE = Math.max(0, Number.parseInt(state.get("page"), 10) || 0);
+  if (h === "#diagrams") {
+    const links = [...diagramTraits].map(([id, label]) =>
+      `<li><a href="#record=${encodeURIComponent(id)}">${escapeHTML(label)}</a></li>`).join("");
+    document.getElementById("results").innerHTML = `<section class="landing">
+      <h1 id="diagram-list-title" tabindex="-1">Catalytic diagrams</h1><ul>${links}</ul></section>`;
+    document.getElementById("diagram-list-title").focus();
+    return;
+  }
   syncResultsHash();
   renderList();
 }
@@ -683,7 +691,7 @@ async function renderDetail(r) {
   results.innerHTML = `
     <div class="detail">
       <div class="breadcrumb">
-        <a href="${escapeAttr(LAST_RESULTS_HASH)}">← back to results</a>
+        <a href="${escapeAttr(LAST_RESULTS_HASH)}">← ${LAST_RESULTS_HASH === "#diagrams" ? "back to catalytic diagrams" : "back to results"}</a>
       </div>
       <h1>${escapeHTML(r.label)}</h1>
       <div class="cid">${escapeHTML(r.id)}</div>
@@ -777,7 +785,15 @@ function structuredData(value) {
 }
 
 // Catalogue records with a reviewed catalytic diagram; all records retain their source fields.
-const diagramTraits = new Set(["MCSA:1", "MCSA:40", "MCSA:324", "MCSA:578", "MCSA:613", "MCSA:645", "MCSA:785"]);
+const diagramTraits = new Map([
+  ["MCSA:613", "deoxyribose-phosphate aldolase"],
+  ["MCSA:578", "ferrochelatase"],
+  ["MCSA:1", "glutamate racemase"],
+  ["MCSA:785", "phosphoglycerate dehydrogenase"],
+  ["MCSA:40", "phosphoglycerate kinase"],
+  ["MCSA:645", "rhamnulose-1-phosphate aldolase"],
+  ["MCSA:324", "triosephosphate isomerase"],
+]);
 
 function recordCausalGraphs(record) {
   if (!diagramTraits.has(record.id)) return structuredData(record.cg);
