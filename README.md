@@ -90,6 +90,78 @@ protein binds ATP). Likewise a catalytic residue emits both
 `STRUCT_ACTIVE_SITE` and `FUNC_ENZYMATIC_ACTIVITY`. Curators should not
 merge these; they answer different questions.
 
+### Binding stoichiometry and metal coordination
+
+Use `binding_configurations` on a trait when a source describes a bound
+state characteristic of that trait. Name the counted unit. Two ions per
+site and two ions per assembled dimer are different claims. Put partners
+that bind together in the same configuration. Give alternative ligands or
+condition-dependent states separate configurations with their own evidence.
+An observation on one protein or PDB assembly needs independent support
+before it can describe the trait class.
+
+This illustrative YAML describes a two-metal site for which the source
+identifies one zinc ion and four atoms directly coordinated to that ion.
+It leaves the identity of the second ion open. Replace the example reference
+with the supporting citation when curating a record.
+
+```yaml
+binding_configurations:
+  - binding_unit: PER_SITE
+    unit_label: dinuclear site
+    total_metal_ions: 2
+    partners:
+      - partner_id: CHEBI:29105
+        partner_kind: METAL_ION
+        minimum_partner_count: 1
+        metal_centers:
+          - center_label: Zn1
+            coordination_number: 4
+    evidence:
+      - reference: "example:site-assignment"
+```
+
+For a small molecule, protein, peptide, DNA or RNA, use the same
+`partners` list. For example, an assembly with two copies of a protein
+partner can carry `partner_kind: PROTEIN`, its UniProtKB identifier and
+`partner_count: 2` under `PER_BIOLOGICAL_ASSEMBLY`. Specify in
+`partner_label` whether a DNA partner is a strand or a duplex. For uncertain
+stoichiometry, supply supported lower or upper bounds, or omit all three
+partner-count fields when only binding is known. Metal coordination numbers
+count donor atoms around individual ions. Reaction coefficients, fractional
+occupancies and residues near a ligand measure different properties.
+
+### Experimental binding affinity
+
+Use `experimental_binding_affinities` for measurements on a named protein
+preparation and partner. A human protein expressed in bacteria and measured in
+a purified solution has a human `target_source_taxon_id`, a bacterial
+`expression_host_taxon_id`, and `assay_system: PURIFIED_IN_VITRO`. For a
+measurement in cells, tissue or an intact organism, give the assay taxon as
+well. Keep each construct, binding step and set of assay conditions separate.
+
+Record the reported constant, comparator and unit. A dissociation constant
+(KD) uses concentration units, while an association constant (KA) uses reciprocal
+concentration units. An inhibition constant (KI) requires the reported inhibition
+model. Keep detection limits as inequalities. IC50, EC50, Km, kinetic rate
+constants and docking scores measure other quantities.
+
+Give the experimental method, material identities, buffer, pH, temperature,
+and the source table, figure or dataset row. Use `missing_context` to mark an
+unavailable core field. Record titration ranges and concentrations of other
+species as named assay parameters with units. A fixed target concentration
+in `conditions.concentration_molar` and a fixed partner concentration in
+`conditions.partner_concentration_molar` refer to different molecules.
+Keep the uncertainty statistic, replicate count and any limitations alongside
+the value. For a point estimate with one reported confidence limit, use the
+uncertainty's lower or upper field and explain the other limit in its description.
+
+The [calcium ion binding record](data/traits/function/molecular_function/go/calcium-ion-binding-go0005509.yaml)
+includes separate calcium KD measurements for the wild-type and D800A
+preparations of the isolated human α-actinin-1 domain, with their construct
+boundaries, fit, controls and assay conditions.
+[Drmota Prebil et al., Table 1](https://doi.org/10.1038/srep27383)
+
 ## Workflow
 
 1. **Seed** — import candidate traits from an authoritative resource (Pfam / InterPro / PROSITE / CATH / SCOP / MEROPS). Seeded records land with `mapping_status: SEEDED` and axis + category inferred from the source.
@@ -319,7 +391,7 @@ supports them, and can also be added by curators:
 | [Rhea](https://www.rhea-db.org/) reactions (`seed_rhea.py`, CC-BY 4.0) | 18558 | `data/traits/function/enzymatic_activity/rhea/` (master reactions → FUNC_ENZYMATIC_ACTIVITY; ChEBI participants; EC via rhea2ec) |
 | [ExPASy ENZYME](https://enzyme.expasy.org/) complete EC hierarchy (`seed_ec.py`, CC-BY 4.0) | 7375 | `data/traits/function/enzymatic_activity/ec/` (6,965 leaves + 410 nodes; GO/RHEA mapped, KEGG direct, DR examples — supersedes trait-onto-map EC) |
 | [RepeatsDB](https://repeatsdb.org/) structural tandem repeats (`seed_repeatsdb.py`, CC-BY 4.0) | 122 | `data/traits/sequence_structure/structural_repeat/repeatsdb/` (Class/Topology/Fold/Clan → MIXED_STRUCTURAL_REPEAT) |
-| [NCBIfam](https://www.ncbi.nlm.nih.gov/genome/annotation_prok/) models from PGAP (`seed_ncbifam.py`). Source terms vary by model. [TIGRFAMs attribution and CC BY-SA 4.0 terms](docs/tigrfams-attribution.md) | 38394 | `data/traits/sequence/{domain,family,homologous_superfamily,repeat}/ncbifam/` and `data/traits/function/protein_family/ncbifam/` (prokaryotic family HMMs routed by TIGRFAM isology: domain/*_domain/signature→SEQ_DOMAIN, superfamily→SEQ_HOMOLOGOUS_SUPERFAMILY, equivalog/subfamily/exception/paralog→FUNC_PROTEIN_FAMILY; EC/GO xrefs) |
+| [NCBIfam](https://www.ncbi.nlm.nih.gov/genome/annotation_prok/) models from PGAP (`seed_ncbifam.py`). Source terms vary by model. [TIGRFAMs attribution and CC BY-SA 4.0 terms](docs/tigrfams-attribution.md) · [Pfam family data and CC0 1.0 terms](docs/pgap-pfam-attribution.md) | 38394 | `data/traits/sequence/{domain,family,homologous_superfamily,repeat}/ncbifam/` and `data/traits/function/protein_family/ncbifam/` (prokaryotic family HMMs routed by TIGRFAM isology: domain/*_domain/signature→SEQ_DOMAIN, superfamily→SEQ_HOMOLOGOUS_SUPERFAMILY, equivalog/subfamily/exception/paralog→FUNC_PROTEIN_FAMILY; EC/GO xrefs) |
 | [PANTHER](https://www.pantherdb.org/) protein families (`seed_panther.py`, CC-BY 4.0) | 15489 | `data/traits/sequence/family/panther/` (full-length family HMMs → SEQ_FAMILY; **families only** — the release's 128,012 subfamilies are deliberately not seeded, see `seed_panther.py`; definitions from the integrating InterPro entry's curated abstract (7,691) else composed from name+GO+protein class (7,798); unreviewed LLM InterPro abstracts kept in `definitions[]` as GENERATED, never promoted; GO + panther.pathway xrefs) |
 | [CDD](https://www.ncbi.nlm.nih.gov/cdd) NCBI-curated (`seed_cdd.py`, US-gov PD) | 38218 | `data/traits/{sequence/domain,sequence/homologous_superfamily,function/ortholog_group}/cdd/` (cd/PRK/… → SEQ_DOMAIN; cl superfamilies → SEQ_HOMOLOGOUS_SUPERFAMILY; KOG → FUNC_ORTHOLOG_GROUP; pfam/COG/TIGR skipped) |
 | [IDEAL](https://www.ideal-db.org/) protean segments (`seed_ideal.py`, CC-BY 4.0) — **pivoted** | 1 | `data/traits/sequence/disorder/` (ProS trait; 1,448 IDPs as examples) |
