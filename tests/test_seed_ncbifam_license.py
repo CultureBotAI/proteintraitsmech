@@ -256,6 +256,28 @@ def test_reseed_refuses_post_review_changes_before_any_write(seed_table, monkeyp
     assert path.read_bytes() == curated
 
 
+@pytest.mark.parametrize("other_type", ["domain", "equivalog"])
+def test_new_accession_claimed_at_another_path_during_planning(seed_table, monkeypatch, other_type):
+    output, run = seed_table
+    member = ("NF012345.1", "", "NCBIFAM", "planned name", "domain")
+    concurrent = ("NF012345.2", "", "JCVI", "different name", other_type)
+    new = ("NF000008.1", "", "NCBIFAM", "independent family", "equivalog")
+    original_batch = seeder.checked_seed_batch
+
+    def finish_other_seed_before_commit(pending, apply):
+        monkeypatch.setattr(seeder, "checked_seed_batch", original_batch)
+        assert run([concurrent], "--apply") == 0
+        return original_batch(pending, apply)
+
+    monkeypatch.setattr(seeder, "checked_seed_batch", finish_other_seed_before_commit)
+    assert run([new, member], "--apply") == 2
+    [installed] = list(output.rglob("*.yaml"))
+    record = yaml.safe_load(installed.read_text())
+    assert record["identifier"] == "NCBIfam:NF012345"
+    assert record["label"] == "different name"
+    assert record["license"] == seeder.TIGRFAMS_LICENSE
+
+
 def test_conflicting_contributors_in_one_input_are_rejected_before_writing(seed_table):
     output, run = seed_table
     rows = [

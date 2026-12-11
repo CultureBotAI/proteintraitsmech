@@ -27,6 +27,7 @@ import re
 import sys
 from contextlib import ExitStack
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 
@@ -169,7 +170,14 @@ def check_seed_preimage(path: Path, expected: bytes | None) -> None:
         raise ValueError(f"{path}: record changed after PGAP license preflight")
 
 
-def checked_seed_batch(pending: list[tuple[Path, str, bytes | None]], apply: bool) -> int:
+class PlannedSeed(NamedTuple):
+    identifier: str
+    path: Path
+    text: str
+    expected: bytes | None
+
+
+def checked_seed_batch(pending: list[PlannedSeed], apply: bool) -> int:
     """Count or install seeds after checking every affected external record pin."""
     if not pending:
         return 0
@@ -188,29 +196,43 @@ def checked_seed_batch(pending: list[tuple[Path, str, bytes | None]], apply: boo
             pins.setdefault(row["record_path"], set()).add(row["record_sha256"])
 
         writable = []
-        for path, text, expected in pending:
+        for seed in pending:
+            path = seed.path
             hashes = pins.get(path.relative_to(REPO_ROOT).as_posix())
             if hashes is None:
-                writable.append((path, text, expected))
+                writable.append(seed)
                 continue
             if path.is_file():
                 before = path.read_bytes()
                 if (hashes == {hashlib.sha256(before).hexdigest()} and
-                        merge_on_reseed(before.decode("utf-8"), text).encode("utf-8") == before):
+                        merge_on_reseed(before.decode("utf-8"), seed.text).encode("utf-8") == before):
                     continue  # Matching receipts and unchanged bytes need no write.
             raise ValueError(f"{path}: a coverage or grounding receipt pins this record; "
                              "use a receipt-aware migration before reseeding")
         if apply:
-            for directory in sorted({path.parent for path, _, _ in writable}):
+            directories = {seed.path.parent for seed in writable}
+            new_ids = {seed.identifier for seed in writable if seed.expected is None}
+            if new_ids:
+                directories.update(OUT_DIR.glob("*/*/ncbifam"))
+            for directory in sorted(directories):
                 directory.mkdir(parents=True, exist_ok=True)
                 locks.enter_context(ncbifam_writer_lock(directory))
+            if new_ids:
+                # A competing seed may have claimed the accession under a different
+                # label or family-type directory since our first lookup.
+                owners = existing_records()
+                claimed = new_ids.intersection(owners)
+                if claimed:
+                    identifier = min(claimed)
+                    raise ValueError(f"{identifier} already exists at {owners[identifier][0]}; "
+                                     "resolve manually before reseeding")
             # Refuse the entire batch if a checked target changed while planning.
-            for path, _, expected in writable:
-                check_seed_preimage(path, expected)
-            for path, text, expected in writable:
+            for seed in writable:
+                check_seed_preimage(seed.path, seed.expected)
+            for seed in writable:
                 # A manual file edit can bypass the cooperating writer locks.
-                check_seed_preimage(path, expected)
-                write_record(path, text)
+                check_seed_preimage(seed.path, seed.expected)
+                write_record(seed.path, seed.text)
     return len(writable)
 
 
@@ -314,14 +336,14 @@ def main() -> int:
             attribution = old_attribution or attribution
         text = build_yaml(acc, label, definition, axis, category, ecs, gos, gene,
                           family_type, model, license_tag=license_tag, attribution=attribution)
-        pending.append((path, text, expected))
+        pending.append(PlannedSeed(f"NCBIfam:{acc}", path, text, expected))
 
     if deferred_pfam:
         print(f"Deferred {deferred_pfam} historical Pfam record(s) with the blanket "
               f"public-domain label (first: {first_deferred_pfam}); see #1498.", file=sys.stderr)
     try:
         writes = checked_seed_batch(pending, args.apply)
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
         print(exc, file=sys.stderr)
         return 2
     skipped += len(pending) - writes
