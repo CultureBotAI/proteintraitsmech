@@ -1,4 +1,4 @@
-"""Check the record-diagram Pages change with Playwright (December 2026).
+"""Check the record diagrams for ProteinTraitsMech PR #1533 (2026-12-10).
 Read a built or hosted Pages URL, exercise its normal record route, and print counts.
 Use --preview-assets to exercise local JS and CSS against a hosted site's graph sidecars.
 """
