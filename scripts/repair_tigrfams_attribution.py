@@ -1,0 +1,142 @@
+"""Audit and repair historical PGAP member credits (#1445, 2026-12-10).
+
+Input: the original hmm_PGAP.tsv and canonical NCBIfam YAMLs. Output: an
+inventory, or validated credit edits and corresponding record hashes with --apply.
+"""
+
+import argparse
+import csv
+import hashlib
+import io
+import re
+from contextlib import ExitStack
+from pathlib import Path
+
+import grounding_registry_layout as layout
+from adhoc.tigrfams_record_receipts import plan_receipts, preserve_binding_preimage
+from ground_uniprot_examples import _install_promotion_transaction
+from record_io import ncbifam_writer_lock
+from seed_ncbifam import TIGRFAMS_ATTRIBUTION, TIGRFAMS_LICENSE, is_tigrfams_member
+from yaml_emit import yaml_escape
+
+ROOT = Path(__file__).resolve().parents[1]
+SNAPSHOT_SHA256 = "972f910ac7c54c6373e286c0d96dee71f643f9abd576a019bcb05ec7f5834b7b"
+OLD_LICENSE = "license: US Government public domain"
+NEW_LICENSE = f"license: {TIGRFAMS_LICENSE}"
+CREDIT = f"source_attribution: {yaml_escape(TIGRFAMS_ATTRIBUTION)}"
+
+
+def historical_accessions(tsv: Path) -> set[str]:
+    snapshot = tsv.read_bytes()
+    if hashlib.sha256(snapshot).hexdigest() != SNAPSHOT_SHA256:
+        raise ValueError("Expected the original PTM import table, SHA-256 " + SNAPSHOT_SHA256)
+    with io.StringIO(snapshot.decode("utf-8"), newline="") as stream:
+        rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+        return {r["#ncbi_accession"].split(".")[0] for r in rows
+                if is_tigrfams_member(r["#ncbi_accession"], r["source"])}
+
+
+def corrected(text: str) -> str:
+    licenses = re.findall(r"^license:.*$", text, re.MULTILINE)
+    credits = re.findall(r"^source_attribution:.*$", text, re.MULTILINE)
+    if licenses == [NEW_LICENSE] and credits == [CREDIT]:
+        return text
+    if licenses != [OLD_LICENSE] or credits:
+        raise ValueError("Unexpected license or attribution. Inspect this record individually.")
+    return re.sub(r"^" + re.escape(OLD_LICENSE) + r"$",
+                  lambda _: f"{NEW_LICENSE}\n{CREDIT}", text, flags=re.MULTILINE)
+
+
+def primary_accession(lines, path: Path) -> str:
+    match = next((re.fullmatch(r"identifier: NCBIfam:([A-Za-z0-9]+)\s*", line)
+                  for line in lines if line.startswith("identifier:")), None)
+    if match is None:
+        raise ValueError(f"Unrecognized primary identifier in {path}")
+    return match[1]
+
+
+def inventory(traits: Path, members: set[str]) -> dict[str, Path]:
+    paths = {}
+    for path in traits.glob("*/*/ncbifam/*.yaml"):
+        with path.open(encoding="utf-8") as stream:
+            accession = primary_accession(stream, path)
+        if accession in members:
+            if accession in paths:
+                raise ValueError(f"Duplicate primary identifier {accession} in {path}")
+            paths[accession] = path
+    missing = members - paths.keys()
+    if missing:
+        raise ValueError(f"Missing canonical records for {sorted(missing)}")
+    return paths
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pgap-tsv", type=Path, default=ROOT / "data/raw/ncbifam/hmm_PGAP.tsv")
+    parser.add_argument("--accession", help="Limit the repair or report to one member accession")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--check", action="store_true", help="Exit nonzero if repairs are pending")
+    mode.add_argument("--list", action="store_true", help="Write accession and path as TSV")
+    args = parser.parse_args()
+    try:
+        paths = inventory(ROOT / "data/traits", historical_accessions(args.pgap_tsv))
+        if args.accession:
+            if args.accession not in paths:
+                raise ValueError(f"No historical TIGRFAMs record for {args.accession}")
+            paths = {args.accession: paths[args.accession]}
+        if args.list:
+            for accession, path in sorted(paths.items()):
+                print(f"NCBIfam:{accession}\t{path.relative_to(ROOT)}")
+            return 0
+        with ExitStack() as locks:
+            if args.apply:
+                locks.enter_context(layout.registry_lock(ROOT / "data/grounding"))
+                for directory in sorted({path.parent for path in paths.values()}):
+                    locks.enter_context(ncbifam_writer_lock(directory))
+            records = {}
+            changes = {}
+            for accession, path in sorted(paths.items()):
+                live = path.read_bytes().decode("utf-8")
+                if primary_accession(io.StringIO(live), path) != accession:
+                    raise ValueError(f"{path}: primary identifier changed after inventory")
+                try:
+                    new = corrected(live)
+                except ValueError as error:
+                    raise ValueError(f"{path}: {error}") from error
+                # Reconstruct the exact preimage even if a prior run installed the
+                # YAML alone. A stale external receipt must still match those bytes.
+                original = re.sub("^" + re.escape(NEW_LICENSE + "\n" + CREDIT) + "$",
+                                  OLD_LICENSE, new, flags=re.MULTILINE)
+                relative = path.relative_to(ROOT).as_posix()
+                records[relative] = (f"NCBIfam:{accession}", live, original, new)
+                if new != live:
+                    changes[path] = new
+            coverage_path = ROOT / "data/cross_mech/coverage.json"
+            coverage_before = coverage_path.read_bytes()
+            receipts, coverage_count, binding_count = plan_receipts(ROOT, records)
+            if args.apply:
+                for relative, (_, live, _, _) in records.items():
+                    if (ROOT / relative).read_bytes() != live.encode("utf-8"):
+                        raise ValueError(f"Record changed after preflight: {relative}")
+                if coverage_path.read_bytes() != coverage_before:
+                    raise ValueError("Cross-Mech coverage changed during the repair")
+                expected = {path: records[path.relative_to(ROOT).as_posix()][1].encode("utf-8")
+                            for path in changes}
+                bindings = ROOT / "data/grounding/qualified_record_bindings.jsonl.d"
+                if bindings in receipts:
+                    preserve_binding_preimage(ROOT, bindings)
+                if changes or receipts:
+                    _install_promotion_transaction(list(receipts.items()), changes, expected_traits=expected)
+        print(f"{len(paths)} historical records checked; {len(changes)} record(s), "
+              f"{coverage_count} coverage pin(s), and {binding_count} grounding binding(s) "
+              f"{'corrected' if args.apply else 'requiring correction'}.")
+        if not binding_count and ROOT / "data/grounding/qualified_record_bindings.jsonl.d" in receipts:
+            print("Binding registry manifest " + ("corrected." if args.apply else "requires correction."))
+        return int(args.check and bool(changes or receipts))
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

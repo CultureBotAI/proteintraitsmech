@@ -60,14 +60,16 @@ jobs:
       - run: just lint
 
       # Squash merges leave immutable review bases outside main's ancestry.
-      # Restore the explicit PR1202 and PR1205 bases in this checkout (#1206).
+      # Restore the original review bases (#1206) and the two PDXK bases (#1452).
       # Do not recreate retired refs or weaken the native provenance check.
       - name: Restore inherited review Git base
         run: |
           set -euo pipefail
           for review_revision in \
             93c1a021d76a94fd299e0a1e3cf8f1b9671a3703 \
-            bc0c6d97aaab0ba20fcf8be28bc1527430679ccb; do
+            bc0c6d97aaab0ba20fcf8be28bc1527430679ccb \
+            371e3b46871059e9d200f1457c6ca0fea1c5ac4c \
+            ca9047cbbd53b5a42bd135f2ca4aa494459ab5dc; do
             if ! git cat-file -e "${review_revision}^{commit}" 2>/dev/null; then
               git fetch --no-tags --no-write-fetch-head origin "$review_revision"
             fi

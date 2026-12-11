@@ -4972,6 +4972,62 @@ def _plain_record_writer(path, text, encoding="utf-8"):
 TRANSACTION_STEPS = 9
 
 
+@pytest.mark.parametrize("path_kind", ["relative", "symlink"])
+def test_transaction_rollback_preserves_a_later_edit_through_a_path_alias(tmp_path, monkeypatch, path_kind):
+    record_dir = tmp_path / "records"
+    record_dir.mkdir()
+    monkeypatch.chdir(tmp_path)
+    if path_kind == "relative":
+        root = pathlib.Path("records")
+    else:
+        root = tmp_path / "linked-records"
+        root.symlink_to(record_dir, target_is_directory=True)
+    first, second = root / "a.yaml", root / "b.yaml"
+    for path in (first, second):
+        path.write_bytes(b"original\n")
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text("{}\n")
+
+    def validate(candidate):
+        if candidate.name.startswith(".b.yaml."):
+            assert first.read_text() == "installed\n"
+            first.write_text("later edit\n")
+            raise OSError("second write failed")
+        return []
+
+    monkeypatch.setattr("record_io._strict_validation_errors", validate)
+    traits = {first: "installed\n", second: "installed\n"}
+    with pytest.raises(ground.GroundingError, match="preserved a later edit during rollback"):
+        ground._install_promotion_transaction(
+            [(receipt, '{"changed": true}\n')], traits,
+            expected_traits={path: b"original\n" for path in traits},
+        )
+    assert first.read_text() == "later edit\n"
+    assert second.read_bytes() == b"original\n"
+    assert receipt.read_text() == "{}\n"
+
+
+@pytest.mark.parametrize("alias_kind", ["trait", "artifact"])
+def test_transaction_rejects_duplicate_alias_destinations_before_install(tmp_path, alias_kind):
+    original = tmp_path / "record.yaml"
+    original.write_text("original\n")
+    alias = tmp_path / "alias.yaml"
+    alias.symlink_to(original)
+    traits = {original: "first\n"}
+    artifacts = [(tmp_path / "receipt.json", "{}\n")]
+    if alias_kind == "trait":
+        traits[alias] = "second\n"
+    else:
+        artifacts.append((alias, "second\n"))
+    with pytest.raises(ground.GroundingError, match="duplicate output paths"):
+        ground._install_promotion_transaction(
+            artifacts, traits, expected_traits={path: b"original\n" for path in traits},
+        )
+    assert original.read_text() == "original\n"
+    assert alias.is_symlink()
+    assert not (tmp_path / "receipt.json").exists()
+
+
 def test_transaction_installs_shards_manifests_deletes_and_verbatim_files(
     tmp_path, monkeypatch
 ):

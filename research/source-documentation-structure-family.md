@@ -351,15 +351,20 @@ Live listing: `https://ftp.ncbi.nlm.nih.gov/hmm/current/`
 
 | file | url | format | contents | licence | already-have? |
 |---|---|---|---|---|---|
-| hmm_PGAP.tsv | https://ftp.ncbi.nlm.nih.gov/hmm/current/hmm_PGAP.tsv | TSV | accession, label, product_name, gene, **ec_numbers, go_terms, pmids, comment**, family_type, taxonomic_range | US Gov public domain | **PARTIAL** (fetched; `pmids` + `comment` not parsed) |
-| hmm_PGAP.HMM.tgz | https://ftp.ncbi.nlm.nih.gov/hmm/current/hmm_PGAP.HMM.tgz | tgz | the HMMs (DESC/COM lines) | public domain | **NO** (not needed) |
+| hmm_PGAP.tsv | https://ftp.ncbi.nlm.nih.gov/hmm/current/hmm_PGAP.tsv | TSV | accession, label, product_name, gene, **ec_numbers, go_terms, pmids, comment**, family_type, taxonomic_range | Model-specific (TIGRFAMs annotations use CC BY-SA 4.0) | **PARTIAL** (fetched; `pmids` + `comment` not parsed) |
+| hmm_PGAP.HMM.tgz | https://ftp.ncbi.nlm.nih.gov/hmm/current/hmm_PGAP.HMM.tgz | tgz | the HMMs (DESC/COM lines) | Model-specific (TIGRFAMs models use CC BY-SA 4.0) | **NO** (not needed) |
 
 - **Documentation / prose:** the `comment` column carries curator free text per family;
   `product_name` is the concise definition basis already used.
 - **Entry metadata:** ec_numbers, go_terms already parsed to xrefs.
 - **Literature:** **YES — the `pmids` column is a structured per-family PMID list**,
   already sitting in the fetched TSV, unused. Direct `EvidenceItem` fodder.
-- **Licence:** US Government public domain.
+- **Licence.** The PGAP collection includes models from several sources. NCBI identifies
+  TIGRFAMs models by the `TIGR` accession prefix or the `JCVI` source designation.
+  When reusing TIGRFAMs annotations, including curator comments, retain the source
+  credit and license link, identify changes, and distribute adaptations under CC BY-SA
+  4.0. Check the originating source terms for other models.
+  [NCBI source statement](https://www.ncbi.nlm.nih.gov/refseq/annotation_prok/tigrfams/) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) · [PTM historical attribution correction](../docs/tigrfams-attribution.md)
 
 **Recommended next enrichment:** no new download — extend `seed_ncbifam.py` to read the
 **`pmids`** column (→ EvidenceItems) and the **`comment`** column (→ enrich definition).

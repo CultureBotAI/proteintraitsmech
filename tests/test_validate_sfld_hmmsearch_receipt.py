@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import pathlib
+import subprocess
 import sys
 from dataclasses import replace
 from typing import Any
@@ -102,12 +103,77 @@ DOMTBL_ROW = (
     "UniProtKB:P12345 - 6 Model_SFLDF00001 SFLDF00001 4 "
     "1e-10 10.5 0.0 1 1 1e-10 1e-10 9.3 0.0 1 4 1 6 1 6 0.99 -"
 )
-DOMTBLOUT = (
-    "# target name accession tlen query name accession qlen full-Evalue score bias\n"
-    "# Program:         hmmsearch\n"
-    "# Version:         3.4 (Aug 2023)\n"
-    f"{DOMTBL_ROW}\n"
+
+
+def _query_stats(nodes, hits):
+    return f"""Internal pipeline statistics summary:
+-------------------------------------
+Query model(s):        1 ({nodes} nodes)
+Target sequences:      1 (6 residues searched)
+Passed MSV filter:     {hits} ({hits}); expected 0.0 (0.02)
+Passed bias filter:    {hits} ({hits}); expected 0.0 (0.02)
+Passed Vit filter:     {hits} ({hits}); expected 0.0 (0.001)
+Passed Fwd filter:     {hits} ({hits}); expected 0.0 (1e-05)
+Initial search space (Z):    1 [actual number of targets]
+Domain search space  (domZ): {hits} [number of targets reported over threshold]
+# CPU time: 0.00u 0.00s 00:00:00.00 Elapsed: 00:00:00.00
+# Mc/sec: 45.81
+"""
+
+
+def _no_hit_query(accession):
+    return f"""Query: Model_{accession} [M=3]
+Accession: {accession}
+Scores for complete sequences (score includes all domains):
+   [No hits detected that satisfy reporting thresholds]
+
+Domain annotation for each sequence (and alignments):
+   [No targets detected that satisfy reporting thresholds]
+
+{_query_stats(3, 0)}//
+# No hits satisfy inclusion thresholds; no alignment saved
+"""
+
+
+MAIN_QUERY_BLOCKS = (
+    _no_hit_query("SFLDS00001")
+    + _no_hit_query("SFLDG00001")
+    + f"""Query: Model_SFLDF00001 [M=4]
+Accession: SFLDF00001
+Scores for complete sequences (score includes all domains):
+   1e-10 10.5 0.0 1e-10 9.3 0.0 1.0 1 UniProtKB:P12345
+
+Domain annotation for each sequence (and alignments):
+>> UniProtKB:P12345
+   1 ! 9.3 0.0 1e-10 1e-10 1 4 [] 1 6 [] 1 6 [] 0.99
+
+{_query_stats(4, 1)}//
+# Alignment of 1 hits satisfying inclusion thresholds saved to: alignment.sto
+[ok]
+"""
 )
+
+
+def _domtblout(directory: pathlib.Path) -> str:
+    hmm = directory / "sfld.hmm"
+    fasta = directory / "targets.fasta"
+    return (
+        "# --- full sequence ---   --- this domain ---\n"
+        "# target name accession tlen query name accession qlen full-Evalue score bias\n"
+        "#------------------- ---------- -----\n"
+        f"{DOMTBL_ROW}\n"
+        "#\n# Program:         hmmsearch\n"
+        "# Version:         3.4 (Aug 2023)\n"
+        "# Pipeline mode:   SEARCH\n"
+        f"# Query file:      {hmm}\n"
+        f"# Target file:     {fasta}\n"
+        f"# Option settings: {directory / 'hmmsearch'} -A {directory / 'alignment.sto'} "
+        f"--domtblout {directory / 'domains.domtblout'} --cut_ga --seed 42 "
+        f"--tformat fasta --cpu 0 {hmm} {fasta} \n"
+        f"# Current dir:     {directory}\n"
+        "# Date:            Tue Aug 25 12:34:56 2026\n"
+        "# [ok]\n"
+    )
 
 
 def _sha(raw: bytes) -> str:
@@ -137,10 +203,9 @@ def _main_output(tmp_path: pathlib.Path) -> str:
         + f"# MSA of all hits saved to file:   {(tmp_path / 'alignment.sto').absolute()}\n"
         + f"# per-dom hits tabular output:     {(tmp_path / 'domains.domtblout').absolute()}\n"
         + "# model-specific thresholding:     GA cutoffs\n"
-        + "# random number seed set to:       42\n"
         + "# targ <seqfile> format asserted:  fasta\n"
         + "# number of worker threads:        0\n"
-        + "Query: Model_SFLDF00001 [M=4]\n//\n"
+        + MAIN_QUERY_BLOCKS
     )
 
 
@@ -168,7 +233,7 @@ def _make_bundle(tmp_path: pathlib.Path) -> tuple[receipt.ReceiptPaths, dict[str
         main_output=_write(tmp_path / "hmmsearch.stdout", _main_output(tmp_path).encode("ascii")),
         stderr_output=_write(tmp_path / "hmmsearch.stderr", b""),
         alignment_output=_write(tmp_path / "alignment.sto", ALIGNMENT.encode("ascii")),
-        domtblout=_write(tmp_path / "domains.domtblout", DOMTBLOUT.encode("ascii")),
+        domtblout=_write(tmp_path / "domains.domtblout", _domtblout(tmp_path).encode("ascii")),
     )
     expected_hashes = {
         "expected_hmm_sha256": _sha(HMM),
@@ -391,9 +456,140 @@ def test_registry_and_fasta_must_be_exact_canonical_full_projection(tmp_path):
         )
 
 
+def test_native_option_footer_preserves_paths_with_spaces(tmp_path):
+    directory = tmp_path / "enolase pilot"
+    directory.mkdir()
+    paths, expected_hashes = _make_bundle(directory)
+    assert "# random number seed" not in paths.main_output.read_text(encoding="ascii")
+    _build_and_install(paths, expected_hashes)
+    assert _verify(paths, expected_hashes)["grounding_eligible"] is False
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "issue"),
+    [
+        ("--seed 42 ", "", "Option settings"),
+        ("--seed 42 ", "--seed 7 ", "Option settings"),
+        ("--cpu 0 ", "--cpu 2 ", "Option settings"),
+        ("--cut_ga ", "--cut_ga --max ", "Option settings"),
+        ("# Option settings:", "# Option settings: other\n# Option settings:", "Option settings"),
+        ("# Current dir:     /", "# Current dir:     /different/", "Current dir"),
+        ("# [ok]\n", "", "completion marker"),
+        ("# [ok]\n", "# [ok]\n# [ok]\n", "completion marker"),
+    ],
+)
+def test_incomplete_or_conflicting_effective_options_fail(tmp_path, old, new, issue):
+    paths, expected_hashes = _make_bundle(tmp_path)
+    paths.domtblout.write_text(_domtblout(tmp_path).replace(old, new), encoding="ascii")
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match=issue):
+        _build_and_install(paths, expected_hashes)
+
+
+@pytest.mark.parametrize(
+    ("field", "other"),
+    [
+        ("Program", "hmmsearch"),
+        ("Program", "hmmscan"),
+        ("Version", "3.4 (Aug 2023)"),
+        ("Version", "3.3.2 (Nov 2020)"),
+        ("Version", ""),
+        ("Date", "Tue Dec  8 21:17:30 2026"),
+    ],
+)
+def test_duplicated_domtbl_identity_declarations_fail(tmp_path, field, other):
+    paths, expected_hashes = _make_bundle(tmp_path)
+    text = _domtblout(tmp_path).replace("# [ok]\n", f"# {field}: {other}\n# [ok]\n")
+    paths.domtblout.write_text(text, encoding="ascii")
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match=f"exactly one {field}"):
+        _build_and_install(paths, expected_hashes)
+
+
+@pytest.mark.parametrize("misplaced", ["declaration", "duplicate", "domain"])
+def test_native_execution_footer_must_follow_all_domain_rows(tmp_path, misplaced):
+    paths, expected_hashes = _make_bundle(tmp_path)
+    body, marker, footer = _domtblout(tmp_path).rpartition("\n#\n")
+    program = footer.splitlines(keepends=True)[0]
+    if misplaced == "domain":
+        footer = footer.replace("# [ok]\n", DOMTBL_ROW + "\n# [ok]\n")
+    else:
+        body = program + body
+        if misplaced == "declaration":
+            footer = footer.removeprefix(program)
+    paths.domtblout.write_text(body + marker + footer, encoding="ascii")
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match="footer"):
+        _build_and_install(paths, expected_hashes)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "issue"),
+    [
+        ("# random number seed set to:       7", "fixed random seed"),
+        ("# random number seed:              one-time arbitrary", "fixed random seed"),
+        ("# number of worker threads:        2", "number of worker threads"),
+    ],
+)
+def test_main_output_cannot_contradict_domtbl_options(tmp_path, declaration, issue):
+    paths, expected_hashes = _make_bundle(tmp_path)
+    text = _main_output(tmp_path).replace("Query:", f"{declaration}\nQuery:")
+    paths.main_output.write_text(text, encoding="ascii")
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match=issue):
+        _build_and_install(paths, expected_hashes)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "issue"),
+    [
+        ("[ok]\n", "", "final"),
+        ("[ok]\n", "[ok]\n[ok]\n", "final"),
+        (_no_hit_query("SFLDG00001"), "", "omits queries"),
+        ("Query: Model_SFLDF00001 [M=4]", "Query: altered [M=4]", "pinned release"),
+        ("Accession: SFLDF00001", "Accession: SFLDS00001", "pinned release"),
+        ("1 (6 residues searched)", "2 (12 residues searched)", "target statistics"),
+        ("1.0 1 UniProtKB:P12345", "1.0 1 UniProtKB:Q99999", "sequence summary"),
+        (">> UniProtKB:P12345", ">> UniProtKB:Q99999", "target is missing"),
+        ("   1 ! 9.3", "   1 ! 9.2", "domain annotation"),
+        ("1 4 [] 1 6 [] 1 6 [] 0.99", "1 4 [] 2 6 .] 1 6 [] 0.99", "domain annotation"),
+        ("\n//\n# Alignment", "\n# Alignment", "incomplete query block"),
+    ],
+)
+def test_selected_native_query_and_target_must_support_the_receipt(tmp_path, old, new, issue):
+    paths, expected_hashes = _make_bundle(tmp_path)
+    main = _main_output(tmp_path)
+    assert old in main
+    paths.main_output.write_text(main.replace(old, new), encoding="ascii")
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match=issue):
+        _build_and_install(paths, expected_hashes)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "issue"),
+    [
+        (_query_stats(3, 0), "", "query section"),
+        ("1 (3 nodes)", "2 (3 nodes)", "model statistics"),
+        ("1 (3 nodes)", "1 (4 nodes)", "model statistics"),
+        ("1 (6 residues searched)", "2 (6 residues searched)", "target statistics"),
+        ("1 (6 residues searched)", "1 (7 residues searched)", "target statistics"),
+        ("Passed Fwd filter:", "Other:", "pipeline statistics"),
+        ("# Mc/sec: 45.81\n", "", "pipeline statistics"),
+        ("[No targets detected that satisfy reporting thresholds]", "", "no-hit report"),
+    ],
+)
+def test_nonselected_query_requires_its_own_complete_statistics(tmp_path, old, new, issue):
+    paths, hashes = _make_bundle(tmp_path)
+    nonselected = _no_hit_query("SFLDG00001")
+    assert old in nonselected
+    paths.main_output.write_text(
+        _main_output(tmp_path).replace(nonselected, nonselected.replace(old, new)), encoding="ascii"
+    )
+    with pytest.raises(receipt.SfldHmmsearchReceiptError, match=issue):
+        _build_and_install(paths, hashes)
+
+
 def test_scores_visibly_below_ga_fail_even_when_receipt_producer_selects_row(tmp_path):
     paths, expected_hashes = _make_bundle(tmp_path)
-    paths.domtblout.write_text(DOMTBLOUT.replace(" 10.5 0.0", " 10.4 0.0"), encoding="ascii")
+    paths.domtblout.write_text(
+        _domtblout(tmp_path).replace(" 10.5 0.0", " 10.4 0.0"), encoding="ascii"
+    )
 
     with pytest.raises(receipt.SfldHmmsearchReceiptError, match="full-sequence score"):
         receipt.build_receipt_value(
@@ -422,13 +618,33 @@ def test_alignment_must_equal_exact_registry_coordinate_substring(tmp_path):
 
 
 def test_profile_pass_with_correlated_site_mismatch_is_valid_but_not_a_match(tmp_path):
-    paths, expected_hashes = _make_bundle(tmp_path)
+    paths, _ = _make_bundle(tmp_path)
     row = _registry_row(sequence="DACDFG")
     paths.registry.write_text(receipt.canonical_json(row) + "\n", encoding="ascii")
     paths.fasta.write_bytes(receipt.canonical_registry_fasta([row]))
     paths.alignment_output.write_text(ALIGNMENT.replace("DEg", "DFg"), encoding="ascii")
+    # Use the positive control's IDs throughout the synthetic source and evidence.
+    for path in (
+        paths.hmm,
+        paths.sites,
+        paths.hierarchy,
+        paths.registry,
+        paths.fasta,
+        paths.domtblout,
+        paths.alignment_output,
+        paths.main_output,
+    ):
+        data = (
+            path.read_bytes()
+            .replace(b"SFLDF00001", b"SFLDF00002")
+            .replace(b"UniProtKB:P12345", b"UniProtKB:P06733")
+        )
+        path.write_bytes(data)
+    expected_hashes = {
+        f"expected_{role}_sha256": _sha(getattr(paths, role).read_bytes())
+        for role in ("hmm", "hierarchy", "sites")
+    }
     value = _build_and_install(paths, expected_hashes)
-
     assert value["source_native_match_status"] == "PROFILE_MATCH_CORRELATED_SITE_MISMATCH"
     assert (
         value["selected_domain"]["site_evaluation"]["direct_model_evaluation"][
@@ -436,7 +652,18 @@ def test_profile_pass_with_correlated_site_mismatch_is_valid_but_not_a_match(tmp
         ]
         is False
     )
-    assert _verify(paths, expected_hashes)["grounding_eligible"] is False
+    verification = _verify(paths, expected_hashes)
+    assert verification["artifact_and_semantic_bindings_verified"] is True
+    assert verification["grounding_eligible"] is False
+    assert verification["selected_target_sequence_identifier"] == "UniProtKB:P06733"
+    assert verification["selected_model_accession"] == "SFLDF00002"
+    check = subprocess.run(
+        ["jq", "-e", "-f", str(REPO / "scripts/adhoc/require_eno1_site_match.jq")],
+        input=json.dumps(verification),
+        text=True,
+        capture_output=True,
+    )
+    assert (check.returncode, check.stdout.strip()) == (1, "false")
 
 
 def test_invalid_selected_line_version_and_timestamp_fail_closed(tmp_path):
@@ -640,10 +867,13 @@ def test_original_registry_release_has_stable_canonical_fasta_projection(tmp_pat
         with pytest.raises(receipt.SfldHmmsearchReceiptError, match="exactly one UniProt release"):
             receipt._load_registry(capture)  # noqa: SLF001
     original_release = tmp_path / "registry-2026_02.jsonl"
-    original_release.write_bytes(b"".join(
-        line + b"\n" for line in capture.raw.splitlines()
-        if json.loads(line)["uniprot_release"] == "2026_02"
-    ))
+    original_release.write_bytes(
+        b"".join(
+            line + b"\n"
+            for line in capture.raw.splitlines()
+            if json.loads(line)["uniprot_release"] == "2026_02"
+        )
+    )
     capture = receipt._capture_regular_file(  # noqa: SLF001
         original_release,
         label="original registry release",
