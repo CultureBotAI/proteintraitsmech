@@ -131,6 +131,37 @@ partner-count fields when only binding is known. Metal coordination numbers
 count donor atoms around individual ions. Reaction coefficients, fractional
 occupancies and residues near a ligand measure different properties.
 
+### Experimental binding affinity
+
+Use `experimental_binding_affinities` for measurements on a named protein
+preparation and partner. A human protein expressed in bacteria and measured in
+a purified solution has a human `target_source_taxon_id`, a bacterial
+`expression_host_taxon_id`, and `assay_system: PURIFIED_IN_VITRO`. For a
+measurement in cells, tissue or an intact organism, give the assay taxon as
+well. Keep each construct, binding step and set of assay conditions separate.
+
+Record the reported constant, comparator and unit. A dissociation constant
+(KD) uses concentration units, while an association constant (KA) uses reciprocal
+concentration units. An inhibition constant (KI) requires the reported inhibition
+model. Keep detection limits as inequalities. IC50, EC50, Km, kinetic rate
+constants and docking scores measure other quantities.
+
+Give the experimental method, material identities, buffer, pH, temperature,
+and the source table, figure or dataset row. Use `missing_context` to mark an
+unavailable core field. Record titration ranges and concentrations of other
+species as named assay parameters with units. A fixed target concentration
+in `conditions.concentration_molar` and a fixed partner concentration in
+`conditions.partner_concentration_molar` refer to different molecules.
+Keep the uncertainty statistic, replicate count and any limitations alongside
+the value. For a point estimate with one reported confidence limit, use the
+uncertainty's lower or upper field and explain the other limit in its description.
+
+The [calcium ion binding record](data/traits/function/molecular_function/go/calcium-ion-binding-go0005509.yaml)
+includes separate calcium KD measurements for the wild-type and D800A
+preparations of the isolated human α-actinin-1 domain, with their construct
+boundaries, fit, controls and assay conditions.
+[Drmota Prebil et al., Table 1](https://doi.org/10.1038/srep27383)
+
 ## Workflow
 
 1. **Seed** — import candidate traits from an authoritative resource (Pfam / InterPro / PROSITE / CATH / SCOP / MEROPS). Seeded records land with `mapping_status: SEEDED` and axis + category inferred from the source.
