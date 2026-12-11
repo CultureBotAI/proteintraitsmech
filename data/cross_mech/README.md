@@ -48,6 +48,12 @@ search includes hidden and ignored trait YAMLs. Generated outputs:
   with release/checksum, plus generic annotations where the frame agrees.
 - [coverage.json](coverage.json): input hashes, counts and explicit limitations.
 
+In `protein_inventory.jsonl`, each `ptm_examples` entry with a `trait_id` of
+the form `NCBIfam:TIGR…` copies its `label` from the linked PTM record. Those
+labels derive from TIGRFAMs, developed by TIGR and the J. Craig Venter Institute
+and maintained by NCBI, and are available under CC BY-SA 4.0. Each entry’s
+`record_path` identifies the source PTM record. [NCBI’s TIGRFAMs notice](https://www.ncbi.nlm.nih.gov/refseq/annotation_prok/tigrfams/) · [License terms](https://creativecommons.org/licenses/by-sa/4.0/)
+
 For available generic UniProt tracks, supply
 `--residue-frame data/raw/align_cache/residue_frame.json`. To discover current
 sequences/annotations for the entire accession cohort, canary and then run:
@@ -69,6 +75,9 @@ just build-cross-mech-inventory --residue-frame data/raw/align_cache/residue_fra
 Use the same builder inputs with `--check` to verify reproducibility. Existing
 input lanes and previous review batches cannot be silently omitted when replacing
 an existing inventory; a minimal/cold build must use a separate `--out` directory.
+During `--apply`, the builder holds the grounding and NCBIfam writer locks while
+reading traits and installing the inventory. If a grounding writer holds the lock,
+retry after it finishes. Each record pin hashes the YAML bytes used for its example.
 Discovery snapshots/receipts are ignored; normalized sequences and annotations credit
 [UniProt (CC BY 4.0)](https://www.uniprot.org/help/license). They are **not**
 promotion evidence. Generic annotations retain source features/evidence codes,

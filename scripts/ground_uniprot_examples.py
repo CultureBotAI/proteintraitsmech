@@ -77,7 +77,7 @@ from prints_snapshot import (
     PrintsSnapshotError,
     verify_prints_manifest,
 )
-from record_io import replace_block, write_validated_record
+from record_io import RecordChangedError, replace_block, write_validated_record
 from uniprot_record_content_gate import (
     DEFAULT_PANTHER_CLASSIFICATIONS as DEFAULT_CONTENT_GATE_PANTHER_CLASSIFICATIONS,
     DEFAULT_PFAM_CLANS as DEFAULT_CONTENT_GATE_PFAM_CLANS,
@@ -4986,6 +4986,7 @@ def _interrupts_held() -> Iterator[list[int]]:
 def _install_promotion_transaction(
     artifact_updates: list[tuple[Path, str | None]],
     trait_updates: dict[Path, str],
+    *, expected_traits: dict[Path, bytes] | None = None,
 ) -> None:
     """Install a prevalidated promotion set with exact in-process rollback.
 
@@ -5005,10 +5006,15 @@ def _install_promotion_transaction(
     """
 
     planned, verify = _plan_artifact_updates(artifact_updates)
+    trait_writes = [
+        (path.resolve(), text, expected_traits[path] if expected_traits is not None else None)
+        for path, text in sorted(trait_updates.items())
+    ]
     targets = [path for path, _payload in planned]
-    targets.extend(path.resolve() for path in sorted(trait_updates))
+    targets.extend(path for path, _text, _expected in trait_writes)
     if len(targets) != len(set(targets)):
         raise GroundingError("promotion transaction contains duplicate output paths")
+    guarded_traits = {path: text for path, text, expected in trait_writes if expected is not None}
     snapshots = {path: path.read_bytes() if path.is_file() else None for path in targets}
     created = _missing_directories(targets)
     attempted: list[Path] = []
@@ -5023,16 +5029,27 @@ def _install_promotion_transaction(
                     f"installed sharded registry does not verify as the intended image: "
                     f"{path} ({installed} != {expected})"
                 )
-        for path in sorted(trait_updates):
-            resolved = path.resolve()
-            attempted.append(resolved)
-            write_validated_record(resolved, trait_updates[path], encoding="utf-8")
+        for path, text, expected in trait_writes:
+            attempted.append(path)
+            try:
+                if expected is None:
+                    write_validated_record(path, text, encoding="utf-8")
+                else:
+                    write_validated_record(path, text, expected_bytes=expected)
+            except RecordChangedError:
+                attempted.pop()  # this replacement refused a competing edit
+                raise
     except BaseException as exc:
         with _interrupts_held() as interrupts:
             rollback_errors: list[str] = []
             for path in reversed(attempted):
                 try:
                     snapshot = snapshots[path]
+                    if path in guarded_traits:
+                        observed = path.read_bytes() if path.is_file() else None
+                        if observed not in (snapshot, guarded_traits[path].encode("utf-8")):
+                            rollback_errors.append(f"{path}: preserved a later edit during rollback")
+                            continue
                     if snapshot is None:
                         path.unlink(missing_ok=True)
                     else:

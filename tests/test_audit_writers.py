@@ -66,14 +66,19 @@ def test_every_validated_writer_carries_a_reason_and_uses_the_route():
         assert reason and len(reason) > 12, name
         source = (REPO / "scripts" / f"{name}.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
-        assert any(
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "write_validated_record"
-            for node in ast.walk(tree)
-        ), name
+        assert A.calls_validated_route(tree, allow_transaction=name == "repair_tigrfams_attribution"), name
         assert "write_record(" not in source
         assert not A.writes_trait_records(tree), name
+
+
+def test_only_the_imported_grounding_transaction_counts_as_an_indirect_validated_route():
+    call = "_install_promotion_transaction([], {})"
+    for source in (call, "from unrelated import _install_promotion_transaction\n" + call,
+                   "from ground_uniprot_examples import _install_promotion_transaction"):
+        assert not A.calls_validated_route(ast.parse(source), allow_transaction=True)
+    source = "from ground_uniprot_examples import _install_promotion_transaction\n" + call
+    assert A.calls_validated_route(ast.parse(source), allow_transaction=True)
+    assert not A.calls_validated_route(ast.parse(source))
 
 
 # --- the detector, against the four shapes that fooled it -------------------------------
