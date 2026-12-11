@@ -52,6 +52,45 @@ const run=code=>vm.runInContext(code,context);
  let html=node('results').innerHTML;
  assert.equal((html.match(/href="#record=parent%3A1"/g)||[]).length,2);
  for(const text of ['Synonyms','aacCA2','Causal graphs','PMID:1','Curation history','2026-01-01']) assert.ok(html.includes(text),text);
+ assert.doesNotMatch(html, /class="causal-diagram"/); // Unresolved endpoints still show the recorded evidence above.
+ const graph = {
+   graph_id: 'catalysis', title: 'A & B',
+   nodes: [{node_id:'a', label:'Alpha <1>'}, {node_id:'b', label:'Beta & Co'}, {node_id:'c', label:'Isolated'}],
+   edges: [
+     {subject:'a', predicate:'precedes', object:'b', evidence:['evidence-27']},
+     {subject:'a', predicate:'increases', object:'b'},
+     {subject:'b', predicate:'follows', object:'a'},
+     {subject:'b', predicate:'maintains', object:'b'},
+   ],
+ };
+ context.graphFixture = graph;
+ assert.doesNotMatch(run('recordCausalGraphs({id:"example:other", cg:[graphFixture]})'), /<svg/);
+ assert.doesNotMatch(run('recordCausalGraphs({id:"MCSA:1", cg:[{...graphFixture, graph_id:"other"}]})'), /<svg/);
+ context.window.location.hash = '#record=MCSA%3A1';
+ await run('renderDetail({...r, id:"MCSA:1", cg:[graphFixture, graphFixture]})');
+ context.window.location.hash = '#record=test%3A1';
+ const diagrams = node('results').innerHTML;
+ assert.equal((diagrams.match(/class="causal-diagram"/g) || []).length, 2);
+ assert.equal((diagrams.match(/class="causal-node"/g) || []).length, 6);
+ assert.match(diagrams, /Alpha &lt;1&gt; → precedes → Beta &amp; Co/);
+ assert.match(diagrams, /Beta &amp; Co → follows → Alpha &lt;1&gt;/);
+ assert.match(diagrams, /<summary>Graph data and evidence<\/summary>[\s\S]*evidence-27/);
+ for (const i of [0,1]) {
+   const routes = [...diagrams.matchAll(new RegExp('<path d="([^"]+)" marker-end="url\\(#causal-arrow-' + i + '\\)"', 'g'))];
+   assert.equal(new Set(routes.map(match => match[1])).size, 4);
+   // Arrowheads terminate at the recorded object's row for parallel, reverse and self edges.
+   assert.deepEqual(routes.map(match => Number(match[1].split(' ').at(-1))), [71,71,33,71]);
+ }
+ for (const invalid of [
+   {...graph, nodes: [...graph.nodes, graph.nodes[0]]},
+   {...graph, edges: [{subject:'a', predicate:'precedes', object:'missing'}]},
+ ]) {
+   context.invalidGraph = invalid;
+   assert.doesNotMatch(run('causalGraphFigure(invalidGraph,0)'), /<svg/);
+   assert.match(run('causalGraphFigure(invalidGraph,0)'), /precedes/);
+ }
+ await run('renderDetail({...r, cg:[]})');
+ assert.doesNotMatch(node('results').innerHTML, /Causal graphs/);
  assert.doesNotMatch(html,/history.back/);
  assert.match(html,/href="#">← back to results/);
  run('LAST_RESULTS_HASH="#src=PROSITE"');await run('renderDetail(r)');assert.match(node('results').innerHTML,/#src=PROSITE/);

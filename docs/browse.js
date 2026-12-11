@@ -736,7 +736,7 @@ async function renderDetail(r) {
           r.ev.map(e => `${curieLink(e[0])}${e[1] ? ` <span class="map-src">${escapeHTML(e[1])}</span>` : ""}`).join("<br>")
         }</dd>`, true) : ""}
         ${row("Detection methods", `<dd id="method-list">${METHODS ? (methodsHtml(r) || "<em>—</em>") : "<em>loading…</em>"}</dd>`, true)}
-        ${(r.cg || []).length ? row("Causal graphs", `<dd><p>Asserted relations and their recorded evidence:</p>${structuredData(r.cg)}</dd>`, true) : ""}
+        ${(r.cg || []).length ? row("Causal graphs", `<dd>${recordCausalGraphs(r)}</dd>`, true) : ""}
         ${(r.history || []).length ? row("Curation history", `<dd>${structuredData(r.history)}</dd>`, true) : ""}
         ${r.path ? row("Repository YAML source", `<dd><a href="${escapeAttr(rawYamlLink)}" target="_blank" rel="noopener"><code>${escapeHTML(r.path)}</code></a></dd>`, true) : ""}
       </dl>
@@ -775,6 +775,69 @@ function structuredData(value) {
     `<div><dt>${escapeHTML(key.replace(/_/g, " "))}</dt><dd>${structuredData(item)}</dd></div>`).join("")}</dl>`;
   return escapeHTML(value);
 }
+
+// Catalogue records with a reviewed catalytic diagram; all records retain their source fields.
+const diagramTraits = new Set(["MCSA:1", "MCSA:40", "MCSA:324", "MCSA:578", "MCSA:613", "MCSA:645", "MCSA:785"]);
+
+function recordCausalGraphs(record) {
+  if (!diagramTraits.has(record.id)) return structuredData(record.cg);
+  return record.cg.map((graph, index) =>
+    graph?.graph_id === "catalysis" ? causalGraphFigure(graph, index) : structuredData(graph)).join("");
+}
+
+function causalGraphFigure(graph, index) {
+  const nodes = graph?.nodes;
+  const edges = graph?.edges;
+  const raw = structuredData(graph);
+  if (!Array.isArray(nodes) || !nodes.length || !Array.isArray(edges)) return raw;
+
+  // Use the record's IDs for lookups only. Imported labels and IDs never become SVG IDs.
+  const positions = new Map();
+  let height = 10;
+  for (const node of nodes) {
+    if (typeof node?.node_id !== "string" || !node.node_id || positions.has(node.node_id)) return raw;
+    const label = String(node.label || node.node_id);
+    const lines = label.trim().replace(/\s+/gu, " ").match(/.{1,24}(?:\s|$)|.{1,24}/gu) || [label];
+    const rowHeight = Math.max(38, lines.length * 16 + 12);
+    positions.set(node.node_id, {label, lines, y: height + rowHeight / 2});
+    height += rowHeight;
+  }
+  if (edges.some(edge => !positions.has(edge?.subject) || !positions.has(edge?.object) || !edge.predicate)) return raw;
+
+  const title = escapeHTML(graph.title || graph.graph_id || `Graph ${index + 1}`);
+  const marker = `causal-arrow-${index}`;
+  const nodeX = 212;
+  const labels = [...positions.values()].map(({label, lines, y}) => {
+    const firstLine = y - (lines.length - 1) * 8 + 4;
+    const spans = lines.map((line, i) => `<tspan x="${nodeX - 12}" y="${firstLine + i * 16}">${escapeHTML(line.trim())}</tspan>`).join("");
+    return `<g class="causal-node"><title>${escapeHTML(label)}</title><text text-anchor="end">${spans}</text><circle cx="${nodeX}" cy="${y}" r="5"/></g>`;
+  }).join("");
+
+  // Each relation has its own arc. Separate ports keep self-loops and reverse edges visible.
+  const relations = edges.map((edge, i) => {
+    const source = positions.get(edge.subject);
+    const target = positions.get(edge.object);
+    const description = [source.label, edge.predicate, target.label].map(escapeHTML).join(" → ");
+    const x = nodeX + 4;
+    const reach = 32 + 32 * i;
+    const start = source.y - 4;
+    const end = target.y + 4;
+    const loop = edge.subject === edge.object ? 16 : 0;
+    const path = `M ${x} ${start} C ${x + reach} ${start - loop} ${x + reach} ${end + loop} ${x} ${end}`;
+    const arc = `<g class="causal-edge"><title>${description}</title><path d="${path}" marker-end="url(#${marker})"/><text x="${x + reach * 0.75}" y="${(start + end) / 2 + 4}" text-anchor="middle">${i + 1}</text></g>`;
+    return {arc, description};
+  });
+  const width = nodeX + 30 + relations.length * 24;
+  const svg = `<svg class="causal-diagram" role="img" aria-labelledby="causal-title-${index}" width="${width}" height="${height + 10}">
+    <title id="causal-title-${index}">${title}. ${nodes.length} nodes, ${edges.length} directed relationships.</title>
+    <defs><marker id="${marker}" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 Z"/></marker></defs>
+    ${relations.map(relation => relation.arc).join("")}${labels}</svg>`;
+  const key = relations.length ? `<ol class="causal-key" aria-label="Directed relationships">${relations.map(relation => `<li>${relation.description}</li>`).join("")}</ol>` : "";
+  return `<figure class="causal-figure"><figcaption>${title}</figcaption>
+    <div class="causal-scroll" tabindex="0" role="region" aria-label="Diagram for ${title}">${svg}</div>
+    ${key}<details><summary>Graph data and evidence</summary>${raw}</details></figure>`;
+}
+
 function localTraitLink(id) {
   const known = ID_INDEX.has(id) || (LABELS && Object.prototype.hasOwnProperty.call(LABELS, id));
   return known ? `<a href="#record=${encodeURIComponent(id)}">${escapeHTML(id)}</a>${labelSuffix(id)}` : curieLink(id);
