@@ -133,3 +133,29 @@ def test_ncbifam_backfill_cannot_reinstall_terms_from_a_stale_read(tmp_path, mon
     with pytest.raises(record_io.RecordChangedError, match="requires a checked preimage"):
         record_io.write_validated_record(path, old)
     assert path.read_text() == repair.corrected(old)
+
+
+def test_record_only_batch_rolls_back_if_a_later_validation_fails(tmp_path, monkeypatch):
+    directory = tmp_path / "data/traits/function/protein_family/ncbifam"
+    directory.mkdir(parents=True)
+    (tmp_path / "data/cross_mech").mkdir()
+    (tmp_path / "data/cross_mech/coverage.json").write_text("{}")
+    members = {"TIGR00001", "TIGR00002"}
+    originals = {}
+    for accession in sorted(members):
+        path = directory / f"{accession}.yaml"
+        originals[path] = f"identifier: NCBIfam:{accession}\n{repair.OLD_LICENSE}\n"
+        path.write_text(originals[path])
+    monkeypatch.setattr(repair, "ROOT", tmp_path)
+    monkeypatch.setattr(repair, "historical_accessions", lambda table: members)
+    monkeypatch.setattr(repair, "plan_receipts", lambda root, records: ({}, 0, 0))
+    monkeypatch.setattr(sys, "argv", ["repair", "--apply"])
+
+    def validate(candidate):
+        return [{"message": "later validation failed"}] if "TIGR00002" in candidate.name else []
+
+    monkeypatch.setattr(record_io, "_strict_validation_errors", validate)
+    with pytest.raises(SystemExit) as stopped:
+        repair.main()
+    assert stopped.value.code == 1
+    assert {path: path.read_text() for path in originals} == originals

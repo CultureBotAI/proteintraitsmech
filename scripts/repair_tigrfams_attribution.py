@@ -15,7 +15,7 @@ from pathlib import Path
 import grounding_registry_layout as layout
 from adhoc.tigrfams_record_receipts import plan_receipts, preserve_binding_preimage
 from ground_uniprot_examples import _install_promotion_transaction
-from record_io import ncbifam_writer_lock, write_validated_record
+from record_io import ncbifam_writer_lock
 from seed_ncbifam import TIGRFAMS_ATTRIBUTION, TIGRFAMS_LICENSE, is_tigrfams_member
 from yaml_emit import yaml_escape
 
@@ -123,16 +123,11 @@ def main() -> int:
                     raise ValueError("Cross-Mech coverage changed during the repair")
                 expected = {path: records[path.relative_to(ROOT).as_posix()][1].encode("utf-8")
                             for path in changes}
-                if receipts:
-                    bindings = ROOT / "data/grounding/qualified_record_bindings.jsonl.d"
-                    if bindings in receipts:
-                        preserve_binding_preimage(ROOT, bindings)
-                    # The grounding installer validates each record, restores all
-                    # previous bytes on failure and verifies the registry manifest.
+                bindings = ROOT / "data/grounding/qualified_record_bindings.jsonl.d"
+                if bindings in receipts:
+                    preserve_binding_preimage(ROOT, bindings)
+                if changes or receipts:
                     _install_promotion_transaction(list(receipts.items()), changes, expected_traits=expected)
-                else:
-                    for path, new in changes.items():
-                        write_validated_record(path, new, expected_bytes=expected[path])
         print(f"{len(paths)} historical records checked; {len(changes)} record(s), "
               f"{coverage_count} coverage pin(s), and {binding_count} grounding binding(s) "
               f"{'corrected' if args.apply else 'requiring correction'}.")
