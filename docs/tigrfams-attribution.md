@@ -64,3 +64,8 @@ stops between shard replacements, repeat the same command and accession scope.
 The repair checks each shard against the saved version and its intended
 replacement before completing the install. An unexpected shard or an
 unverified backup requires individual inspection.
+
+Run historical replays in a dedicated checkout. The seeder, receipt
+publisher and NCBIfam enrichment commands coordinate their writes there.
+Use a separate checkout for manual changes or older one-off corpus
+migrations that write YAML directly.

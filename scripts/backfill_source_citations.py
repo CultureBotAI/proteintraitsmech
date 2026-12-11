@@ -27,7 +27,7 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
 
-from record_io import insert_before_license
+from record_io import insert_before_license, write_validated_record
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAITS = REPO_ROOT / "data" / "traits"
@@ -188,7 +188,8 @@ def main() -> int:
         for sub in SOURCES[s][0]:
             base = TRAITS / sub
             for path in base.rglob("*.yaml") if base.exists() else []:
-                text = path.read_text(encoding="utf-8", errors="replace")
+                original = path.read_bytes()
+                text = original.decode("utf-8", errors="strict" if s == "ncbifam" else "replace")
                 if re.search(r"^evidence:", text, re.M):
                     continue
                 m = ID_RE.search(text)
@@ -203,7 +204,10 @@ def main() -> int:
                 touched += 1
                 added += len(pmids)
                 if args.apply:
-                    path.write_text(new, encoding="utf-8")
+                    if s == "ncbifam":
+                        write_validated_record(path, new, expected_bytes=original)
+                    else:
+                        path.write_text(new, encoding="utf-8")
         totals[s] = (touched, added)
 
     verb = "wrote" if args.apply else "would write"

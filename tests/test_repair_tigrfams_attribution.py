@@ -9,6 +9,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import repair_tigrfams_attribution as repair  # noqa: E402
 import backfill_source_definitions as backfill
+import backfill_source_citations as citations
 import record_io
 from ground_uniprot_examples import GroundingError, _install_promotion_transaction
 
@@ -159,3 +160,33 @@ def test_record_only_batch_rolls_back_if_a_later_validation_fails(tmp_path, monk
         repair.main()
     assert stopped.value.code == 1
     assert {path: path.read_text() for path in originals} == originals
+
+
+def test_ncbifam_citation_job_preserves_a_newer_attribution(tmp_path, monkeypatch):
+    subdir = "function/protein_family/ncbifam"
+    directory = tmp_path / subdir
+    directory.mkdir(parents=True)
+    path = directory / "member.yaml"
+    old = "identifier: NCBIfam:TIGR00351\n" + repair.OLD_LICENSE + "\n"
+    path.write_text(old)
+    monkeypatch.setattr(citations, "TRAITS", tmp_path)
+    monkeypatch.setattr(citations, "SOURCES", {
+        "ncbifam": ([subdir], lambda: {"NCBIfam:TIGR00351": ["12345678"]})
+    })
+    monkeypatch.setattr(citations, "resolve_dois", lambda _pmids: {})
+    monkeypatch.setattr(sys, "argv", ["backfill", "--sources", "ncbifam", "--apply"])
+    build_evidence = citations.evidence_block
+
+    def finish_migration(*args):
+        path.write_text(repair.corrected(old))
+        return build_evidence(*args)
+
+    monkeypatch.setattr(citations, "evidence_block", finish_migration)
+    monkeypatch.setattr(record_io, "_strict_validation_errors", lambda candidate: [])
+    with pytest.raises(record_io.RecordChangedError, match="changed after preflight"):
+        citations.main()
+    assert path.read_text() == repair.corrected(old)
+    monkeypatch.setattr(citations, "evidence_block", build_evidence)
+    assert citations.main() == 0
+    assert "PMID:12345678" in path.read_text()
+    assert repair.CREDIT in path.read_text()
