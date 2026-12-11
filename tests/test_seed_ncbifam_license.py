@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -276,6 +277,42 @@ def test_new_accession_claimed_at_another_path_during_planning(seed_table, monke
     assert record["identifier"] == "NCBIfam:NF012345"
     assert record["label"] == "different name"
     assert record["license"] == seeder.TIGRFAMS_LICENSE
+
+
+@pytest.mark.parametrize("existed", [False, True])
+def test_interrupted_seed_publishes_only_complete_yaml_and_can_retry(seed_table, existed):
+    output, run = seed_table
+    native = ("NF012345.1", "", "NCBIFAM", "family", "domain")
+    updated = ("NF012345.2", "", "JCVI", "family", "domain")
+    path = output / seeder.route("domain")[2] / "family-nf012345.yaml"
+    path.parent.mkdir(parents=True)
+    if existed:
+        assert run([native], "--apply") == 0
+        path.chmod(0o640)
+        before = path.read_bytes()
+        expected_mode = 0o640
+    else:
+        reference = path.parent / "process-mode.tmp"
+        reference.write_text("ordinary new file")
+        expected_mode = reference.stat().st_mode & 0o777
+    # Exit without running finally blocks just before the stage would be published.
+    child = """
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import record_io
+record_io.os.replace = lambda *_: os._exit(86)
+record_io.write_record(Path(sys.argv[2]), 'identifier: NCBIfam:NF012345\\n', merge=False)
+"""
+    result = subprocess.run([sys.executable, "-c", child, str(Path(seeder.__file__).parent), str(path)])
+    assert result.returncode == 86
+    if existed:
+        assert path.read_bytes() == before
+    else:
+        assert not path.exists()
+    assert run([updated], "--apply", "--force") == 0
+    assert yaml.safe_load(path.read_text())["license"] == seeder.TIGRFAMS_LICENSE
+    assert path.stat().st_mode & 0o777 == expected_mode
 
 
 def test_conflicting_contributors_in_one_input_are_rejected_before_writing(seed_table):

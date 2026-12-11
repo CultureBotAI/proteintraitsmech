@@ -36,10 +36,12 @@ from __future__ import annotations
 import atexit
 import os
 import re
+import stat
 import tempfile
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from uuid import uuid4
 
 import yaml
 
@@ -800,6 +802,34 @@ def write_validated_record(
         candidate.unlink(missing_ok=True)
 
 
+def _publish_ncbifam_seed(path: Path, text: str, encoding: str) -> None:
+    """Keep a partly written seed out of the accession index, even after a hard stop."""
+    if path.is_symlink():
+        path = path.resolve()  # Preserve write_text's destination for a linked record.
+    try:
+        previous = os.open(path, os.O_WRONLY)  # Retain the existing write-permission check.
+    except FileNotFoundError:
+        mode = None
+    else:
+        try:
+            mode = stat.S_IMODE(os.fstat(previous).st_mode)
+        finally:
+            os.close(previous)
+
+    candidate = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    # For a new record, let the process umask choose the same mode as write_text.
+    descriptor = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                         0o666 if mode is None else mode)
+    try:
+        with os.fdopen(descriptor, "w", encoding=encoding) as stream:
+            stream.write(text)
+        if mode is not None:
+            candidate.chmod(mode)
+        os.replace(candidate, path)
+    finally:
+        candidate.unlink(missing_ok=True)
+
+
 def write_record(
     path, text: str, encoding: str = "utf-8", *, merge: bool = True,
     validate: bool = False,
@@ -847,5 +877,7 @@ def write_record(
             text = merge_on_reseed(path.read_text(encoding=encoding), text)
         if validate:
             write_validated_record(path, text, encoding=encoding)
+        elif path.parent.name == "ncbifam":
+            _publish_ncbifam_seed(path, text, encoding)
         else:
             path.write_text(text, encoding=encoding)
