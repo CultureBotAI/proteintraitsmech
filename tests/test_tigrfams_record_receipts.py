@@ -126,6 +126,8 @@ def test_torn_shard_install_must_match_verified_preimage_and_intended_update(tmp
     before = "".join(layout.canonical_line(row) for row in rows)
     for target, payload in layout.plan_sharded_write(bindings, before):
         target.write_bytes(payload)
+    finder_metadata = bindings / ".DS_Store"
+    finder_metadata.write_bytes(b"Finder")
     preserve_binding_preimage(tmp_path, bindings)
     for row in rows:
         row["record_sha256"] = "b" * 64
@@ -135,7 +137,14 @@ def test_torn_shard_install_must_match_verified_preimage_and_intended_update(tmp
     original = binding_preimage(tmp_path, bindings)
     assert original.path != bindings
     assert original.logical_sha256 == sha256(before)
+    assert not (original.path / finder_metadata.name).exists()
     assert verify_partial_install(bindings, original.path, after) == 1
+    assert finder_metadata.read_bytes() == b"Finder"
+    unexpected = bindings / "unrecognized"
+    unexpected.touch()
+    with pytest.raises(ValueError, match="shard set changed"):
+        verify_partial_install(bindings, original.path, after)
+    unexpected.unlink()
     first.write_bytes(payload.replace(b"b" * 64, b"c" * 64))
     with pytest.raises(ValueError, match="differs from both"):
         verify_partial_install(bindings, original.path, after)

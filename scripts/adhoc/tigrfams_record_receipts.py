@@ -47,7 +47,7 @@ def preserve_binding_preimage(root: Path, path: Path) -> None:
         backup.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=backup.parent) as tmp:
             staged = Path(tmp) / path.name
-            shutil.copytree(path, staged)
+            shutil.copytree(path, staged, ignore=shutil.ignore_patterns(*layout.TOLERATED_ENTRIES))
             verified_image(staged)
             if (staged / layout.MANIFEST_NAME).read_bytes() != (path / layout.MANIFEST_NAME).read_bytes():
                 raise ValueError(f"{path}: binding manifest changed while saving the preimage")
@@ -73,7 +73,8 @@ def binding_preimage(root: Path, path: Path) -> layout.RegistryImage:
 def verify_partial_install(path: Path, original: Path, prospective: str) -> int:
     """Check each live shard and count the binding rows still awaiting repair."""
     final_shards = layout.split_registry_text(prospective)
-    if {p.name for p in path.iterdir()} != set(final_shards) | {layout.MANIFEST_NAME}:
+    entries = {p.name for p in path.iterdir()} - layout.TOLERATED_ENTRIES
+    if entries != set(final_shards) | {layout.MANIFEST_NAME}:
         raise ValueError(f"{path}: binding shard set changed during the interrupted install")
     pending = 0
     for name, new in final_shards.items():
