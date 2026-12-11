@@ -188,8 +188,9 @@ def main() -> int:
         for sub in SOURCES[s][0]:
             base = TRAITS / sub
             for path in base.rglob("*.yaml") if base.exists() else []:
-                original = path.read_bytes()
-                text = original.decode("utf-8", errors="strict" if s == "ncbifam" else "replace")
+                original = path.read_bytes() if s == "ncbifam" else None
+                text = (original.decode("utf-8") if original is not None
+                        else path.read_text(encoding="utf-8", errors="replace"))
                 if re.search(r"^evidence:", text, re.M):
                     continue
                 m = ID_RE.search(text)
@@ -204,7 +205,7 @@ def main() -> int:
                 touched += 1
                 added += len(pmids)
                 if args.apply:
-                    if s == "ncbifam":
+                    if original is not None:
                         write_validated_record(path, new, expected_bytes=original)
                     else:
                         path.write_text(new, encoding="utf-8")
