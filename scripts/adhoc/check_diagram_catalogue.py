@@ -1,10 +1,10 @@
 """Verify ProteinTraitsMech diagram discovery for issue #1535 (2026-12-10).
-Includes history, input timing, focus and lookup failures for #1539–1542 (2026-12-11).
+Includes history, input timing, focus and lookup failures for #1539–1544 (2026-12-11).
 Input is a built Pages directory served over HTTP. Print the checked routes per viewport.
 """
 import argparse
 import re
-from urllib.parse import unquote, urljoin
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -120,15 +120,60 @@ def check_lookup_error(page, base_url):
     page.keyboard.press("Enter")
     expect(page.get_by_role("alert")).to_contain_text("could not be loaded")
     expect(page).to_have_title("Record unavailable — ProteinTraitsMech")
+    expect(page.get_by_role("button", name="Retry")).to_be_focused()
     back = page.get_by_role("link", name=re.compile("back to catalytic diagrams"))
     back.click()
     expect(page.locator("#diagram-list-title")).to_be_focused()
+    page.unroute("**/data/lookup/*.json")
+    page.route("**/data/lookup/*.json", lambda route: route.fulfill(json={}))
+    page.keyboard.press("Tab")
+    page.keyboard.press("Enter")
+    missing = page.get_by_role("heading", name="Record not found")
+    expect(missing).to_be_focused()
+    expect(page).to_have_title("Record not found — ProteinTraitsMech")
+
+
+def check_empty_search(page, base_url):
+    page.goto(urljoin(base_url, "browse.html#diagrams"))
+    expect(page.locator("#diagram-list-title")).to_be_focused()
+    page.locator("#q").fill(" ")
+    page.evaluate("() => new Promise(resolve => setTimeout(resolve, 250))")
+    expect(page.locator("#diagram-list-title")).to_be_visible()
+
+
+def check_copied_records(page, base_url):
+    page.goto(urljoin(base_url, "browse.html?mode=compact&q=previous#diagrams"))
+    expect(page.locator("#diagram-list-title")).to_be_focused()
+    copied_urls = page.locator("#results li a").evaluate_all("links => links.map(link => link.href)")
+    assert len(set(copied_urls)) == 7
+    assert all(parse_qs(urlsplit(url).query) == {"mode": ["compact"]} for url in copied_urls)
+    stale = []
+    for url in copied_urls:
+        fresh = page.context.browser.new_page()
+        try:
+            fresh.goto(url)
+            back = fresh.get_by_role("link", name=re.compile("back to results"))
+            expect(back).to_be_visible(timeout=60000)
+            back.click()
+            expect(fresh).to_have_title("Browse — ProteinTraitsMech")
+            query = fresh.locator("#q").input_value()
+            if query or parse_qs(urlsplit(fresh.url).query) != {"mode": ["compact"]}:
+                stale.append((urlsplit(url).fragment, query))
+        finally:
+            fresh.close()
+    assert not stale, f"Copied record URLs restored an obsolete query: {stale}"
+    # Previously copied URLs can still contain an obsolete Home query.
+    page.goto(urljoin(base_url, "browse.html?q=legacy#record=MCSA%3A324"))
+    expect(page.locator(".detail h1")).to_be_visible(timeout=60000)
+    assert "q" not in parse_qs(urlsplit(page.url).query)
+    print(f"{len(copied_urls)} copied records passed in fresh contexts; a legacy URL also cleared its stale query.")
 
 
 def check_history(browser, base_url):
     failures = []
     for check in (check_catalogue_controls, check_removed_query, check_record_history, check_pending_search,
-                  check_cancelled_record_search, check_current_navigation, check_detail_focus, check_lookup_error):
+                  check_cancelled_record_search, check_current_navigation, check_detail_focus, check_lookup_error,
+                  check_empty_search, check_copied_records):
         page = browser.new_page()
         try:
             check(page, base_url)

@@ -197,8 +197,14 @@ function restoreBrowseControls(hash, initialQuery = "") {
 
 async function route() {
   const h = window.location.hash;
-  setCatalogueView(h === "#diagrams");
-  if (h.startsWith("#record=")) {
+  const isCatalogue = h === "#diagrams";
+  const isRecord = h.startsWith("#record=");
+  // A copied record URL must not carry an unrelated Home search into a fresh tab.
+  if ((isCatalogue || isRecord) && new URLSearchParams(window.location.search).has("q")) {
+    history.replaceState(history.state, "", browseURL(h));
+  }
+  setCatalogueView(isCatalogue);
+  if (isRecord) {
     // Browser Back and Forward revisit individual record entries. Save the
     // originating list on the entry so a later catalogue visit cannot replace it.
     const savedOrigin = history.state?.resultsHash;
@@ -227,11 +233,11 @@ async function route() {
     return renderNotFound(id);
   }
   LAST_RESULTS_HASH = h || "#";
-  const initialQuery = INITIAL_SEARCH_CONSUMED || h === "#diagrams" ? ""
+  const initialQuery = INITIAL_SEARCH_CONSUMED || isCatalogue ? ""
     : new URLSearchParams(window.location.search).get("q") || "";
   INITIAL_SEARCH_CONSUMED = true;
   restoreBrowseControls(LAST_RESULTS_HASH, initialQuery);
-  if (h === "#diagrams") {
+  if (isCatalogue) {
     document.title = "Catalytic diagrams — ProteinTraitsMech";
     const links = [...diagramTraits].map(([id, label]) =>
       `<li><a href="#record=${encodeURIComponent(id)}">${escapeHTML(label)}</a></li>`).join("");
@@ -242,6 +248,14 @@ async function route() {
   }
   syncResultsHash();
   renderList();
+}
+
+// The fragment owns routed filters; preserve unrelated URL parameters.
+function browseURL(hash) {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("q");
+  url.hash = hash;
+  return url;
 }
 
 // Keep the current history entry aligned with visible filters before any record link
@@ -256,11 +270,7 @@ function syncResultsHash() {
   if (SORT && SORT !== "id") params.set("sort", SORT);
   if (PAGE) params.set("page", String(PAGE));
   LAST_RESULTS_HASH = "#" + params.toString();
-  const url = new URL(window.location.href);
-  // Home submits its initial query in the search string. After routing, the
-  // fragment owns the visible filters and a reload must not resurrect that query.
-  url.searchParams.delete("q");
-  url.hash = LAST_RESULTS_HASH;
+  const url = browseURL(LAST_RESULTS_HASH);
   if (window.location.hash === "#diagrams" || window.location.hash.startsWith("#record=")) {
     history.pushState(null, "", url);
     setCatalogueView(false);
@@ -444,6 +454,7 @@ function wireInputs() {
     clearTimeout(timer);
     timer = setTimeout(() => {
       QUERY = q.value.trim().toLowerCase();
+      if (!QUERY && window.location.hash === "#diagrams") return;
       FILTERED_CACHE = null;
       PAGE = 0;
       refreshFacetCounts();
@@ -605,13 +616,21 @@ function resultsBreadcrumb() {
   return `<a href="${escapeAttr(LAST_RESULTS_HASH)}">← ${label}</a>`;
 }
 
+// Loading replaces the focused catalogue link. Keep focus on the new result
+// unless the visitor already moved to another control.
+function focusFromDiagramCatalogue(id) {
+  if (LAST_RESULTS_HASH === "#diagrams" && document.activeElement === document.body)
+    document.getElementById(id).focus();
+}
+
 function renderShardLoadFailure(error) {
   const isRecord = window.location.hash.startsWith("#record=");
   if (isRecord) document.title = "Record unavailable — ProteinTraitsMech";
   document.getElementById("results").innerHTML =
     (isRecord ? `<div class="breadcrumb">${resultsBreadcrumb()}</div>` : "") +
     `<div class="empty" role="alert">Records could not be loaded. Please try again. ` +
-    `<button onclick="_retryShardLoad()">Retry</button></div>`;
+    `<button id="retry-shard-load" onclick="_retryShardLoad()">Retry</button></div>`;
+  if (isRecord) focusFromDiagramCatalogue("retry-shard-load");
 }
 
 window._retryShardLoad = function () { route(); };
@@ -786,10 +805,7 @@ async function renderDetail(r) {
       </dl>
     </div>`;
   document.title = r.label + " — ProteinTraitsMech";
-  // Replacing the focused catalogue link otherwise strands keyboard focus on
-  // the body. Leave focus alone if the visitor moved to another control while loading.
-  if (LAST_RESULTS_HASH === "#diagrams" && document.activeElement === document.body)
-    document.getElementById("record-title").focus();
+  focusFromDiagramCatalogue("record-title");
   // Enrich the chemistry row with names/formulae/InChIKeys once the ChEBI
   // sidecar loads (the row already shows linked ChEBI ids + roles).
   if ((r.cp || []).length && !CHEBI) {
@@ -1143,9 +1159,10 @@ function renderNotFound(id) {
   document.getElementById("results").innerHTML = `
     <div class="detail">
       <div class="breadcrumb">${resultsBreadcrumb()}</div>
-      <h1>Record not found</h1>
+      <h1 id="record-title" tabindex="-1">Record not found</h1>
       <p><code>${escapeHTML(id)}</code> is not in the current index.</p>
     </div>`;
+  focusFromDiagramCatalogue("record-title");
 }
 
 function row(dt, ddHtml, always) {
