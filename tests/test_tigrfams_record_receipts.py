@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_validate_uniprot_grounding import qualified_binding_fixture
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import grounding_registry_layout as layout
@@ -87,6 +88,53 @@ def test_missing_inventory_pin_is_rejected(tmp_path, coverage_case):
     manifest.write_text(json.dumps(coverage))
     with pytest.raises(ValueError, match="published example paths"):
         plan_receipts(tmp_path, {path: (identifier, old, old, new)})
+
+
+@pytest.mark.parametrize("changed_field", ["record_path", "trait_id"])
+def test_published_example_must_identify_selected_trait_at_its_current_path(
+    tmp_path, coverage_case, changed_field
+):
+    path, identifier, old, new, _ = coverage_case
+    if changed_field == "record_path":
+        path = "data/traits/function/protein_family/ncbifam/renamed.yaml"
+    else:
+        identifier = "NCBIfam:TIGR99999"
+    with pytest.raises(ValueError, match="published example identity"):
+        plan_receipts(tmp_path, {path: (identifier, old, old, new)})
+
+
+@pytest.mark.parametrize("root_kind", ["relative", "symlink"])
+def test_binding_for_noncanonical_root_uses_the_prospective_yaml(tmp_path, monkeypatch, root_kind):
+    fixture = qualified_binding_fixture(tmp_path)
+    root = fixture["repo"]
+    grounding = root / "data/grounding"
+    fixture["binding_path"].unlink()
+    for name, row in (("qualified_record_bindings", fixture["binding"]),
+                      ("occurrence_evidence", fixture["evidence"])):
+        registry = grounding / f"{name}.jsonl.d"
+        registry.mkdir()
+        for target, payload in layout.plan_sharded_write(registry, layout.canonical_line(row)):
+            target.write_bytes(payload)
+    cross = root / "data/cross_mech"
+    cross.mkdir()
+    (cross / "protein_inventory.jsonl").write_bytes(b"")
+    (cross / "coverage.json").write_text(json.dumps({
+        "record_sha256": {}, "artifact_sha256": {"protein_inventory.jsonl": sha256("")},
+    }))
+    if root_kind == "relative":
+        monkeypatch.chdir(root)
+        supplied_root = Path(".")
+    else:
+        supplied_root = tmp_path / "alias"
+        supplied_root.symlink_to(root, target_is_directory=True)
+    old = fixture["record_text"]
+    new = old + "license: CC-BY-SA-4.0\n"
+    binding = fixture["binding"]
+    selected = {binding["record_path"]: (binding["trait_id"], old, old, new)}
+    updates, coverage_count, binding_count = plan_receipts(supplied_root, selected)
+    assert (coverage_count, binding_count) == (0, 1)
+    assert json.loads(next(iter(updates.values())))["record_sha256"] == sha256(new)
+    assert fixture["trait_path"].read_text() == old
 
 
 def test_repair_uses_verified_snapshots_when_inputs_are_replaced(tmp_path, coverage_case, monkeypatch):

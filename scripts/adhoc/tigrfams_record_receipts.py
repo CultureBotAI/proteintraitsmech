@@ -105,9 +105,16 @@ def plan_receipts(
     snapshot = inventory.read_bytes()
     if hashlib.sha256(snapshot).hexdigest() != coverage["artifact_sha256"][inventory.name]:
         raise ValueError(f"{inventory}: does not match its coverage manifest")
+    identifiers = {info[0] for info in records.values()}
+    projected = set()
     with io.BytesIO(snapshot) as stream:
-        projected = {item["record_path"] for line in stream
-                     for item in json.loads(line)["ptm_examples"] if item["record_path"] in records}
+        for line in stream:
+            for item in json.loads(line)["ptm_examples"]:
+                path, identifier = item["record_path"], item["trait_id"]
+                if path in records or identifier in identifiers:
+                    if path not in records or records[path][0] != identifier:
+                        raise ValueError(f"{path}: published example identity {identifier} disagrees with selected records")
+                    projected.add(path)
     if projected != records.keys() & pins.keys():
         raise ValueError("selected cross-Mech record pins do not match the published example paths")
     coverage_count = 0
@@ -123,13 +130,12 @@ def plan_receipts(
     directory = root / "data/grounding"
     bindings_path = directory / "qualified_record_bindings.jsonl.d"
     bindings = binding_preimage(root, bindings_path)
-    identifiers = {info[0] for info in records.values()}
     required = {}
     cache = {}
     for path, (identifier, _live, _original, corrected) in records.items():
         if not grounding._qualification_scan_required(corrected, require_qualified=False):
             continue
-        absolute = root / path
+        absolute = (root / path).resolve()
         value, error = grounding._load_yaml_value(absolute, corrected)
         if error or not isinstance(value, dict):
             raise ValueError(f"{path}: could not validate the qualified record: {error}")
