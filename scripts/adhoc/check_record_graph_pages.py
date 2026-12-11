@@ -21,7 +21,7 @@ def main():
         for width in (1280, 390):
             page = browser.new_page(viewport={"width": width, "height": 800})
             errors = []
-            page.on("pageerror", errors.append)
+            page.on("pageerror", lambda error, *, captured=errors: captured.append(str(error)))
             if args.preview_assets:
                 for name in ("browse.css", "browse.js"):
                     page.route("**/" + name, lambda route: route.fulfill(path=ROOT / "docs" / route.request.url.rsplit("/", 1)[-1]))
