@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import is_curated, write_validated_record  # noqa: E402
+from record_io import decode_record_snapshot, is_curated, write_validated_record  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RAW = REPO_ROOT / "data" / "raw"
@@ -160,7 +160,8 @@ def main() -> int:
     # would eat the rest of the file.
     DEF_RE = re.compile(r"(?m)^definition:[ \t]*>-\n(?:[ \t]+.*\n)+?definition_source:.*$")
     for p in files:
-        text = p.read_text(encoding="utf-8")
+        original = p.read_bytes()
+        text = decode_record_snapshot(original)
         if not should_enrich(text):
             curated += 1
             continue
@@ -180,7 +181,7 @@ def main() -> int:
             continue
         done += 1
         if args.apply:
-            write_validated_record(p, new, encoding="utf-8")
+            write_validated_record(p, new, encoding="utf-8", expected_bytes=original)
 
     if curated:
         print(f"  skipped {curated:,} showing curation (definition left alone, #175)")

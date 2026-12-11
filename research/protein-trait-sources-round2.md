@@ -41,7 +41,9 @@ classification. ✅ recommend · ⚠️ adopt with caveat · ⛔ skip.
 | 10 | **MetalPDB** | STRUCT_METAL_SITE | grouped by metal (MFS templates) | FTP by metal + flat file | free (CERM) | ✅ fills sparse metal‑site gap |
 | 11 | **CAZy / dbCAN‑seq** | FUNC_ENZYMATIC_ACTIVITY (GH/GT/PL/CE/AA/CBM) | family classes | dbCAN‑seq bulk (CAZy itself no bulk) | dbCAN‑seq **CC‑BY** | ⚠️ seed via dbCAN‑seq, not CAZy directly |
 | 12 | **ELM** (2024, 356 classes) | SEQ_MOTIF (SLiMs) | motif class tree | TSV / PSI‑MI XML / MiTAB | ⛔ **non‑commercial only** | ⛔ licence incompatible w/ CC0 redistribution |
-| — | NCBIfam, CDD, IDEAL | (from Round 1) | mixed | FTP | PD / CC‑BY | ✅ still worth doing; NCBIfam+CDD are also InterPro members |
+| — | NCBIfam, CDD, IDEAL | (from Round 1) | mixed | FTP | Member-specific for NCBIfam, including CC BY-SA 4.0 for TIGRFAMs. Original survey lists PD / CC‑BY for the others. | ✅ still worth doing; NCBIfam+CDD are also InterPro members |
+
+**December 2026 correction.** The original summary omitted the TIGRFAMs license from the NCBIfam entry. [Historical attribution notice](../docs/tigrfams-attribution.md)
 
 ## Detail & rationale
 

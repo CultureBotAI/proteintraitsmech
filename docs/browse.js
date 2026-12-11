@@ -604,6 +604,9 @@ async function renderDetail(r) {
        </ul>`
     : "";
   const rawYamlLink = REPO_RAW + (r.path || "");
+  const tigrfamsNotice = /^NCBIfam:TIGR\d+$/.test(r.id)
+    ? `<a href="${REPO_RAW}docs/tigrfams-attribution.md">TIGRFAMs attribution in earlier releases</a>`
+    : "";
   const xrefsHtml = (r.xr || []).length
     ? `<ul class="xref-list">
         ${r.xr.map(x => `<li>${curieLink(x)}</li>`).join("")}
@@ -699,6 +702,8 @@ async function renderDetail(r) {
         ${row("Axis", `<dd>${escapeHTML(r.axis || "")}</dd>`, true)}
         ${row("Category", `<dd>${escapeHTML(r.cat  || "")}</dd>`, true)}
         ${row("Source", `<dd>${escapeHTML(r.src   || "")}</dd>`, true)}
+        ${r.license ? row("Source license", `<dd>${escapeHTML(r.license)}</dd>`, true) : ""}
+        ${r.source_attribution ? row("Source attribution", `<dd>${escapeHTML(r.source_attribution)} ${tigrfamsNotice}</dd>`, true) : ""}
         ${row("Status", `<dd>${escapeHTML(r.sta   || "")}</dd>`, true)}
         ${(r.syn || []).length ? row("Synonyms", `<dd>${r.syn.map(escapeHTML).join("; ")}</dd>`, true) : ""}
         ${ssRow}

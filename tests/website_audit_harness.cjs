@@ -55,6 +55,28 @@ const run=code=>vm.runInContext(code,context);
  assert.doesNotMatch(html,/history.back/);
  assert.match(html,/href="#">← back to results/);
  run('LAST_RESULTS_HASH="#src=PROSITE"');await run('renderDetail(r)');assert.match(node('results').innerHTML,/#src=PROSITE/);
+ const notice = 'docs/tigrfams-attribution.md';
+ for (const [id, attribution] of [['NCBIfam:TIGR01060', 'Credit <TIGRFAMs>'],
+                                  ['NCBIfam:TIGR01060', ''], ['NCBIfam:NF000001', ''],
+                                  ['InterPro:IPR000001', '']]) {
+  context.window.location.hash = '#record=' + encodeURIComponent(id);
+  const fields = attribution ? {source_attribution: attribution, license: 'CC-BY-SA-4.0'} : {};
+  await run(`renderDetail({...r, id:${JSON.stringify(id)}, ...${JSON.stringify(fields)}, xr:['NCBIfam:TIGR01060']})`);
+  const detailHtml = node('results').innerHTML;
+  if (attribution) {
+   assert.ok(detailHtml.includes('href="https://github.com/CultureBotAI/proteintraitsmech/blob/main/' + notice + '"'));
+   assert.ok(detailHtml.includes('CC-BY-SA-4.0'));
+   assert.ok(detailHtml.includes('Credit &lt;TIGRFAMs&gt;'));
+   assert.ok(fs.existsSync(notice));
+  } else {
+   assert.ok(!detailHtml.includes(notice));
+  }
+ }
+ context.window.location.hash = '#record=test%3Alicensed';
+ await run('renderDetail({...r, id:"test:licensed", license:"CC-BY-4.0"})');
+ const licensedHtml = node('results').innerHTML;
+ assert.ok(licensedHtml.includes('Source license') && licensedHtml.includes('CC-BY-4.0'));
+ assert.ok(!licensedHtml.includes('Source attribution') && !licensedHtml.includes(notice));
  run('RECORDS=[{id:"a",syn:["aacCA2"]},{id:"b",syn:["aacCA2"]}]; QUERY="aacca2"; FILTERED_CACHE=null');assert.equal(run('filterRecords().length'),2);
  // Old list requests must not replace a newer record, either on failure or success.
  run('neededShards=()=>["slow.json"]; refreshFacetCounts=()=>{};');

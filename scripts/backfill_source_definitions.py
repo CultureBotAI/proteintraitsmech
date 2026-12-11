@@ -21,7 +21,7 @@ import re
 import sys
 from pathlib import Path
 
-from record_io import insert_before_license, write_validated_record
+from record_io import decode_record_snapshot, insert_before_license, write_validated_record
 from yaml_emit import yaml_escape  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -178,7 +178,8 @@ def main() -> int:
         for path in TRAITS.rglob("*.yaml"):
             if "/ncbifam/" not in str(path):
                 continue
-            text = path.read_text(encoding="utf-8", errors="replace")
+            original = path.read_bytes()
+            text = decode_record_snapshot(original, errors="replace")
             if not should_enrich(text):
                 curated += 1
                 continue
@@ -192,7 +193,7 @@ def main() -> int:
             if changed:
                 counts["ncbifam"] += 1
                 if args.apply:
-                    write_validated_record(path, new, encoding="utf-8")
+                    write_validated_record(path, new, encoding="utf-8", expected_bytes=original)
 
     verb = "updated" if args.apply else "would update"
     if curated:
