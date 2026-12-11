@@ -72,6 +72,11 @@ const run=code=>vm.runInContext(code,context);
    assert.ok(!detailHtml.includes(notice));
   }
  }
+ context.window.location.hash = '#record=test%3Alicensed';
+ await run('renderDetail({...r, id:"test:licensed", license:"CC-BY-4.0"})');
+ const licensedHtml = node('results').innerHTML;
+ assert.ok(licensedHtml.includes('Source license') && licensedHtml.includes('CC-BY-4.0'));
+ assert.ok(!licensedHtml.includes('Source attribution') && !licensedHtml.includes(notice));
  run('RECORDS=[{id:"a",syn:["aacCA2"]},{id:"b",syn:["aacCA2"]}]; QUERY="aacca2"; FILTERED_CACHE=null');assert.equal(run('filterRecords().length'),2);
  // Old list requests must not replace a newer record, either on failure or success.
  run('neededShards=()=>["slow.json"]; refreshFacetCounts=()=>{};');

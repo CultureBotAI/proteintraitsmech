@@ -15,7 +15,7 @@ Output:
                                   intersecting shards.
   docs/data/detail/NNN.json     — bucketed sidecars holding every field the
                                   list + facet views don't need: the full
-                                  definition, source attribution and its license,
+                                  definition, source attribution, source license,
                                   path, parent_traits, xrefs,
                                   mapped_xrefs, chemical_participants, example
                                   proteins (with their heavy sequences + feature
@@ -515,7 +515,6 @@ def load_record(path: Path, *,
     if not identifier:
         return None
     rel = path.relative_to(REPO_ROOT).as_posix()
-    source_attribution = data.get("source_attribution")
     return {
         "id": identifier,
         "label": (data.get("label") if str(data.get("label") or "").strip() not in {"", "-"}
@@ -524,8 +523,8 @@ def load_record(path: Path, *,
         "axis": data.get("trait_axis") or "",
         "cat": data.get("trait_category") or "",
         "src": infer_source(identifier, path),
-        "source_attribution": source_attribution,
-        "license": data.get("license") if source_attribution else None,
+        "source_attribution": data.get("source_attribution"),
+        "license": data.get("license"),
         "sta": data.get("mapping_status") or "",
         "pat": data.get("sequence_pattern") or None,
         "rs": data.get("residue_sequence") or None,

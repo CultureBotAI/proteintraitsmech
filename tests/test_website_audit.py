@@ -55,22 +55,25 @@ def test_lookup_is_complete_bounded_and_cleans_stale_files(tmp_path, monkeypatch
     assert len(list((tmp_path / "lookup").glob("*.json"))) == 1
 
 
-def test_source_attribution_travels_with_the_detail_text(tmp_path, monkeypatch):
+@pytest.mark.parametrize("terms", [
+    {"license": "CC-BY-SA-4.0", "source_attribution": "TIGRFAMs attribution"},
+    {"license": "CC-BY-4.0"},
+    {"source_attribution": "Source credit"},
+    {},
+], ids=["license-and-credit", "license-only", "credit-only", "neither"])
+def test_source_terms_travel_with_the_detail_text(tmp_path, monkeypatch, terms):
     monkeypatch.setattr(BUILD, "REPO_ROOT", tmp_path)
-    raw = {"identifier": "NCBIfam:TIGR01060", "definition": "Family definition",
-           "source_attribution": "TIGRFAMs attribution", "license": "CC-BY-SA-4.0"}
+    raw = {"identifier": "test:1", "definition": "Family definition", **terms}
     path = tmp_path / "trait.yaml"
     path.write_text(yaml.safe_dump(raw))
     record, detail = BUILD.split_detail([BUILD.load_record(path)])[0]
     assert detail["def"] == raw["definition"]
     for key in ("license", "source_attribution"):
-        assert detail[key] == raw[key]
+        if key in terms:
+            assert detail[key] == terms[key]
+        else:
+            assert key not in detail
         assert key not in record
-
-    del raw["source_attribution"]
-    path.write_text(yaml.safe_dump(raw))
-    record, detail = BUILD.split_detail([BUILD.load_record(path)])[0]
-    assert "license" not in detail and "source_attribution" not in detail
 
 
 def test_map_coverage_compares_identities_without_changing_points(tmp_path, monkeypatch):
