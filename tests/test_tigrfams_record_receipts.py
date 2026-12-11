@@ -9,7 +9,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import grounding_registry_layout as layout
 import repair_tigrfams_attribution as repair
-from adhoc.tigrfams_record_receipts import checked_pin, plan_receipts, sha256
+from adhoc.tigrfams_record_receipts import (
+    binding_preimage, checked_pin, plan_receipts, preserve_binding_preimage, sha256,
+    verify_partial_install,
+)
 
 
 @pytest.fixture
@@ -113,3 +116,26 @@ def test_repair_uses_verified_snapshots_when_inputs_are_replaced(tmp_path, cover
     assert coverage_count == 1
     assert json.loads(updates[manifest])["record_sha256"][path] == sha256(new)
     assert not replacements
+
+
+def test_torn_shard_install_must_match_verified_preimage_and_intended_update(tmp_path):
+    bindings = tmp_path / "qualified_record_bindings.jsonl.d"
+    bindings.mkdir()
+    rows = [{"evidence_id": "ug-evidence:" + digit * 64, "record_sha256": "a" * 64}
+            for digit in ("1", "2")]
+    before = "".join(layout.canonical_line(row) for row in rows)
+    for target, payload in layout.plan_sharded_write(bindings, before):
+        target.write_bytes(payload)
+    preserve_binding_preimage(tmp_path, bindings)
+    for row in rows:
+        row["record_sha256"] = "b" * 64
+    after = "".join(layout.canonical_line(row) for row in rows)
+    first, payload = layout.plan_sharded_write(bindings, after)[0]
+    first.write_bytes(payload)  # stop before the next shard or the manifest
+    original = binding_preimage(tmp_path, bindings)
+    assert original.path != bindings
+    assert original.logical_sha256 == sha256(before)
+    verify_partial_install(bindings, original.path, after)
+    first.write_bytes(payload.replace(b"b" * 64, b"c" * 64))
+    with pytest.raises(ValueError, match="differs from both"):
+        verify_partial_install(bindings, original.path, after)

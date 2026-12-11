@@ -7,6 +7,8 @@ registries. Output: a plan for the historical migration's rollback-capable write
 import hashlib
 import io
 import json
+import shutil
+import tempfile
 from pathlib import Path
 
 import grounding_registry_layout as layout
@@ -31,6 +33,52 @@ def verified_image(path: Path) -> layout.RegistryImage:
     if image.kind != "sharded" or image.issues:
         raise ValueError(f"{path}: expected a verified sharded registry, got {image.issues[:1]}")
     return image
+
+
+def binding_backup(root: Path, path: Path) -> Path:
+    digest = hashlib.sha256((path / layout.MANIFEST_NAME).read_bytes()).hexdigest()
+    return root / ".temp/tigrfams-binding-preimages" / digest / path.name
+
+
+def preserve_binding_preimage(root: Path, path: Path) -> None:
+    """Publish a verified, complete registry copy before the first shard changes."""
+    backup = binding_backup(root, path)
+    if not backup.exists():
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=backup.parent) as tmp:
+            staged = Path(tmp) / path.name
+            shutil.copytree(path, staged)
+            verified_image(staged)
+            if (staged / layout.MANIFEST_NAME).read_bytes() != (path / layout.MANIFEST_NAME).read_bytes():
+                raise ValueError(f"{path}: binding manifest changed while saving the preimage")
+            staged.rename(backup)
+    verified_image(backup)
+    if (backup / layout.MANIFEST_NAME).read_bytes() != (path / layout.MANIFEST_NAME).read_bytes():
+        raise ValueError(f"{backup}: saved binding preimage has a different manifest")
+
+
+def binding_preimage(root: Path, path: Path) -> layout.RegistryImage:
+    image = layout.read_registry(path)
+    if image.kind == "sharded" and not image.issues:
+        return image
+    if {issue.code for issue in image.issues} == {"registry_manifest_mismatch"}:
+        backup = binding_backup(root, path)
+        if backup.is_dir():
+            original = verified_image(backup)
+            if (backup / layout.MANIFEST_NAME).read_bytes() == (path / layout.MANIFEST_NAME).read_bytes():
+                return original
+    raise ValueError(f"{path}: expected a verified sharded registry or its saved preimage: {image.issues[:1]}")
+
+
+def verify_partial_install(path: Path, original: Path, prospective: str) -> None:
+    """A stopped license repair can leave only complete old or intended shards."""
+    final_shards = layout.split_registry_text(prospective)
+    if {p.name for p in path.iterdir()} != set(final_shards) | {layout.MANIFEST_NAME}:
+        raise ValueError(f"{path}: binding shard set changed during the interrupted install")
+    for name, new in final_shards.items():
+        observed = (path / name).read_bytes()
+        if observed != new and observed != (original / name).read_bytes():
+            raise ValueError(f"{path / name}: binding shard differs from both verified images")
 
 
 def plan_receipts(
@@ -68,7 +116,7 @@ def plan_receipts(
 
     directory = root / "data/grounding"
     bindings_path = directory / "qualified_record_bindings.jsonl.d"
-    bindings = verified_image(bindings_path)
+    bindings = binding_preimage(root, bindings_path)
     identifiers = {info[0] for info in records.values()}
     required = {}
     cache = {}
@@ -126,6 +174,9 @@ def plan_receipts(
         lines.append(line)
     if seen != required.keys():
         raise ValueError(f"qualified occurrences lack bindings: {sorted(required.keys() - seen)}")
-    if binding_count:
-        outputs[bindings_path] = "".join(lines)
+    if binding_count or bindings.path != bindings_path:
+        prospective = "".join(lines)
+        if bindings.path != bindings_path:
+            verify_partial_install(bindings_path, bindings.path, prospective)
+        outputs[bindings_path] = prospective
     return outputs, coverage_count, binding_count

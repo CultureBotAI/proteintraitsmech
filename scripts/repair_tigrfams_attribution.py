@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import grounding_registry_layout as layout
-from adhoc.tigrfams_record_receipts import plan_receipts
+from adhoc.tigrfams_record_receipts import plan_receipts, preserve_binding_preimage
 from ground_uniprot_examples import _install_promotion_transaction
 from record_io import write_validated_record
 from seed_ncbifam import TIGRFAMS_ATTRIBUTION, TIGRFAMS_LICENSE, is_tigrfams_member
@@ -115,6 +115,9 @@ def main() -> int:
                 if coverage_path.read_bytes() != coverage_before:
                     raise ValueError("Cross-Mech coverage changed during the repair")
                 if receipts:
+                    bindings = ROOT / "data/grounding/qualified_record_bindings.jsonl.d"
+                    if bindings in receipts:
+                        preserve_binding_preimage(ROOT, bindings)
                     # The grounding installer validates each record, restores all
                     # previous bytes on failure and verifies the registry manifest.
                     _install_promotion_transaction(list(receipts.items()), changes)

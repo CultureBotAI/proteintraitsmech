@@ -56,3 +56,11 @@ sequence control uses a numbered PGAP 20.0 model.
 ```sh
 uv run python scripts/repair_tigrfams_attribution.py --pgap-tsv /path/to/hmm_PGAP.tsv --check
 ```
+
+Before changing a binding shard, `--apply` saves a verified copy of the binding
+registry under `.temp/tigrfams-binding-preimages/<manifest SHA-256>/` in the
+checkout. Retain that directory until the repair is verified. If the process
+stops between shard replacements, repeat the same command and accession scope.
+The repair checks each shard against the saved version and its intended
+replacement before completing the install. An unexpected shard or an
+unverified backup requires individual inspection.
