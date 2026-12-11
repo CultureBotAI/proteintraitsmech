@@ -38,6 +38,7 @@ from enrich_ncbifam_definitions import (  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RAW = REPO_ROOT / "data" / "raw" / "ncbifam" / "hmm_PGAP.tsv"
 OUT_DIR = REPO_ROOT / "data" / "traits"
+PUBLIC_DOMAIN = "US Government public domain"
 TIGRFAMS_LICENSE = "CC-BY-SA-4.0"
 TIGRFAMS_ATTRIBUTION = (
     "ProteinTraitsMech adapted the TIGRFAMs family annotations developed by "
@@ -59,7 +60,7 @@ def member_terms(accession: str, source: str, source_identifier: str) -> tuple[s
             raise ValueError(f"{accession}: TIGRFAMs accession conflicts with PGAP source {source!r}")
         return TIGRFAMS_LICENSE, TIGRFAMS_ATTRIBUTION
     if source in {"NCBIFAM", "NCBI Protein Cluster (PRK)"}:
-        return "US Government public domain", None
+        return PUBLIC_DOMAIN, None
     # The EBI-EMBL field identifies the contributor. A Pfam entry in that
     # contributor's source_identifier identifies the CC0 member collection.
     if source == "EBI-EMBL" and re.fullmatch(r"PF[0-9]{5}(?:\.[0-9]+)?", source_identifier):
@@ -225,8 +226,10 @@ def main() -> int:
             # An absent new credit can keep a curator's credit under the same terms.
             # The TIGRFAMs credit itself must remain paired with its member source.
             compare_credit = attribution is not None or old_attribution == TIGRFAMS_ATTRIBUTION
-            if old_attribution and (old_license != license_tag
-                                    or (compare_credit and old_attribution != attribution)):
+            # The old importer applied the public-domain label to every member.
+            legacy_label = old_license == PUBLIC_DOMAIN and not old_attribution
+            license_conflict = old_license != license_tag and not legacy_label
+            if license_conflict or (old_attribution and compare_credit and old_attribution != attribution):
                 print(f"{old_path}: incoming PGAP record {acc} conflicts with an existing "
                       "source attribution, license, or record path; resolve manually before reseeding",
                       file=sys.stderr)

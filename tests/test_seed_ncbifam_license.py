@@ -156,6 +156,19 @@ def test_forced_reseed_preserves_curator_credit_when_member_terms_match(seed_tab
     assert yaml.safe_load(path.read_text())["source_attribution"] == "Existing curated credit."
 
 
+def test_forced_reseed_rejects_a_conflicting_standalone_license_before_any_write(seed_table):
+    output, run = seed_table
+    member = ("NF012345.1", "", "NCBIFAM", "family", "domain")
+    assert run([member], "--apply") == 0
+    path = next(output.rglob("*.yaml"))
+    path.write_text(path.read_text().replace("license: US Government public domain", "license: CC-BY-4.0"))
+    before = path.read_bytes()
+    pending = ("NF000008.1", "", "NCBIFAM", "new family", "equivalog")
+    assert run([pending, member], "--apply", "--force") == 2
+    assert list(output.rglob("*.yaml")) == [path]
+    assert path.read_bytes() == before
+
+
 def test_conflicting_contributors_in_one_input_are_rejected_before_writing(seed_table):
     output, run = seed_table
     rows = [
