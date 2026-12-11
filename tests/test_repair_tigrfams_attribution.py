@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import sys
+import hashlib
 
 import pytest
 import yaml
@@ -65,6 +66,27 @@ def test_rejects_changed_original_table(tmp_path: Path):
     table.write_text("#ncbi_accession\tsource\nTIGR01060.2\tJCVI\n")
     with pytest.raises(ValueError, match="SHA-256"):
         repair.historical_accessions(table)
+
+
+def test_pfam_repair_is_specific_to_the_original_member(tmp_path, monkeypatch):
+    table = tmp_path / "pgap.tsv"
+    table.write_text(
+        "#ncbi_accession\tsource\tsource_identifier\n"
+        "NF023289.7\tEBI-EMBL\tPF11861.14\n"
+        "NF000008.1\tNCBIFAM\t\n"
+        "TIGR01060.2\tJCVI\tTIGR01060\n"
+    )
+    monkeypatch.setattr(repair, "SNAPSHOT_SHA256", hashlib.sha256(table.read_bytes()).hexdigest())
+    members = repair.historical_pfam_terms(table)
+    assert members.keys() == {"NF023289"}
+    label, credit = members["NF023289"]
+    assert label == "license: CC0-1.0" and "Pfam PF11861 " in credit
+    before = "identifier: NCBIfam:NF023289\n" + repair.OLD_LICENSE + "\n"
+    after = repair.corrected(before, label, credit)
+    assert repair.corrected(after, label, credit) == after
+    for conflict in (after.replace("PF11861", "PF00001"), before + "source_attribution: curator\n"):
+        with pytest.raises(ValueError, match="Inspect"):
+            repair.corrected(conflict, label, credit)
 
 
 def test_later_curator_edit_survives_aborted_receipt_transaction(tmp_path, monkeypatch):
