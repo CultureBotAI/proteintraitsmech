@@ -66,7 +66,7 @@ def test_o00754_offline_round_trip(monkeypatch):
     stored = {"trait_category": "STRUCT_DISULFIDE", "feature_type": "DISULFID",
               "start": 268, "end": 273}
     record = {"trait_category": "STRUCT_DISULFIDE",
-              "canonical_examples": [{"protein_id": protein, "features": [stored]}]}
+              "canonical_examples": [{"protein_id": protein, "sequence": sequence, "features": [stored]}]}
     for provider in ("stored", "profile"):
         assert alignment.located_residues(record, providers=(provider,)) == {protein: {268, 273}}
 

@@ -72,6 +72,7 @@ import json
 import re
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 import yaml
@@ -79,7 +80,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from http_cache import Http  # noqa: E402  (was a class here until #445 needed it too)
 from residue_coordinates import (  # noqa: E402
-    feature_coordinates, frame_feature, is_disulfide, supported_frame_feature_schema,
+    bounds_error, feature_coordinates, frame_feature, is_disulfide, supported_frame_feature_schema,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -312,15 +313,49 @@ def _covered_positions(coordinates: dict) -> list[int] | range:
     return range(coordinates["start"], coordinates["end"] + 1)
 
 
-def _feature_residues(feat: dict) -> set[int]:
+def _stored_sequence_length(seq, declared) -> int:
+    """Require a usable upper bound from the example carrying the feature."""
+    if seq is not None and not isinstance(seq, str):
+        raise ValueError("non-string sequence")
+    if declared is not None and (type(declared) is not int or declared < 1):
+        raise ValueError(f"invalid sequence_length {declared!r}")
+    if seq:
+        length = len(seq)
+        if declared is not None and length != declared:
+            raise ValueError(f"inline sequence length {length} disagrees with sequence_length {declared}")
+        return length
+    if declared is None:
+        raise ValueError("no sequence or sequence_length")
+    return declared
+
+
+def _stored_residues(rec: dict, ex: dict, rx: str | None) -> Iterator[int]:
+    """Yield pattern hits and validated own-category feature coordinates on this exemplar."""
+    category = rec.get("trait_category")
+    features = [f for f in ex.get("features") or ()
+                if isinstance(f, dict) and f.get("trait_category") == category]
+    seq = ex.get("sequence")
+    if not features and not (rx and seq):
+        return
+    context = f"{rec.get('identifier', '?')} {ex['protein_id']}"
     try:
-        s, e = int(feat["start"]), int(feat["end"])
-    except (KeyError, TypeError, ValueError):
-        return set()
-    if min(s, e) < 1:
-        return set()
-    bond = is_disulfide(feat.get("feature_type")) or is_disulfide(feat.get("trait_category"))
-    return set(_covered_positions(feature_coordinates(min(s, e), max(s, e), bond)))
+        length = _stored_sequence_length(seq, ex.get("sequence_length"))
+    except ValueError as error:
+        print(f"{context}: skipped stored {category} example: {error}", file=sys.stderr)
+        return
+    if rx and seq:
+        for match in re.finditer(rx, seq):
+            yield from range(match.start() + 1, match.end() + 1)  # 1-indexed
+
+    for feature in features:
+        start, end = feature.get("start"), feature.get("end")
+        reason = bounds_error(start, end, length)
+        if reason:
+            print(f"{context}: skipped stored {category} feature {start!r}..{end!r}: {reason}",
+                  file=sys.stderr)
+            continue
+        bond = is_disulfide(feature.get("feature_type")) or is_disulfide(category)
+        yield from _covered_positions(feature_coordinates(start, end, bond))
 
 
 def located_residues(rec: dict, providers=("stored",),
@@ -348,13 +383,7 @@ def located_residues(rec: dict, providers=("stored",),
             continue
         res: set[int] = set()
         if "stored" in providers:
-            seq = ex.get("sequence")
-            if rx and seq:
-                for m in re.finditer(rx, seq):
-                    res |= set(range(m.start() + 1, m.end() + 1))  # 1-indexed
-            for f in (ex.get("features") or []):
-                if isinstance(f, dict) and f.get("trait_category") == cat:
-                    res.update(_feature_residues(f))
+            res.update(_stored_residues(rec, ex, rx))
         if "profile" in providers and _FRAME:
             # SWISSPROT_PROFILE exemplars carry no sequence/features of their
             # own; take both from the sidecar keyed by accession.

@@ -23,9 +23,17 @@ def feature_coordinates(start: int, end: int, disulfide: bool) -> dict:
     return {"start": start, "end": end}
 
 
-def _valid_bounds(start, end, sequence_length: int | None) -> bool:
-    return (type(start) is int and type(end) is int and 1 <= start <= end
-            and (sequence_length is None or end <= sequence_length))
+def bounds_error(start, end, sequence_length: int | None) -> str | None:
+    """Explain why 1-based inclusive bounds cannot be used on this sequence."""
+    if type(start) is not int or type(end) is not int:
+        return "both bounds must be integers"
+    if start < 1 or end < 1:
+        return "both bounds must be positive"
+    if start > end:
+        return "reversed bounds"
+    if sequence_length is not None and end > sequence_length:
+        return f"end exceeds sequence length {sequence_length}"
+    return None
 
 
 def exact_location(location: dict, sequence_length: int | None = None) -> tuple[int, int] | None:
@@ -37,7 +45,7 @@ def exact_location(location: dict, sequence_length: int | None = None) -> tuple[
                for bound in (start, end)):
         return None
     first, last = start.get("value"), end.get("value")
-    return (first, last) if _valid_bounds(first, last, sequence_length) else None
+    return (first, last) if bounds_error(first, last, sequence_length) is None else None
 
 
 def frame_feature(row, sequence_length: int | None = None) -> dict | None:
@@ -56,6 +64,6 @@ def frame_feature(row, sequence_length: int | None = None) -> dict | None:
         start, end, category = positions[0], positions[-1], row["trait_category"]
     else:
         return None
-    if not isinstance(category, str) or not _valid_bounds(start, end, sequence_length):
+    if not isinstance(category, str) or bounds_error(start, end, sequence_length):
         return None
     return {"trait_category": category, **feature_coordinates(start, end, is_disulfide(category))}
