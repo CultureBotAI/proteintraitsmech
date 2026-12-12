@@ -47,8 +47,11 @@ def empty_signatures(revision, pathspec):
 
 
 def source_sha256(path):
+    digest = hashlib.sha256()
     with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+        while chunk := source.read(256 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def count_xrefs(source, candidates, expected_entries, expected_singleton):
