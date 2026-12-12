@@ -253,6 +253,20 @@ function setCatalogueView(active) {
   document.getElementById("clear-facets").disabled = active;
 }
 
+function restoreContentControl(control, value) {
+  for (const previous of control.querySelectorAll("option[data-bookmark-state]")) {
+    if (previous.value !== value) previous.remove();
+  }
+  // Zero-cohort states stay visible for saved bookmarks that still select them.
+  if (["unassessed", "inapplicable"].includes(value) && ![...control.options].some(o => o.value === value)) {
+    const option = new Option(value === "unassessed" ? "Not assessed (0)" : "Inapplicable (0)", value);
+    option.disabled = true;
+    option.dataset.bookmarkState = "";
+    control.add(option);
+  }
+  control.value = value;
+}
+
 // The sidebar describes the active list, including while viewing one of its records.
 function restoreBrowseControls(hash, initialQuery = "") {
   const state = new URLSearchParams(hash.replace(/^#/, ""));
@@ -269,14 +283,7 @@ function restoreBrowseControls(hash, initialQuery = "") {
     if (contentStates.includes(value)) selection[key] = value;
   }
   for (const control of document.querySelectorAll("select[data-content-filter]")) {
-    const value = state.get(control.name) || "";
-    // A shared bookmark can outlive its last unassessed/inapplicable record.
-    if (["unassessed", "inapplicable"].includes(value) && ![...control.options].some(o => o.value === value)) {
-      const option = new Option(value === "unassessed" ? "Not assessed (0)" : "Inapplicable (0)", value);
-      option.disabled = true;
-      control.add(option);
-    }
-    control.value = value;
+    restoreContentControl(control, selection[control.dataset.contentFilter] || "");
   }
   selectContent(selection);
   updateActiveCount();
@@ -437,6 +444,7 @@ function renderFacetSidebar() {
   scroll.innerHTML = parts.join("");
   scroll.querySelectorAll("select[data-content-filter]").forEach(control => {
     control.addEventListener("change", () => {
+      restoreContentControl(control, control.value);
       const selection = {...contentSelection};
       if (control.value) selection[control.dataset.contentFilter] = control.value;
       else delete selection[control.dataset.contentFilter];
@@ -474,7 +482,7 @@ function renderFacetSidebar() {
   document.getElementById("clear-facets").addEventListener("click", () => {
     for (const k of Object.keys(SELECTED)) SELECTED[k].clear();
     selectContent({});
-    scroll.querySelectorAll("select[data-content-filter]").forEach(el => (el.value = ""));
+    scroll.querySelectorAll("select[data-content-filter]").forEach(el => restoreContentControl(el, ""));
     scroll.querySelectorAll(".facet-item").forEach(i => i.classList.remove("is-selected"));
     scroll.querySelectorAll("input[type=checkbox]").forEach(el => (el.checked = false));
     scroll.querySelectorAll(".facet-group").forEach(g => setGroupExpanded(g, false));

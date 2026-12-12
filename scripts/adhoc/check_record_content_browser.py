@@ -192,6 +192,10 @@ def browser_checks(site, baseline, baseline_site, manifest, records, screenshots
                 page.get_by_role("button", name="Clear all").press("Enter")
                 expect(page.locator(".axis-cards")).to_be_visible()
                 expect(status).to_be_empty()
+                expect(control.locator('option[value="unassessed"]')).to_have_count(0)
+                page.goto(site + "#content-synonyms=invalid")
+                expect(control.locator("option:checked")).to_have_text("Any")
+                assert "content-synonyms" not in page.url
                 if width == 1280:
                     sample_ids = {
                         next(rid for rid, (vector, _, _) in records.items() if vector[i] == code)
