@@ -1,0 +1,375 @@
+"""Verify and project inputs for the Pfam 38.2 ISA pilot.
+
+Extract the original HMM bytes (hmmfetch can reserialize headers) from the
+numbered release with --archive, --model and --output-dir. The scanner reads
+those bytes and immutable Git blobs even in a sparse checkout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import gzip
+import hashlib
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+import yaml
+
+from adhoc.run_enolase_specificity_panel import model_records, profile_header
+from adhoc.run_pfam_enolase_control import PFAM_SHA256, archive_digest
+from validate_sfld_hmmsearch_receipt import (
+    _unique_json_object, canonical_json, canonical_registry_fasta, value_sha256,
+)
+from validate_uniprot_grounding import (
+    RELEASE_RE,
+    SHA256_RE,
+    UNIPROT_RE,
+    validate_protein_reference,
+)
+
+# SHA-256 of each complete, unchanged HMM record including its // and final LF.
+# The single source is the digest-checked Pfam 38.2 archive in extract_profiles().
+PILOT_MODELS = {
+    "PF00113.29": ("enolase-c-pf00113", "1018f64c6025a3916ba36786ecfa792b1b7ad4c721005d02f323ea309a1cf5e1"),
+    "PF03952.22": ("enolase-n-pf03952", "6f83d04c85f6b332568cf1a6005d1ca03fa8a274501c34d7fbd7a5459a6c0992"),
+    "PF05295.17": ("luciferase-n-pf05295", "daec1c5b7e0efd7a859d4bf532b26c2abc9f073f1b537854cde846187f362dc3"),
+    "PF10285.15": ("luciferase-cat-pf10285", "3da53f30d6c6d55b8127ebeba9fcf527b7b5f5556afa06f5bc11f3554b52564e"),
+}
+PFAM_URL = "https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/Pfam-A.hmm.gz"
+CATALOGUE = "data/methods/methods.yaml"
+CONTROLS = ("data/methods/enolase-specificity-controls.tsv",
+            "data/methods/enolase-family-additional-controls.tsv")
+RECIPE = "hmmsearch --cut_ga Pfam-A.hmm {input.fasta}"
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _require_commit(repo: Path, revision: str) -> None:
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("PTM revision must be a full Git commit SHA")
+    kind = subprocess.run(["git", "-C", repo, "cat-file", "-t", revision], capture_output=True)
+    if kind.returncode or kind.stdout != b"commit\n":
+        raise ValueError(f"unavailable PTM commit {revision}")
+
+
+def _git_blob(repo: Path, revision: str, path: str) -> bytes:
+    blob = subprocess.run(
+        ["git", "-C", repo, "cat-file", "blob", f"{revision}:{path}"], capture_output=True
+    )
+    if blob.returncode:
+        raise ValueError(f"missing pinned PTM file {revision}:{path}")
+    return blob.stdout
+
+
+def extract_profiles(archive: Path, models: list[str], output_dir: Path) -> None:
+    """Publish selected exact HMMs together, only after verification to archive EOF."""
+    aliases = {key.split(".")[0]: key for key in PILOT_MODELS}
+    wanted = {aliases.get(model, model) for model in models}
+    if not wanted or len(wanted) != len(models) or not wanted <= PILOT_MODELS.keys():
+        raise ValueError("expected distinct Pfam pilot model accessions")
+    if output_dir.exists() or output_dir.is_symlink():
+        raise FileExistsError(output_dir)
+    with archive.open("rb") as source:
+        before = os.fstat(source.fileno())
+        archive_digest(source)
+        selected = {}
+        with gzip.GzipFile(fileobj=source) as stream:
+            for raw in model_records(stream):
+                acc = profile_header(raw, "ACC")
+                if acc in wanted:
+                    if acc in selected or _sha(raw) != PILOT_MODELS[acc][1]:
+                        raise ValueError(f"duplicate or changed Pfam archive member {acc}")
+                    selected[acc] = raw
+        after = os.fstat(source.fileno())
+        if (before.st_size, before.st_ctime_ns) != (after.st_size, after.st_ctime_ns):
+            raise ValueError("Pfam release archive changed during extraction")
+    if selected.keys() != wanted:
+        raise ValueError(f"missing Pfam archive members: {sorted(wanted - selected.keys())}")
+    with tempfile.TemporaryDirectory(dir=output_dir.parent) as temp:
+        stage = Path(temp) / "profiles"
+        stage.mkdir(mode=0o700)
+        for acc, raw in selected.items():
+            (stage / f"{acc}.hmm").write_bytes(raw)
+        output_dir.mkdir(mode=0o700)
+        try:
+            stage.replace(output_dir)
+        except OSError:
+            output_dir.rmdir()
+            raise
+
+
+def profile_metadata(profile: bytes, accession: str) -> tuple[str, int, tuple[str, str]]:
+    """Verify the named archive member and retain both reported gathering cutoffs."""
+    if accession not in PILOT_MODELS or profile_header(profile, "ACC") != accession:
+        raise ValueError(f"unsupported or mismatched Pfam model {accession}")
+    if _sha(profile) != PILOT_MODELS[accession][1]:
+        raise ValueError(f"model differs from pinned Pfam 38.2 archive member {accession}")
+    length = int(profile_header(profile, "LENG"))
+    ga = profile_header(profile, "GA").removesuffix(";").split()
+    if (profile_header(profile, "ALPH") != "amino" or length < 1 or len(ga) != 2
+            or not all(math.isfinite(float(n)) for n in ga)):
+        raise ValueError(f"invalid amino model or GA thresholds: {accession}")
+    return profile_header(profile, "NAME"), length, (ga[0], ga[1])
+
+
+def load_models(repo: Path, revision: str, model_paths: list[Path]) -> list[tuple[dict, bytes]]:
+    """Bind versioned Pfam HMM bytes to an exact trait and runnable catalogue method."""
+    _require_commit(repo, revision)
+    catalogue_bytes = _git_blob(repo, revision, CATALOGUE)
+    catalogue = yaml.safe_load(catalogue_bytes)
+    by_source = catalogue.get("by_source") if isinstance(catalogue, dict) else None
+    methods = by_source.get("Pfam") if isinstance(by_source, dict) else None
+    if not isinstance(methods, list):
+        raise ValueError("missing pinned Pfam method catalogue")
+    eligible = [m for m in methods if isinstance(m, dict) and m.get("recipe") == RECIPE
+                and m.get("tool") == "biotools:hmmer" and m.get("method_type") == "HMM_PROFILE"]
+    if len(eligible) != 1:
+        raise ValueError("pinned Pfam catalogue lacks a unique supported gathering-cutoff recipe")
+    models = {}
+    for path in model_paths:
+        raw = path.read_bytes()
+        accession = profile_header(raw, "ACC")
+        if accession in models:
+            raise ValueError(f"duplicate Pfam model {accession}")
+        name, length, ga = profile_metadata(raw, accession)
+        slug, digest = PILOT_MODELS[accession]
+        trait_path = f"data/traits/sequence/domain/pfam/{slug}.yaml"
+        trait_bytes = _git_blob(repo, revision, trait_path)
+        trait = yaml.safe_load(trait_bytes)
+        trait_id = f"Pfam:{accession.split('.')[0]}"
+        if not isinstance(trait, dict):
+            raise ValueError(f"invalid pinned trait record: {trait_path}")
+        if ((trait.get("identifier"), trait.get("trait_axis"), trait.get("trait_category"),
+             trait.get("term_kind")) != (trait_id, "SEQUENCE", "SEQ_DOMAIN", "CLASS")
+                or not any(s.get("synonym_type") == "EXACT_SYNONYM" and s.get("synonym_text") == name
+                           for s in trait.get("synonyms", []))):
+            raise ValueError(f"trait does not map exactly to Pfam model {accession}")
+        mapping = {
+            "trait_id": trait_id, "model_accession": accession, "model_name": name,
+            "model_length": length, "model_sha256": digest, "sequence_ga": float(ga[0]),
+            "domain_ga": float(ga[1]), "pfam_release": "38.2", "source_url": PFAM_URL,
+            "archive_sha256": PFAM_SHA256, "license": "CC0-1.0",
+            "trait_path": trait_path, "trait_sha256": _sha(trait_bytes),
+            "catalogue_path": CATALOGUE, "catalogue_sha256": _sha(catalogue_bytes),
+            "method": eligible[0],
+        }
+        mapping_sha = value_sha256(mapping)
+        models[accession] = (dict(mapping, revision=revision, mapping_sha256=mapping_sha,
+                                  mapping_id=f"isa-mapping:{mapping_sha}"), raw)
+    if not models:
+        raise ValueError("empty Pfam model selection")
+    return [models[key] for key in sorted(models)]
+
+
+def _control_pins(repo: Path, revision: str) -> tuple[dict, dict]:
+    pins, sources = {}, {}
+    for pathname in CONTROLS:
+        raw = _git_blob(repo, revision, pathname)
+        sources[pathname] = _sha(raw)
+        for row in csv.DictReader(io.StringIO(raw.decode("utf-8")), delimiter="\t"):
+            key = (row["protein_id"], row["uniprot_release"])
+            if key in pins:
+                raise ValueError(f"duplicate pinned control {key}")
+            pins[key] = (int(row["sequence_version"]), row["sequence_sha256"])
+    return pins, sources
+
+
+def load_targets(registry: Path, registry_sha256: str, protein_ids: list[str], release: str,
+                 *, repo: Path, revision: str) -> tuple[dict, dict]:
+    """Capture reviewed canonical targets from one content-pinned, ordered registry.
+
+    A named selection may come from a mixed durable registry. An empty selection
+    means every registry row belongs to the requested collection.
+    """
+    if not RELEASE_RE.fullmatch(release) or not SHA256_RE.fullmatch(registry_sha256):
+        raise ValueError("expected numbered UniProt release and full registry SHA-256")
+    wanted = set(protein_ids)
+    if len(wanted) != len(protein_ids):
+        raise ValueError("duplicate requested target")
+    for pid in wanted:
+        match = UNIPROT_RE.fullmatch(pid)
+        if not match or match.group(2):
+            raise ValueError(f"expected canonical UniProtKB protein_id: {pid}")
+    _require_commit(repo, revision)
+    pins, sources = _control_pins(repo, revision)
+    targets: dict[str, dict] = {}
+    previous = ""
+    number = 0
+    file_hash = hashlib.sha256()
+    with registry.open("rb") as stream:
+        for number, raw in enumerate(stream, 1):
+            file_hash.update(raw)
+            row = json.loads(raw)
+            if not isinstance(row, dict) or (canonical_json(row) + "\n").encode("ascii") != raw:
+                raise ValueError(f"noncanonical registry JSONL at line {number}")
+            pid = row.get("protein_id")
+            match = UNIPROT_RE.fullmatch(pid) if isinstance(pid, str) else None
+            if not match or pid <= previous:
+                raise ValueError(f"invalid, duplicate or unordered registry accession at line {number}")
+            previous = pid
+            if wanted and pid not in wanted:
+                continue
+            findings = validate_protein_reference(row, path=registry, line=number, fetch_staging=True)
+            if findings:
+                raise ValueError(f"invalid registry target {pid}: {findings[0].message}")
+            if (match.group(2) or row["reviewed"] is not True or row["uniprot_release"] != release
+                    or "sequence_version" not in row):
+                raise ValueError(f"expected a reviewed canonical {release} target with sequence version: {pid}")
+            pin = pins.get((pid, release))
+            if pin and (pin != (row["sequence_version"], row["sequence_sha256"])
+                        or row["taxon_id"] != "NCBITaxon:9606"):
+                raise ValueError(f"registry target differs from pinned human control {pid}")
+            targets[pid] = dict(row, fragment=row.get("fragment"), registry_line=number,
+                                registry_line_sha256=_sha(raw))
+    if file_hash.hexdigest() != registry_sha256:
+        raise ValueError("registry SHA-256 mismatch")
+    if not targets or wanted - targets.keys():
+        raise ValueError(f"empty or incomplete target selection: {sorted(wanted - targets.keys())}")
+    return targets, {"registry_sha256": registry_sha256, "registry_rows": number,
+                     "release": release, "control_pin_files": sources}
+
+
+# Source identifiers and release counts from select_swiss_prot_pilot.py at
+# 0f11a47184772a7c5081d6e605a68a594034933c. Taxa and fragment counts
+# are independently reproducible from OX and (Fragment)/(Fragments) in those FASTAs.
+# Values are (entries, residues, taxa, fragments).
+SWISS_PROT_SOURCES = {
+    ("2026_03", "release", "a9c3496aa727e61d25d9e1291c9ba28d2c2ad19c0e26569dc083d53ec4169536"):
+        (575_748, 209_017_843, 14_919, 9_308),
+    ("2026_03", "control", "a92b37165ccc002665f75c402d82ea199a6292109fceb371a5a68351cf9f6106"):
+        (1, 1_241, 1, 0),
+    ("2026_03", "control", "344e66285e5111dbc7013e3cbc4944f25902bc266147c3fa6ed820fd64f4f258"):
+        (2, 1_675, 2, 0),
+}
+
+
+def _check_selection(manifest: dict, release: str, target_count: int) -> None:
+    """Check release membership, source size, and the mode actually used by the selector."""
+    if manifest["release"] != release or manifest["source_scope"] not in ("release", "control"):
+        raise ValueError("invalid cohort release or source scope")
+    source_digest = manifest["input_sha256"]
+    if not isinstance(source_digest, str) or not SHA256_RE.fullmatch(source_digest):
+        raise ValueError("invalid cohort source digest")
+    pin = SWISS_PROT_SOURCES.get((release, manifest["source_scope"], source_digest))
+    if pin is None:
+        raise ValueError("unregistered cohort source digest for the declared release and scope")
+    fields = ("entries", "residues", "taxa", "fragments")
+    if canonical_json(manifest["source"]) != canonical_json(dict(zip(fields, pin))):
+        raise ValueError("source census differs from registered input")
+    requested = manifest["requested_entries"]
+    if (type(requested) is not int or not 1 <= requested <= pin[0] or requested != target_count):
+        raise ValueError("expected full cohort registry projection of requested size")
+    complete = requested == pin[0]
+    if manifest["complete_input"] is not complete:
+        raise ValueError("complete_input must be the boolean implied by requested and source counts")
+    if complete:
+        if manifest["algorithm"] != "all-accessions-sorted-v1" or manifest["seed"] is not None:
+            raise ValueError("complete input requires sorted-accession projection and null seed")
+    elif (manifest["algorithm"] != "taxon-round-robin-sha256-v1"
+          or not isinstance(manifest["seed"], str) or not manifest["seed"]):
+        raise ValueError("sampled input requires taxon round-robin and a nonempty seed")
+
+
+def bind_cohort(manifest_path: Path, manifest_sha256: str, registry_sha256: str,
+                fasta: bytes, targets: dict, release: str) -> dict:
+    """Replay the selector's pinned products before attaching any fragment flags.
+
+    An independent source pin binds the release, input scope, digest and census.
+    Check the selected cohort against its complete registry, FASTA and fragment table.
+    """
+    raw = manifest_path.read_bytes()
+    if _sha(raw) != manifest_sha256:
+        raise ValueError("cohort manifest SHA-256 mismatch")
+    manifest = json.loads(raw, object_pairs_hook=_unique_json_object)
+    if not isinstance(manifest, dict) or set(manifest) != {
+        "algorithm", "seed", "release", "source_scope", "complete_input", "requested_entries",
+        "input_sha256", "outputs", "source", "cohort",
+    }:
+        raise ValueError("invalid cohort manifest fields")
+    _check_selection(manifest, release, len(targets))
+    outputs = manifest["outputs"]
+    if not isinstance(outputs, dict) or set(outputs) != {"protein_registry.jsonl", "targets.fasta", "fragments.tsv"}:
+        raise ValueError("unexpected cohort output paths")
+    if outputs["protein_registry.jsonl"] != registry_sha256:
+        raise ValueError("expected full cohort registry projection")
+    directory = manifest_path.parent
+    if (_sha(fasta) != outputs["targets.fasta"] or (directory / "targets.fasta").read_bytes() != fasta
+            or canonical_registry_fasta(targets.values()) != fasta):
+        raise ValueError("cohort FASTA differs from ordered target sequences or manifest SHA-256")
+    flags = {}
+    registry_digest = hashlib.sha256()
+    fragment_digest = hashlib.sha256()
+    with (directory / "protein_registry.jsonl").open("rb") as registry, (directory / "fragments.tsv").open("rb") as fragments:
+        header = fragments.readline()
+        if header != b"protein_id\tfragment\n":
+            raise ValueError("invalid cohort fragment table header")
+        fragment_digest.update(header)
+        for number, (pid, target) in enumerate(targets.items(), 1):
+            row = registry.readline()
+            registry_digest.update(row)
+            if not row or target["registry_line"] != number or target["registry_line_sha256"] != _sha(row):
+                raise ValueError(f"cohort registry row differs from projection at {pid}")
+            # Bind the target identity itself as well as the original line locator.
+            record = json.loads(row)
+            projected = {k: v for k, v in target.items() if k not in {"registry_line", "registry_line_sha256"}}
+            if "fragment" not in record:
+                projected.pop("fragment", None)
+            if projected["protein_id"] != pid or (canonical_json(projected) + "\n").encode("ascii") != row:
+                raise ValueError(f"cohort target metadata disagrees with pinned registry row for {pid}")
+            line = fragments.readline()
+            fragment_digest.update(line)
+            if line == f"{pid}\ttrue\n".encode("ascii"):
+                flag = True
+            elif line == f"{pid}\tfalse\n".encode("ascii"):
+                flag = False
+            else:
+                raise ValueError(f"invalid or out-of-order cohort fragment row for {pid}")
+            if target["fragment"] is not None and target["fragment"] is not flag:
+                raise ValueError(f"cohort fragment flag conflicts with registry for {pid}")
+            flags[pid] = flag
+        if registry.readline() or fragments.readline():
+            raise ValueError("cohort registry or fragment table contains extra rows")
+    if registry_digest.hexdigest() != registry_sha256 or fragment_digest.hexdigest() != outputs["fragments.tsv"]:
+        raise ValueError("cohort registry or fragment table SHA-256 mismatch")
+    lengths = [row["sequence_length"] for row in targets.values()]
+    census = {"entries": len(targets), "residues": sum(lengths), "fragments": sum(flags.values()),
+              "taxa": len({row["taxon_id"] for row in targets.values()}),
+              "shortest": min(lengths), "longest": max(lengths)}
+    if canonical_json(census) != canonical_json(manifest["cohort"]):
+        raise ValueError("cohort census differs from verified projection")
+    source = manifest["source"]
+    remaining = source["entries"] - census["entries"]
+    if (any(source[k] < census[k] for k in source)
+            or census["taxa"] != min(census["entries"], source["taxa"])
+            or source["fragments"] - census["fragments"] > remaining
+            or source["residues"] - census["residues"] < remaining
+            or (remaining == 0 and source["residues"] != census["residues"])):
+        raise ValueError("pinned source census contradicts cohort census")
+    for pid, flag in flags.items():
+        targets[pid]["fragment"] = flag
+    return dict(manifest, manifest_sha256=manifest_sha256)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument("--model", required=True, action="append", help="one Pfam pilot accession")
+    parser.add_argument("--output-dir", type=Path, required=True, help="new directory for exact HMMs")
+    args = parser.parse_args()
+    try:
+        extract_profiles(args.archive, args.model, args.output_dir)
+    except (ValueError, OSError, EOFError) as error:
+        parser.exit(1, f"Pfam input extraction failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

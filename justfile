@@ -1189,6 +1189,11 @@ run-pfam-enolase-control *args:
     #!/usr/bin/env bash
     exec uv run python scripts/adhoc/run_pfam_enolase_control.py "$@"
 
+# Plan, run (--apply), or replay (--verify) a pinned Pfam ISA partition offline.
+scan-pfam-isa *args:
+    #!/usr/bin/env bash
+    exec uv run python scripts/scan_pfam_isa.py "$@"
+
 # Measure the four enolase profiles on the registered specificity controls.
 run-enolase-specificity-panel *args:
     #!/usr/bin/env bash

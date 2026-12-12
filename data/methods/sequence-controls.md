@@ -310,3 +310,54 @@ for cohort in canary panel; do
   uv run python scripts/adhoc/verify_enolase_stream.py "${verify_args[@]}"
 done
 ```
+
+## Persist Pfam ISA occurrences
+
+`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. It accepts the four exact Pfam 38.2 archive members PF00113.29, PF03952.22, PF05295.17 and PF10285.15. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
+
+To replay the first control, use the pinned ENO1 registry projection from the SFLD instructions above and a verified Pfam 38.2 archive. In Bash:
+
+```bash
+uv run python scripts/pfam_isa_inputs.py --archive data/raw/pfam/38.2/Pfam-A.hmm.gz \
+  --model PF00113 --output-dir "$run_dir/isa-models"
+isa_args=(
+  --revision 9417f9784445fd6683823daeadc3565e34161644 --release 2026_03
+  --registry "$run_dir/cohort/protein_registry.jsonl"
+  --registry-sha256 28220d4af651973b091f7116224622d3468ad425c63b442b50f40acb2b30ef15
+  --model "$run_dir/isa-models/PF00113.29.hmm"
+  --hmmsearch "$hmmsearch_path" --executable-sha256 "$binary_sha256"
+  --output "$run_dir/isa-eno1"
+)
+just scan-pfam-isa "${isa_args[@]}"             # read-only plan
+just scan-pfam-isa "${isa_args[@]}" --apply
+just scan-pfam-isa "${isa_args[@]}" --verify
+uv run python scripts/adhoc/verify_pfam_isa_control.py canary "$run_dir/isa-eno1"
+```
+
+Repeat `--model` to search additional pilot models. The complete selected cohort, in accession order, is searched once per model. Omit `--protein-id` for an entire single-release registry, or repeat it for a named subset. A caller can supply `--fasta` to check the exact searched bytes. For a complete selector cohort, also pass `--collection-manifest FILE --collection-manifest-sha256 HEX` with its sibling `protein_registry.jsonl`, `targets.fasta` and `fragments.tsv`. The scanner checks file digests, binds each fragment flag to its accession, and reconciles the selected entries, length range, residues, taxa and fragments. The source archive and selection provenance come from the pinned selector manifest. A plain registry can leave a fragment flag unknown.
+
+The result directory is published in one rename after replay of every requested model. Repeated `--apply` verifies an existing generation. To measure a fresh execution with a separate run and evidence identity, choose a new directory. Record the manifest's SHA-256 externally alongside the input pins and pass it to `--verify --manifest-sha256 HEX` to check the original published bytes. The verifier reconstructs the tables from the native output and verified inputs, including after relocation. Supplying the original `--executable-sha256` permits verification on a machine without HMMER.
+
+| Result | Contents |
+| --- | --- |
+| `plan.json`, `targets.fasta` | Exact model, trait, catalogue, registry and sequence identities, and the ordered search input |
+| `manifest.json` | Run ID, UTC times, completion counts by model and SHA-256 for every result file |
+| `MODEL/occurrences.jsonl.gz` | One LinkML-validated ISA row per domain copy, with inclusive **target alignment** coordinates and a stable occurrence ID |
+| `MODEL/evidence.jsonl.gz`, `MODEL/search.json` | Execution-specific evidence, native domain line, bit scores, thresholds, reported E-values and search space, HMM coordinates and target envelope |
+| `MODEL/coverage.jsonl.gz` | One result per model–target pair, including completed searches with zero domains |
+| `MODEL/model.hmm`, `MODEL/hits.domtblout`, `MODEL/main.out`, `MODEL/stderr.log` | Exact model and native HMMER evidence |
+| `index.jsonl.gz` | Lookup by trait and accession with a model partition and one-based occurrence line number |
+
+The manifest sums `targets` and `residues` across model searches. Two models searching the five-protein fixture evaluate **ten model–target pairs** and search **4,120 residues** in aggregate. Each model sees the same five distinct proteins and 2,060 residues. Raw E-values belong to that actual search space. The coverage count distinguishes a pair with three copies from three proteins with one copy each.
+
+For a five-protein result, run `verify_pfam_isa_control.py panel RESULT`. For the single O77206 result, use `luciferase` in place of `panel`. The O77206 control expects PF05295.17 at 1–83 and three PF10285.15 copies at 191–486, 568–863 and 944–1239. To run standalone schema validation on a single exported JSON row, use `uv run linkml-validate -s src/proteintraitsmech/schema/isa_occurrence.yaml -C PfamISAOccurrence ROW.json`. [Pfam 38.2 archive](https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/) · [Swiss-Prot release 2026_03](https://ftp.uniprot.org/pub/databases/uniprot/previous_releases/release-2026_03/) · [PTM ISA implementation plan](https://github.com/CultureBotAI/proteintraitsmech/blob/56e5fbbe83ead69200a2958a7622d474d44e79a8/research/swiss-prot-isa-screen.md)
+
+### Swiss-Prot selector interface
+
+The scanner consumes the cohort contract from selector revision `0f11a47184772a7c5081d6e605a68a594034933c`. That interface pins the tuple of release, source scope, original member digest, source entries and residues. For release `2026_03`, the full Swiss-Prot FASTA member has SHA-256 `a9c3496aa727e61d25d9e1291c9ba28d2c2ad19c0e26569dc083d53ec4169536`, 575,748 entries and 209,017,843 residues. The selector registers separate source pins for the small controls. [Selector contract and control recipes](https://github.com/CultureBotAI/proteintraitsmech/blob/0f11a47184772a7c5081d6e605a68a594034933c/data/methods/swiss-prot-pilot.md)
+
+`source_scope` identifies the input as `release` or `control`. `complete_input` says whether every accession in **that input** was retained. A complete control therefore still has control scope. Complete projections use `all-accessions-sorted-v1` with a null seed. Smaller samples use `taxon-round-robin-sha256-v1` and retain the seed. Earlier manifests missing these fields require regeneration with the pinned selector before they can be supplied to the scanner.
+
+To inspect the actual scope, selection algorithm, unique target count and residue count, invoke `just scan-pfam-isa` with the pinned registry, FASTA, model files and both collection-manifest arguments in plan mode (omit `--apply` and `--verify`). The plan reads the cohort products and writes the summary to stdout.
+
+For an independent native replay, run `uv run python scripts/adhoc/replay_isa_pfam_controls.py --help` for the input and output arguments. This oracle reads the pinned Pfam archive, canonical Swiss-Prot FASTA member, O77206 registry row and tracked enolase controls. It runs HMMER directly on the control proteins and writes native reports and `reference.json` to a new private directory. Use `verify_pfam_isa_control.py` to check an existing scanner generation against the same expected calls.
