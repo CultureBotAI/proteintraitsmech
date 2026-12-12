@@ -92,6 +92,9 @@ let ID_INDEX = new Map(); // id → record
 let FACETS = { total: 0, counts: {} };
 let SELECTED = { axis: new Set(), src: new Set(), cat: new Set(), sta: new Set() };
 let contentView = null;
+let contentControls = "";
+const contentKeys = ["evidence", "synonyms", "cross-references"];
+const contentStates = ["present", "missing", "unassessed", "inapplicable"];
 let contentSelection = {};
 let matchContent = null;
 let QUERY = "";
@@ -116,8 +119,12 @@ const SHARD_LOADER = BrowseShards.createLoader(
   part => {
     // Validate the complete shard before making any of its records visible.
     if (contentView) {
-      const validate = contentView.matching({});
-      for (const record of part) validate(record.cf);
+      try {
+        const validate = contentView.matching({});
+        for (const record of part) validate(record.cf);
+      } catch {
+        disableContent();
+      }
     }
     for (const rec of part) {
       RECORDS.push(rec); ID_INDEX.set(rec.id, rec);
@@ -171,8 +178,26 @@ function selectedContentCube() {
 
 function selectContent(selection) {
   contentSelection = selection;
-  matchContent = Object.keys(selection).length ? contentView.matching(selection) : null;
+  matchContent = contentView && Object.keys(selection).length ? contentView.matching(selection) : null;
   FILTERED_CACHE = null;
+}
+
+function disableContent() {
+  contentView = null;
+  contentControls = "";
+  matchContent = null;
+  FILTERED_CACHE = null;
+  document.querySelectorAll("#facet-scroll .mech-content-filters, #facet-scroll .content-totals")
+    .forEach(node => { node.hidden = true; });
+}
+
+function unavailableContentSelection() {
+  return !contentView && Object.keys(contentSelection).length > 0;
+}
+
+function renderUnavailableContent(results) {
+  results.innerHTML = '<div class="empty">Results for the selected record content are unavailable. Use Clear all to remove the filters.</div>';
+  announceListCount("Results for the selected record content are unavailable.");
 }
 
 async function boot() {
@@ -181,13 +206,31 @@ async function boot() {
     const facRes = await fetch("data/facets.json");
     if (!facRes.ok) throw new Error("facets.json " + facRes.status);
     FACETS = await facRes.json();
-    contentView = FACETS.content ? MechContentFacets.create(FACETS.content.profile) : null;
   } catch (e) {
     results.innerHTML = `<div class="empty" role="alert">Failed to load index: ${escapeHTML(e.message)} <button type="button" onclick="boot()">Retry</button></div>`;
     return;
   }
   SHARD_MANIFEST = (FACETS.shards && FACETS.shards.length)
     ? FACETS.shards : [{ file: "records.json" }];
+  if (FACETS.content && globalThis.MechContentFacets) {
+    try {
+      const {profile, counts, cube} = FACETS.content;
+      const viewer = globalThis.MechContentFacets.create(profile);
+      if (profile.features.length !== contentKeys.length ||
+          !contentKeys.every((key, i) => profile.features[i].key === key)) {
+        throw new Error("Unexpected record-content profile");
+      }
+      const validate = viewer.matching({});
+      for (const row of cube || []) validate(row[4]);
+      for (const shard of SHARD_MANIFEST) {
+        for (const vector of shard.contentVectors || []) validate(vector);
+      }
+      contentControls = viewer.controls(counts);
+      contentView = viewer;
+    } catch {
+      disableContent();
+    }
+  }
 
   document.getElementById("record-count").textContent =
     FACETS.total.toLocaleString() + " records";
@@ -221,6 +264,10 @@ function restoreBrowseControls(hash, initialQuery = "") {
   document.getElementById("sort").value = SORT;
   applyHashFacets(parseHashParams(hash));
   const selection = {};
+  for (const key of contentKeys) {
+    const value = state.get("content-" + key);
+    if (contentStates.includes(value)) selection[key] = value;
+  }
   for (const control of document.querySelectorAll("select[data-content-filter]")) {
     const value = state.get(control.name) || "";
     // A shared bookmark can outlive its last unassessed/inapplicable record.
@@ -230,7 +277,6 @@ function restoreBrowseControls(hash, initialQuery = "") {
       control.add(option);
     }
     control.value = value;
-    if (control.value) selection[control.dataset.contentFilter] = control.value;
   }
   selectContent(selection);
   updateActiveCount();
@@ -358,7 +404,7 @@ function renderFacetSidebar() {
   const scroll = document.getElementById("facet-scroll");
   const parts = [];
   if (contentView) {
-    parts.push(contentView.controls(FACETS.content.counts));
+    parts.push(contentControls);
     parts.push('<p class="content-totals">Record content counts cover the full catalogue.</p>');
   }
   for (const grp of FACET_GROUPS) {
@@ -595,7 +641,7 @@ async function loadContentPage(need, total, isCurrent) {
   const remaining = SHARD_MANIFEST.filter(s => required.has(s.file) && !LOADED_SHARDS.has(s.file))
     .sort((a, b) => a.firstId < b.firstId ? -1 : a.firstId > b.firstId ? 1 : 0);
   for (const shard of remaining) {
-    if (!isCurrent()) return;
+    if (!isCurrent() || unavailableContentSelection()) return;
     const known = filterRecords();
     if (known.length === total || (known[cutoffIndex] && known[cutoffIndex].id < shard.firstId)) break;
     await loadShards([shard.file]);
@@ -614,6 +660,7 @@ async function renderList() {
   const hash = window.location.hash;
   const isCurrent = () => generation === LIST_RENDER_GENERATION && window.location.hash === hash;
   const results = document.getElementById("results");
+  if (unavailableContentSelection()) return renderUnavailableContent(results);
   const need = neededShards();
   const hasSelection = QUERY || matchContent || Object.values(SELECTED).some(values => values.size > 0);
 
@@ -650,6 +697,7 @@ async function renderList() {
       return renderShardLoadFailure(error);
     }
     if (!isCurrent()) return;
+    if (unavailableContentSelection()) return renderUnavailableContent(results);
     refreshFacetCounts();
   }
 

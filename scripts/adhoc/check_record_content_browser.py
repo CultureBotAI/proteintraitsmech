@@ -92,6 +92,47 @@ def browser_checks(site, baseline, baseline_site, manifest, records, screenshots
           f"{len({records[rid][2] for rid in selected})} shards.")
     with sync_playwright() as pw:
         chrome = pw.chromium.launch(channel="chrome")
+        categories = Counter(c for shard in manifest["shards"] for c in shard["categories"])
+        sample = min((s for s in manifest["shards"] if len(s["categories"]) == 1
+                      and categories[s["categories"][0]] == 1), key=lambda shard: shard["bytes"])
+        cat = sample["categories"][0]
+        native = site + "#" + urlencode({"cat": cat})
+        signed = native + "&content-evidence=present"
+        for fault in ("helper", "profile", "legacy", "counts", "vector"):
+            with chrome.new_context() as context:
+                page = context.new_page()
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                if fault == "helper":
+                    page.route("**/record-facets.js", lambda route: route.abort())
+                elif fault == "vector":
+                    def damage_vector(route):
+                        part = route.fetch().json()
+                        part[0]["cf"] = "invalid"
+                        route.fulfill(json=part)
+                    page.route("**/" + sample["file"], damage_vector)
+                else:
+                    def damage_metadata(route):
+                        payload = route.fetch().json()
+                        if fault == "legacy":
+                            del payload["content"]
+                        elif fault == "counts":
+                            del payload["content"]["counts"]["evidence"]
+                        else:
+                            payload["content"]["profile"]["version"] = 0
+                        route.fulfill(json=payload)
+                    page.route("**/facets.json", damage_metadata)
+                page.goto(native)
+                expect(page.locator(".card")).to_have_count(min(60, sample["count"]))
+                expect(page.locator(".summary").first).to_contain_text(f"{sample['count']:,} record")
+                expect(page.locator(".card .mech-content-strip")).to_have_count(0)
+                page.goto(signed)
+                expect(page.locator("#content-results-status")).to_contain_text("unavailable")
+                expect(page.locator(".card")).to_have_count(0)
+                assert "content-evidence=present" in page.url
+                page.locator("#clear-facets").click()
+                expect(page.locator(".landing")).to_be_visible()
+                assert "content-evidence=" not in page.url and not errors, errors
         for width, height in ((1280, 880), (390, 844)):
             with chrome.new_context(viewport={"width": width, "height": height}) as context:
                 page = context.new_page()
