@@ -163,6 +163,8 @@ older references or relax the SFLD single-release check.
 
 The [candidate and blank decision template](../curation/man2b1_disulfide_candidate.json) stage one bond in velmanase alfa, a recombinant human MAN2B1 product expressed in CHO cells. WHO assigns the bond to mature Cys219 and Cys224. The complete mature sequence matches residues 50–1011 of human UniProtKB O00754, placing the endpoints at precursor Cys268 and Cys273. EMA describes disulfide characterization of the product. The human UniProt feature separately attributes this pair to similarity with bovine Q29451. Endogenous occupancy and disease-variant effects are outside the evidence for this candidate.
 
+In the JSON, `mapping_method`, `evidence_source`, and `source_release` identify the UniProt feature used to locate the precursor residues. Read `sources.product_assignment` for WHO's pair-specific assignment and `sources.product_characterisation` for EMA's aggregate characterization.
+
 To reproduce the packet, obtain the three originals identified by URL and SHA-256 in its source fields. The command uses Poppler's `pdftotext` to read the WHO sequence and disulfide table. Supply the archived **text** entry for O00754 version 235.
 
 ```sh

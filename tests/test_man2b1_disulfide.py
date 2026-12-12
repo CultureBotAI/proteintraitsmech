@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -66,6 +68,11 @@ def sources(tmp_path, monkeypatch, reference):
 
 def test_public_review_packet_matches_reference_and_record(reference):
     published = json.loads((ROOT / "data/curation/man2b1_disulfide_candidate.json").read_text())
+    # The same projection runs after verification of the two PDFs and UniSave original.
+    # Public CI can check every projected field using the recorded pair and protein registry.
+    precursor = provider._reference(provider.REGISTRY)
+    projected = provider.project_candidate(precursor, [268, 273])
+    assert published == {"candidate": projected, "decision_template": provider.decision_template(projected)}
     row = published["candidate"]
     assert row["trait_id"] == "proteintraitsmech:DISULFIDE_BOND"
     assert row["protein_id"] == reference["protein_id"]
@@ -161,6 +168,15 @@ def test_trait_revision_invalidates_review_even_with_same_source_assignment(sour
         provider.validate_decision(revised, decision)
 
 
+def test_duplicate_trait_identifier_rejected_even_when_expected_identifier_is_last(sources, tmp_path):
+    original = (ROOT / provider.TRAIT_PATH).read_bytes()
+    record = tmp_path / "ambiguous.yaml"
+    record.write_bytes(b"identifier: proteintraitsmech:OTHER_TRAIT\n" + original)
+    with pytest.raises(ValueError, match="(?i)duplicate") as failure:
+        provider.build_candidate(*sources, trait_record=record)
+    assert str(record) in str(failure.value)
+
+
 @pytest.mark.parametrize(("field", "value"), [
     ("uniprot_release", "2026_04"), ("taxon_id", "NCBITaxon:9913"), ("sequence_version", 4),
 ])
@@ -194,6 +210,34 @@ def test_cli_stages_blank_worksheet_and_checks_completed_decision(sources, tmp_p
     with pytest.raises(SystemExit) as stopped:
         provider.main([*argv, "--decision", str(path)])
     assert stopped.value.code != 0 and capsys.readouterr().out == ""
+
+
+def test_cli_emits_utf8_bytes_under_cp1252(sources, reference, tmp_path):
+    # Give the child process the same synthetic source pins and WHO extraction used
+    # by the in-process fixture. Verification, staging, argv and stdout are real.
+    (tmp_path / "who-page.txt").write_text(product_page(reference["sequence"][49:]), encoding="ascii")
+    setup = """
+import hashlib
+from pathlib import Path
+import stage_man2b1_disulfide as staging
+
+for name, file in (("WHO_SHA256", "who.pdf"), ("EMA_SHA256", "ema.pdf"), ("UNISAVE_SHA256", "unisave.txt")):
+    setattr(staging, name, hashlib.sha256(Path(file).read_bytes()).hexdigest())
+staging._who_page = lambda _: Path("who-page.txt").read_text(encoding="ascii")
+raise SystemExit(staging.main())
+"""
+    who, ema, archive = sources
+    result = subprocess.run(
+        [sys.executable, "-c", setup, "--who-pdf", str(who), "--ema-pdf", str(ema),
+         "--uniprot-entry", str(archive)],
+        cwd=tmp_path, check=True, capture_output=True,
+        env={**os.environ, "PYTHONPATH": str(ROOT / "scripts"), "PYTHONIOENCODING": "cp1252"},
+    )
+    candidate = provider.build_candidate(*sources)
+    packet = {"candidate": candidate, "decision_template": provider.decision_template(candidate)}
+    expected = json.dumps(packet, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    assert "\u2013" in expected
+    assert result.stdout == expected.encode("utf-8")
 
 
 @pytest.mark.parametrize("verdict", ["APPROVED", "DEFERRED", "REJECTED"])

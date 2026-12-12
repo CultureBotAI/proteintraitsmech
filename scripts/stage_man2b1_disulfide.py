@@ -14,8 +14,10 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 import yaml
+from linkml_runtime.utils.yamlutils import DupCheckYamlLoader
 
 import ground_uniprot_examples as grounding
 from fetch_uniprot_registry import RegistryBuildError, _load_json_unique
@@ -125,8 +127,27 @@ def build_candidate(
     precursor = _reference(registry)
     _verify_unisave(entry, precursor)
     positions = project_who(_who_page(who), precursor)
+    return project_candidate(precursor, positions, trait_record=trait_record)
+
+
+def project_candidate(
+    precursor: str, positions: list[int], *, trait_record: Path = ROOT / TRAIT_PATH,
+) -> dict:
+    """Render the public case projection from verified identity and endpoints.
+
+    Source-file replay in build_candidate supplies these values from the originals.
+    CI can independently exercise the same projection with the published reference
+    and the two reported positions, including all production source metadata.
+    """
+    if hashlib.sha256(precursor.encode("ascii")).hexdigest() != PRECURSOR_SHA256:
+        raise ValueError("case projection requires the exact O00754 precursor")
+    if positions != [268, 273] or any(type(position) is not int for position in positions):
+        raise ValueError("case projection requires precursor cysteines 268 and 273")
     record_bytes = trait_record.read_bytes()
-    record = yaml.safe_load(record_bytes)
+    try:
+        record = yaml.load(record_bytes, Loader=DupCheckYamlLoader)
+    except (yaml.YAMLError, TypeError, ValueError) as exc:
+        raise ValueError(f"{trait_record}: invalid trait YAML: {exc}") from exc
     if (not isinstance(record, dict) or record.get("identifier") != TRAIT
             or record.get("trait_category") != "STRUCT_DISULFIDE" or record.get("trait_axis") != "STRUCTURE"):
         raise ValueError("expected the structural disulfide bond trait record")
@@ -216,9 +237,10 @@ def main(argv: list[str] | None = None) -> int:
             decision = _load_json_unique(args.decision.read_text(encoding="utf-8"), source=str(args.decision))
             validate_decision(candidate, decision)
             result = decision
+        output = json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8")
     except (OSError, ValueError, RegistryBuildError, yaml.YAMLError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"MAN2B1 staging failed: {exc}\n")
-    print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    sys.stdout.buffer.write(output + b"\n")
     return 0
 
 
