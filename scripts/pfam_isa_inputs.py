@@ -238,31 +238,68 @@ def load_targets(registry: Path, registry_sha256: str, protein_ids: list[str], r
                      "release": release, "control_pin_files": sources}
 
 
+# Source identifiers and release counts from select_swiss_prot_pilot.py at
+# 0f11a47184772a7c5081d6e605a68a594034933c. Taxa and fragment counts
+# are independently reproducible from OX and (Fragment)/(Fragments) in those FASTAs.
+# Values are (entries, residues, taxa, fragments).
+SWISS_PROT_SOURCES = {
+    ("2026_03", "release", "a9c3496aa727e61d25d9e1291c9ba28d2c2ad19c0e26569dc083d53ec4169536"):
+        (575_748, 209_017_843, 14_919, 9_308),
+    ("2026_03", "control", "a92b37165ccc002665f75c402d82ea199a6292109fceb371a5a68351cf9f6106"):
+        (1, 1_241, 1, 0),
+    ("2026_03", "control", "344e66285e5111dbc7013e3cbc4944f25902bc266147c3fa6ed820fd64f4f258"):
+        (2, 1_675, 2, 0),
+}
+
+
+def _check_selection(manifest: dict, release: str, target_count: int) -> None:
+    """Check release membership, source size, and the mode actually used by the selector."""
+    if manifest["release"] != release or manifest["source_scope"] not in ("release", "control"):
+        raise ValueError("invalid cohort release or source scope")
+    source_digest = manifest["input_sha256"]
+    if not isinstance(source_digest, str) or not SHA256_RE.fullmatch(source_digest):
+        raise ValueError("invalid cohort source digest")
+    pin = SWISS_PROT_SOURCES.get((release, manifest["source_scope"], source_digest))
+    if pin is None:
+        raise ValueError("unregistered cohort source digest for the declared release and scope")
+    fields = ("entries", "residues", "taxa", "fragments")
+    if canonical_json(manifest["source"]) != canonical_json(dict(zip(fields, pin))):
+        raise ValueError("source census differs from registered input")
+    requested = manifest["requested_entries"]
+    if (type(requested) is not int or not 1 <= requested <= pin[0] or requested != target_count):
+        raise ValueError("expected full cohort registry projection of requested size")
+    complete = requested == pin[0]
+    if manifest["complete_input"] is not complete:
+        raise ValueError("complete_input must be the boolean implied by requested and source counts")
+    if complete:
+        if manifest["algorithm"] != "all-accessions-sorted-v1" or manifest["seed"] is not None:
+            raise ValueError("complete input requires sorted-accession projection and null seed")
+    elif (manifest["algorithm"] != "taxon-round-robin-sha256-v1"
+          or not isinstance(manifest["seed"], str) or not manifest["seed"]):
+        raise ValueError("sampled input requires taxon round-robin and a nonempty seed")
+
+
 def bind_cohort(manifest_path: Path, manifest_sha256: str, registry_sha256: str,
                 fasta: bytes, targets: dict, release: str) -> dict:
     """Replay the selector's pinned products before attaching any fragment flags.
 
-    Source totals and input digest are the selector's provenance. Cohort totals
-    and the complete ordered child registry, FASTA and fragment rows are checked here.
+    An independent source pin binds the release, input scope, digest and census.
+    Check the selected cohort against its complete registry, FASTA and fragment table.
     """
     raw = manifest_path.read_bytes()
     if _sha(raw) != manifest_sha256:
         raise ValueError("cohort manifest SHA-256 mismatch")
     manifest = json.loads(raw, object_pairs_hook=_unique_json_object)
     if not isinstance(manifest, dict) or set(manifest) != {
-        "algorithm", "seed", "release", "requested_entries", "input_sha256", "outputs", "source", "cohort"
+        "algorithm", "seed", "release", "source_scope", "complete_input", "requested_entries",
+        "input_sha256", "outputs", "source", "cohort",
     }:
         raise ValueError("invalid cohort manifest fields")
-    if (manifest["algorithm"] != "taxon-round-robin-sha256-v1" or manifest["release"] != release
-            or not isinstance(manifest["seed"], str) or not manifest["seed"].strip()
-            or not isinstance(manifest["input_sha256"], str) or not SHA256_RE.fullmatch(manifest["input_sha256"])):
-        raise ValueError("invalid cohort selection or release")
+    _check_selection(manifest, release, len(targets))
     outputs = manifest["outputs"]
     if not isinstance(outputs, dict) or set(outputs) != {"protein_registry.jsonl", "targets.fasta", "fragments.tsv"}:
         raise ValueError("unexpected cohort output paths")
-    if (not targets or type(manifest["requested_entries"]) is not int
-            or manifest["requested_entries"] != len(targets)
-            or outputs["protein_registry.jsonl"] != registry_sha256):
+    if outputs["protein_registry.jsonl"] != registry_sha256:
         raise ValueError("expected full cohort registry projection")
     directory = manifest_path.parent
     if (_sha(fasta) != outputs["targets.fasta"] or (directory / "targets.fasta").read_bytes() != fasta
@@ -310,13 +347,10 @@ def bind_cohort(manifest_path: Path, manifest_sha256: str, registry_sha256: str,
     if canonical_json(census) != canonical_json(manifest["cohort"]):
         raise ValueError("cohort census differs from verified projection")
     source = manifest["source"]
-    if (not isinstance(source, dict) or set(source) != {"entries", "residues", "taxa", "fragments"}
-            or any(type(n) is not int or n < census[k] for k, n in source.items())
-            or max(source["taxa"], source["fragments"]) > source["entries"]
-            or source["entries"] > source["residues"]):
-        raise ValueError("invalid pinned source census")
     remaining = source["entries"] - census["entries"]
-    if (any(source[k] - census[k] > remaining for k in ("taxa", "fragments"))
+    if (any(source[k] < census[k] for k in source)
+            or census["taxa"] != min(census["entries"], source["taxa"])
+            or source["fragments"] - census["fragments"] > remaining
             or source["residues"] - census["residues"] < remaining
             or (remaining == 0 and source["residues"] != census["residues"])):
         raise ValueError("pinned source census contradicts cohort census")

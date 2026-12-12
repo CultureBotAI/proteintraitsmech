@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -162,7 +163,7 @@ def test_unknown_signature_or_unverified_archive_cannot_produce_models(tmp_path)
 
 
 @pytest.fixture
-def cohort(tmp_path):
+def cohort(tmp_path, monkeypatch):
     rows = [dict(CONTROL, protein_id="UniProtKB:P00001", fragment=False), CONTROL]
     path, digest = registry(tmp_path, rows)
     path = path.rename(tmp_path / "protein_registry.jsonl")
@@ -172,10 +173,13 @@ def cohort(tmp_path):
     (tmp_path / "targets.fasta").write_bytes(fasta)
     (tmp_path / "fragments.tsv").write_bytes(flags)
     length = CONTROL["sequence_length"]
+    # This miniature private-to-pytest source is outside the production allowlist.
+    monkeypatch.setitem(inputs.SWISS_PROT_SOURCES, ("2026_03", "control", "a" * 64),
+                        (3, length * 3, 1, 1))
     manifest = {
         "algorithm": "taxon-round-robin-sha256-v1", "seed": "test", "release": "2026_03",
-        "requested_entries": 2, "input_sha256": "a" * 64,
-        "source": {"entries": 3, "taxa": 2, "fragments": 1, "residues": length * 3},
+        "source_scope": "control", "complete_input": False, "requested_entries": 2, "input_sha256": "a" * 64,
+        "source": {"entries": 3, "taxa": 1, "fragments": 1, "residues": length * 3},
         "cohort": {"entries": 2, "taxa": 1, "fragments": 1, "residues": length * 2,
                    "shortest": length, "longest": length},
         "outputs": {"protein_registry.jsonl": digest, "targets.fasta": hashlib.sha256(fasta).hexdigest(),
@@ -253,3 +257,89 @@ def test_cohort_rechecks_registry_identity_and_consistency_of_source_counts(coho
     with pytest.raises(ValueError, match="metadata disagrees"):
         bind_fixture(cohort)
     assert targets[CONTROL["protein_id"]]["fragment"] is None
+
+
+@pytest.mark.parametrize(("scope", "complete"), [
+    ("control", False), ("control", True), ("release", False), ("release", True),
+])
+def test_sample_and_complete_modes_for_each_scope(cohort, monkeypatch, scope, complete):
+    manifest = cohort[1]
+    manifest["source_scope"] = scope
+    if complete:
+        manifest.update(complete_input=True, algorithm="all-accessions-sorted-v1", seed=None)
+        manifest["source"] = {k: manifest["cohort"][k] for k in ("entries", "residues", "taxa", "fragments")}
+    counts = tuple(manifest["source"][k] for k in ("entries", "residues", "taxa", "fragments"))
+    monkeypatch.setitem(inputs.SWISS_PROT_SOURCES, ("2026_03", scope, manifest["input_sha256"]), counts)
+    proof = bind_fixture(cohort)
+    assert proof["source_scope"] == scope and proof["complete_input"] is complete
+
+
+@pytest.mark.parametrize(("key", "bad_value", "reason"), [
+    ("source_scope", "release", "source digest"), ("source_scope", "subset", "source scope"),
+    ("input_sha256", "0" * 64, "source digest"), ("release", "2026_04", "release"),
+    ("requested_entries", 2.0, "requested size"), ("requested_entries", True, "requested size"),
+    ("requested_entries", 4, "requested size"), ("complete_input", 0, "complete_input"),
+    ("complete_input", True, "complete_input"), ("algorithm", "all-accessions-sorted-v1", "sampled input"),
+    ("seed", None, "seed"), ("seed", "", "seed"), ("seed", 7, "seed"),
+])
+def test_repinned_wrong_source_or_projection_mode(cohort, key, bad_value, reason):
+    cohort[1][key] = bad_value
+    with pytest.raises(ValueError, match=reason):
+        bind_fixture(cohort)
+    assert cohort[-1][CONTROL["protein_id"]]["fragment"] is None
+
+
+def test_legacy_manifest_and_repinned_false_full_release_rejected(cohort):
+    manifest = cohort[1]
+    del manifest["source_scope"], manifest["complete_input"]
+    with pytest.raises(ValueError, match="manifest fields"):
+        bind_fixture(cohort)
+    manifest.update(source_scope="release", complete_input=True, algorithm="all-accessions-sorted-v1",
+                    seed=None, input_sha256="a9c3496aa727e61d25d9e1291c9ba28d2c2ad19c0e26569dc083d53ec4169536")
+    with pytest.raises(ValueError, match="source census"):
+        bind_fixture(cohort)
+    manifest["source"] = {"entries": 575748, "residues": 209017843, "taxa": 14919, "fragments": 9308}
+    with pytest.raises(ValueError, match="complete_input"):
+        bind_fixture(cohort)
+
+
+def test_complete_control_uses_registered_scope_and_null_seed(cohort):
+    # One-record curated control. Exercise receipt validation without allocating a whole release.
+    manifest = dict(cohort[1], requested_entries=1, algorithm="all-accessions-sorted-v1", seed=None,
+                    complete_input=True, input_sha256="a92b37165ccc002665f75c402d82ea199a6292109fceb371a5a68351cf9f6106",
+                    source={"entries": 1, "taxa": 1, "fragments": 0, "residues": 1241})
+    inputs._check_selection(manifest, "2026_03", 1)
+    for delta, reason in [
+        ({"source_scope": "release"}, "source digest"), ({"seed": "used-only-by-samples"}, "null seed"),
+        ({"algorithm": "taxon-round-robin-sha256-v1"}, "sorted-accession"), ({"complete_input": 1}, "boolean"),
+        ({"source": {**manifest["source"], "entries": True}}, "source census"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            inputs._check_selection({**manifest, **delta}, "2026_03", 1)
+    with pytest.raises(ValueError, match="source digest"):
+        inputs._check_selection(dict(manifest, release="2026_04"), "2026_04", 1)
+
+
+@pytest.mark.parametrize(("name", "pin", "scope", "count", "fragments", "complete"), [
+    ("sample-canary-reviewed", "00cf7389485589b67b42b17e475da59a313cfe79423780bb10b95076c33a707d",
+     "control", 1, 0, False),
+    ("complete-canary-reviewed", "022f5a4b7d3169a9a988067f8d5bca0c552d895841ba366ab738974940433645",
+     "control", 1, 0, True),
+    ("pilot-10000-reviewed", "90145b3a0daf1815128ab0aa5d4a26183041574a658404432391eef4f425ce06",
+     "release", 10000, 1286, False),
+])
+def test_reviewed_cohort_readonly(name, pin, scope, count, fragments, complete):
+    """Replay artifacts emitted by the reviewed selector without creating a scan generation."""
+    root = os.environ.get("PTM_ISA_REVIEWED_COHORTS")
+    if not root:
+        pytest.skip("set PTM_ISA_REVIEWED_COHORTS to the retained reviewed selector products")
+    directory = Path(root) / name
+    path = directory / "manifest.json"
+    raw = path.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == pin
+    sha = json.loads(raw)["outputs"]["protein_registry.jsonl"]
+    targets, _ = inputs.load_targets(directory / "protein_registry.jsonl", sha, [], "2026_03",
+                                    repo=ROOT, revision=REVISION)
+    proof = inputs.bind_cohort(path, pin, sha, inputs.canonical_registry_fasta(targets.values()), targets, "2026_03")
+    assert proof["source_scope"] == scope and proof["complete_input"] is complete
+    assert len(targets) == count and sum(row["fragment"] for row in targets.values()) == fragments

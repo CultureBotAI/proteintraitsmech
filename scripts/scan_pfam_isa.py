@@ -277,9 +277,14 @@ def execute(args):
     if collection is not None:
         plan["collection"] = collection
     if not (args.apply or args.verify):
-        return {"state": "PLANNED", "plan_sha256": sha(json_bytes(plan)),
-                "models": [m["model_accession"] for m, _ in models], "targets": len(targets),
-                "residues": sum(t["sequence_length"] for t in targets.values()), "fasta_sha256": sha(fasta)}
+        summary = {"state": "PLANNED", "plan_sha256": sha(json_bytes(plan)),
+                   "models": [m["model_accession"] for m, _ in models], "targets": len(targets),
+                   "residues": sum(t["sequence_length"] for t in targets.values()), "fasta_sha256": sha(fasta)}
+        if collection is not None:
+            summary["collection"] = {key: collection[key] for key in (
+                "release", "source_scope", "complete_input", "algorithm", "seed", "input_sha256",
+                "manifest_sha256", "source", "cohort")}
+        return summary
     result = publish(args.output, plan, targets, models, fasta, exe, verify_only=args.verify)
     if args.manifest_sha256 is not None and sha(json_bytes(result)) != args.manifest_sha256:
         raise ValueError("verified manifest differs from pinned receipt")

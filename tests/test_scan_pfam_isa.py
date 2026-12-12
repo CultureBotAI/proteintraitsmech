@@ -15,6 +15,10 @@ import pfam_isa_inputs as inputs  # noqa: E402
 import scan_pfam_isa as scan  # noqa: E402
 from test_pfam_isa_hmmer import search_fixture  # noqa: E402
 from test_enolase_specificity_panel import ACCESSION, NEGATIVE  # noqa: E402
+import test_pfam_isa_inputs as selector_fixtures  # noqa: E402
+
+reviewed_cohort = selector_fixtures.cohort
+enolase_c_model = selector_fixtures.test_model
 
 
 def _case(tmp_path, monkeypatch, *, hit=True, returncode=0):
@@ -188,3 +192,47 @@ def test_replay_accepts_identical_rows_with_different_pinned_gzip_bytes(tmp_path
         launch(output, "--verify", "--manifest-sha256", original_manifest_pin)
     launch(output, "--verify", "--manifest-sha256", hashlib.sha256(manifest.read_bytes()).hexdigest())
     assert table.read_bytes() == repacked
+
+
+def test_cli_plans_one_reviewed_control_cohort_for_two_models(
+    reviewed_cohort, enolase_c_model, monkeypatch, capsys,
+):
+    directory, manifest, registry_digest, _, targets = reviewed_cohort
+    # Both miniature profiles use their real, distinct trait mappings from Git.
+    n_model = directory / "enolase-n.hmm"
+    n_model.write_bytes(enolase_c_model.read_bytes()
+                        .replace(b"Enolase_C", b"Enolase_N").replace(b"PF00113.29", b"PF03952.22"))
+    slug, _ = inputs.PILOT_MODELS[ACCESSION]
+    monkeypatch.setitem(inputs.PILOT_MODELS, ACCESSION, (slug, hashlib.sha256(n_model.read_bytes()).hexdigest()))
+    monkeypatch.setattr(scan, "run_search", lambda **_: pytest.fail("plan executed HMMER"))
+    destination = directory / "unused" / "result"
+    manifest_path = directory / "manifest.json"
+
+    def plan():
+        manifest_path.write_text(inputs.canonical_json(manifest) + "\n")
+        monkeypatch.setattr(sys, "argv", ["scan_pfam_isa.py",
+            "--collection-manifest", str(manifest_path),
+            "--collection-manifest-sha256", hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+            "--registry", str(directory / "protein_registry.jsonl"), "--registry-sha256", registry_digest,
+            "--release", "2026_03", "--revision", selector_fixtures.REVISION, "--output", str(destination),
+            "--hmmsearch", sys.executable, "--model", str(enolase_c_model), "--model", str(n_model),
+        ])
+        before = _contents(directory)
+        status = scan.main()
+        assert _contents(directory) == before and not destination.parent.exists()
+        return status
+
+    assert plan() == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["state"] == "PLANNED" and summary["models"] == ["PF00113.29", ACCESSION]
+    assert summary["targets"] == len(targets)
+    assert summary["residues"] == sum(target["sequence_length"] for target in targets.values())
+    collection = summary["collection"]
+    assert collection["source_scope"] == "control" and collection["complete_input"] is False
+    assert collection["algorithm"] == "taxon-round-robin-sha256-v1"
+    assert collection["source"] == manifest["source"] and collection["cohort"] == manifest["cohort"]
+
+    manifest["source_scope"] = "release"
+    assert plan() == 1
+    failure = capsys.readouterr()
+    assert not failure.out and "source" in failure.err
