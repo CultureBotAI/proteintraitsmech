@@ -159,5 +159,21 @@ a release-specific staging registry through `--registry`. The eLife ingest prese
 126 existing `2026_02` protein rows and adds 33 `2026_03` rows; it does not upgrade the
 older references or relax the SFLD single-release check.
 
+## Review the MAN2B1 disulfide candidate
+
+The [candidate and blank decision template](../curation/man2b1_disulfide_candidate.json) stage one bond in velmanase alfa, a recombinant human MAN2B1 product expressed in CHO cells. WHO assigns the bond to mature Cys219 and Cys224. The complete mature sequence matches residues 50–1011 of human UniProtKB O00754, placing the endpoints at precursor Cys268 and Cys273. EMA describes disulfide characterization of the product. The human UniProt feature separately attributes this pair to similarity with bovine Q29451. Endogenous occupancy and disease-variant effects are outside the evidence for this candidate.
+
+In the JSON, `evidence_source` and `source_release` identify WHO's assignment in Recommended INN List 75. The coordinate projection maps the complete mature product onto the human precursor. The UniSave entry provides the independent precursor annotation and its bovine-similarity provenance. EMA provides aggregate characterization of the product. The staging projection is available for review before any qualified occurrence is installed.
+
+To reproduce the packet, obtain the three originals identified by URL and SHA-256 in its source fields. The command uses Poppler's `pdftotext` to read the WHO sequence and disulfide table and the EMA characterization. Supply the archived **text** entry for O00754 version 235.
+
+```sh
+just stage-man2b1-disulfide \
+  --who-pdf "$WHO_PDF" --ema-pdf "$EMA_PDF" --uniprot-entry "$O00754_TXT" \
+  | cmp - data/curation/man2b1_disulfide_candidate.json
+```
+
+For adjudication, copy the `decision_template` object into a private JSON file. Preserve its candidate ID and resolution digest. Fill in `decision` (`APPROVED`, `DEFERRED`, or `REJECTED`), `reviewer`, `reviewed_at` (YYYY-MM-DD), and `review_notes`. Re-run the command with the same originals and `--decision /path/to/decision.json` to verify the decision against the regenerated candidate. A successful run prints the checked decision. Installation as a canonical example requires a separate reviewed promotion.
+
 See [`research/uniprot-organism-protein-grounding-plan.md`](../../research/uniprot-organism-protein-grounding-plan.md)
 for the state machine, evidence tiers, review protocol, and completion criteria.
