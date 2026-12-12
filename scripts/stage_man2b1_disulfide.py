@@ -33,6 +33,8 @@ EMA_SHA256 = "f2830aaa54e7683631d9d23a954d41f894d5b5e29a6a371322dacf01d83108c8"
 UNISAVE_SHA256 = "cdac1489a2b5907de41d7221e6afdfd0af4e4fa24e75d9f3a478d3be76ec49fa"
 PRECURSOR_SHA256 = "5bb8a08e43567ae3f6f41578f190d1d224de14c5f7094097ecc267899fddcda5"
 MATURE_SHA256 = "a4d8a5472416a3d6f74c8f225bd77291f216616c57629bae48a53030dc8119ca"
+MATURE_BRIDGE = (219, 224)
+SIGNAL_END = 49
 
 
 def _pinned_bytes(path: Path, expected: str) -> bytes:
@@ -42,22 +44,54 @@ def _pinned_bytes(path: Path, expected: str) -> bytes:
     return data
 
 
-def _who_page(pdf: bytes) -> str:
-    """Read WHO List 75, printed page 164, from the bytes that were hashed."""
-    result = subprocess.run(
-        ["pdftotext", "-f", "72", "-l", "72", "-layout", "-", "-"],
-        input=pdf, capture_output=True, check=True,
-    )
+def _pdf_page(pdf: bytes, page: int) -> str:
+    """Extract one page from the exact PDF bytes whose digest was verified."""
+    try:
+        result = subprocess.run(
+            ["pdftotext", "-f", str(page), "-l", str(page), "-layout", "-", "-"],
+            input=pdf, capture_output=True, check=True,
+        )
+    except FileNotFoundError as exc:
+        raise ValueError("install Poppler's pdftotext to verify the WHO and EMA originals") from exc
+    except subprocess.CalledProcessError as exc:
+        diagnostic = " ".join((exc.stderr or b"").decode(errors="replace").split())[:300]
+        raise ValueError(f"pdftotext page {page} failed (exit {exc.returncode}): {diagnostic}") from exc
     return result.stdout.decode("utf-8")
 
 
-def project_who(page: str, precursor: str) -> list[int]:
+def verify_ema(title: str, page: str) -> None:
+    """Verify the product identity and the aggregate characterization on page 14."""
+    cover = " ".join(title.casefold().split())
+    if not all(term in cover for term in (
+        "ema/205473/2018", "lamzede", "international non-proprietary name: velmanase alfa",
+    )):
+        raise ValueError("EMA cover does not identify the Lamzede assessment and velmanase alfa")
+    section = re.split(r"(?im)^\s*Characterisation\s*$", page, maxsplit=1)
+    if len(section) != 2 or "EMA/205473/2018" not in section[1]:
+        raise ValueError("expected the Characterisation section of EMA/205473/2018")
+    detail = " ".join(section[1].partition("EMA/205473/2018")[0].casefold().split())
+    if not all(term in detail for term in (
+        "velmanase alfa", "has 4 disulphide bridges", "disulphide bridges have been investigated by lc/ms-ms",
+    )):
+        raise ValueError("EMA Characterisation does not confirm four bridges and aggregate LC/MS-MS")
+
+
+def project_who(page: str, precursor: str, signal_end: int = SIGNAL_END) -> list[int]:
     """Map the named bridge through identity of the entire mature product."""
-    entry, found, bridge_table = page.partition("Disulfide bridges location")
-    if not found or "velmanase alfa" not in entry or "CHO" not in entry:
+    heading = re.search(r"(?im)^[ \t]*velmanase alfa\b", page)
+    if not heading:
+        raise ValueError("missing WHO velmanase alfa entry")
+    entry, found, bridge_table = page[heading.end():].partition("Disulfide bridges location")
+    if not found or "(CHO)" not in entry:
         raise ValueError("missing WHO velmanase alfa product or bridge table")
-    table_lines = bridge_table.splitlines()
-    if len(table_lines) < 2 or table_lines[1].split().count("219-224") != 1:
+    # The printed table has a multilingual heading, followed by the bridge list
+    # and then a separate glycosylation table. Bridge rows may wrap or be blank.
+    table = bridge_table.partition("\n")[2].partition("Glycosylation sites")[0].strip()
+    if not re.fullmatch(r"[0-9]+-[0-9]+(?:\s+[0-9]+-[0-9]+)*", table):
+        raise ValueError("invalid WHO mature disulfide bridge table")
+    bonds = [tuple(int(pos) for pos in token.split("-")) for token in table.split()]
+    touching = [bond for bond in bonds if set(MATURE_BRIDGE).intersection(bond)]
+    if touching != [MATURE_BRIDGE]:
         raise ValueError("mature 219-224 bridge absent or ambiguous in the WHO assignment")
 
     mature = ""
@@ -68,9 +102,9 @@ def project_who(page: str, precursor: str) -> list[int]:
             if len(mature) != int(row[2]):
                 raise ValueError("WHO sequence row numbering disagrees with printed residues")
     if (len(mature) != 962 or hashlib.sha256(mature.encode("ascii")).hexdigest() != MATURE_SHA256
-            or mature != precursor[49:]):
-        raise ValueError("WHO mature product differs from reference precursor residues 50–1011")
-    positions = [49 + position for position in (219, 224)]
+            or mature != precursor[signal_end:]):
+        raise ValueError("WHO mature product differs from the precursor after its signal peptide")
+    positions = [signal_end + position for position in touching[0]]
     if any(precursor[position - 1] != "C" for position in positions):
         raise ValueError("WHO assignment does not map to two precursor cysteines")
     return positions
@@ -101,20 +135,27 @@ def _reference(registry: Path) -> str:
     return seq
 
 
-def _verify_unisave(original: bytes, precursor: str) -> None:
+def _verify_unisave(original: bytes, precursor: str) -> tuple[int, list[tuple[int, int]]]:
     text = original.decode("utf-8")
     checks = (
         r"^ID   MA2B1_HUMAN\s+Reviewed;\s+1011 AA\.$",
         r"^AC   O00754;", r"^OX   NCBI_TaxID=9606;",
         r"^DT   [^\n]+sequence version 3\.$", r"^DT   [^\n]+entry version 235\.$",
-        r'^FT   SIGNAL +1\.\.49\nFT +/evidence="ECO:0000269\|PubMed:19722277"$',
-        r'^FT   DISULFID +268\.\.273\nFT +/evidence="ECO:0000250\|UniProtKB:Q29451"$',
     )
     if any(re.search(pattern, text, re.MULTILINE) is None for pattern in checks):
         raise ValueError("archived O00754 identity, signal or bovine-similarity evidence mismatch")
     sequence = re.search(r"^SQ   SEQUENCE +1011 AA;[^\n]*\n([A-Z\s]+)^//\s*\Z", text, re.MULTILINE)
     if sequence is None or "".join(sequence[1].split()) != precursor:
         raise ValueError("archived sequence differs from the release-pinned O00754 precursor")
+    signals = re.findall(
+        r'^FT   SIGNAL +1\.\.(\d+)\nFT +/evidence="ECO:0000269\|PubMed:19722277"$', text, re.MULTILINE,
+    )
+    if len(signals) != 1:
+        raise ValueError("missing or ambiguous human UniSave signal-peptide assignment")
+    transferred = re.findall(
+        r'^FT   DISULFID +(\d+)\.\.(\d+)\nFT +/evidence="ECO:0000250\|UniProtKB:Q29451"$', text, re.MULTILINE,
+    )
+    return int(signals[0]), [(int(start), int(end)) for start, end in transferred]
 
 
 def build_candidate(
@@ -122,16 +163,19 @@ def build_candidate(
     registry: Path = REGISTRY, trait_record: Path = ROOT / TRAIT_PATH,
 ) -> dict:
     who = _pinned_bytes(who_pdf, WHO_SHA256)
-    _pinned_bytes(ema_pdf, EMA_SHA256)
+    ema = _pinned_bytes(ema_pdf, EMA_SHA256)
     entry = _pinned_bytes(uniprot_entry, UNISAVE_SHA256)
     precursor = _reference(registry)
-    _verify_unisave(entry, precursor)
-    positions = project_who(_who_page(who), precursor)
-    return project_candidate(precursor, positions, trait_record=trait_record)
+    verify_ema(_pdf_page(ema, 1), _pdf_page(ema, 14))
+    signal_end, transferred_bonds = _verify_unisave(entry, precursor)
+    positions = project_who(_pdf_page(who, 72), precursor, signal_end)
+    if transferred_bonds.count(tuple(positions)) != 1:
+        raise ValueError("WHO projection does not match a unique archived bond transferred from bovine Q29451")
+    return project_candidate(precursor, positions, trait_record=trait_record, signal_end=signal_end)
 
 
 def project_candidate(
-    precursor: str, positions: list[int], *, trait_record: Path = ROOT / TRAIT_PATH,
+    precursor: str, positions: list[int], *, trait_record: Path = ROOT / TRAIT_PATH, signal_end: int = SIGNAL_END,
 ) -> dict:
     """Render the public case projection from verified identity and endpoints.
 
@@ -141,8 +185,12 @@ def project_candidate(
     """
     if hashlib.sha256(precursor.encode("ascii")).hexdigest() != PRECURSOR_SHA256:
         raise ValueError("case projection requires the exact O00754 precursor")
-    if positions != [268, 273] or any(type(position) is not int for position in positions):
-        raise ValueError("case projection requires precursor cysteines 268 and 273")
+    mature = precursor[signal_end:]
+    if hashlib.sha256(mature.encode("ascii")).hexdigest() != MATURE_SHA256:
+        raise ValueError("case projection requires the exact mature sequence after the signal peptide")
+    if (positions != [signal_end + site for site in MATURE_BRIDGE]
+            or any(type(position) is not int or precursor[position - 1] != "C" for position in positions)):
+        raise ValueError("case projection requires the projected WHO pair of precursor cysteines")
     record_bytes = trait_record.read_bytes()
     try:
         record = yaml.load(record_bytes, Loader=DupCheckYamlLoader)
@@ -162,34 +210,47 @@ def project_candidate(
             "locator": "velmanase alfa, printed pages 163–164, disulfide table on page 164",
             "url": "https://cdn.who.int/media/docs/default-source/international-nonproprietary-names-%28inn%29/rl75.pdf",
             "sha256": WHO_SHA256, "mature_sequence_sha256": MATURE_SHA256,
-            "mature_positions": [219, 224], "precursor_start_1based": 50, "mature_length": 962,
+            "mature_positions": list(MATURE_BRIDGE), "precursor_start_1based": signal_end + 1,
+            "mature_length": len(mature),
         },
         "product_characterisation": {
             "document": "EMA/205473/2018, Lamzede assessment report",
             "locator": "section 2.2.2.2, Characterisation, printed page 14",
             "url": "https://www.ema.europa.eu/en/documents/assessment-report/lamzede-epar-public-assessment-report_en.pdf",
             "sha256": EMA_SHA256, "scope": "aggregate disulfide characterisation by LC-MS/MS",
+            "bridge_count": 4,
         },
         "uniprot_feature": {
             "url": "https://rest.uniprot.org/unisave/O00754?format=txt&versions=235",
             "sha256": UNISAVE_SHA256, "entry_version": 235, "evidence_code": "ECO:0000250",
+            "mapping_method": "UNIPROT_FEATURE", "uniprot_release": "2026_03",
             "by_similarity_to": "UniProtKB:Q29451", "residue_positions": positions,
-            "signal_peptide": {"start": 1, "end": 49, "evidence": "ECO:0000269", "reference": "PMID:19722277"},
+            "signal_peptide": {"start": 1, "end": signal_end, "evidence": "ECO:0000269", "reference": "PMID:19722277"},
         },
     }
-    assertion_sha = grounding._value_digest({"material": material, "sources": sources})
+    projection = {
+        "method": "FULL_MATURE_SEQUENCE_IDENTITY",
+        "source_start": 1, "source_end": len(mature), "source_sequence_sha256": MATURE_SHA256,
+        "source_positions": list(MATURE_BRIDGE),
+        "target_start": signal_end + 1, "target_end": len(precursor), "target_sequence_sha256": PRECURSOR_SHA256,
+        "target_positions": positions,
+    }
+    assertion = {
+        "material": material, "sources": sources, "coordinate_projection": projection,
+        "scope_exclusions": ["endogenous human-tissue bond occupancy", "bond-specific folding or catalytic mechanism",
+                             "disease-variant effects"],
+    }
+    assertion_sha = grounding._value_digest(assertion)
     candidate = {
         "trait_id": TRAIT, "record_path": TRAIT_PATH,
         "record_sha256": hashlib.sha256(record_bytes).hexdigest(),
         "protein_id": PROTEIN, "taxon_id": "NCBITaxon:9606", "uniprot_release": "2026_03",
         "sequence_version": 3, "sequence_sha256": PRECURSOR_SHA256,
         "scope": "LOCALIZED", "coordinate_frame": "UNIPROT_CANONICAL",
-        # UniSave supplies exact canonical coordinates; WHO independently assigns
-        # the bond in the sequence-identical mature recombinant product.
-        "mapping_method": "UNIPROT_FEATURE", "intervals": [], "residue_positions": positions,
-        "evidence_source": "UniProtKB", "source_release": "2026_03",
+        "intervals": [], "residue_positions": positions,
+        "evidence_source": "WHO Recommended INN", "source_release": "List 75 (2016)",
         "source_trait_id": f"WHO-INN:velmanase-alfa-disulfide-219-224:{assertion_sha}",
-        "material": material, "sources": sources,
+        **assertion,
     }
     candidate["candidate_id"] = grounding.derive_candidate_id(candidate)
     candidate["resolution_digest"] = grounding._resolution_digest(candidate)

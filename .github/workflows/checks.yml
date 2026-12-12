@@ -124,6 +124,12 @@ jobs:
       # Reference chemistry is reviewed/pinned data, not a mechanism predictor.
       - run: just check-amino-acid-properties
 
+      - name: Ensure pdftotext is available for document evidence tests
+        run: |
+          if ! command -v pdftotext >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends poppler-utils
+          fi
       - run: just test
 
       # Offline DOM contract; this does not claim real-browser visual inspection.
