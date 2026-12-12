@@ -1,7 +1,10 @@
 """Release a one-record browser index before running the full sharded build."""
 import json
+from pathlib import Path
+import sys
 
-import build_docs_index as build
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import build_docs_index as build  # noqa: E402
 
 
 def test_one_record_native_build_and_content_states(tmp_path, monkeypatch):

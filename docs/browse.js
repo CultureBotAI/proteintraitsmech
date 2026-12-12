@@ -239,6 +239,7 @@ function restoreBrowseControls(hash, initialQuery = "") {
 }
 
 async function route() {
+  announceListCount("");
   const h = window.location.hash;
   const isCatalogue = h === "#diagrams";
   const isRecord = h.startsWith("#record=");
@@ -601,7 +602,13 @@ async function loadContentPage(need, total, isCurrent) {
   }
 }
 
+function announceListCount(message) {
+  const status = document.getElementById("content-results-status");
+  if (status) status.textContent = message;
+}
+
 async function renderList() {
+  announceListCount("");
   document.title = "Browse — ProteinTraitsMech";
   const generation = ++LIST_RENDER_GENERATION;
   const hash = window.location.hash;
@@ -664,8 +671,7 @@ async function renderList() {
         <button ${PAGE >= pages - 1 ? "disabled" : ""} onclick="_go(1)">Next ›</button>
       </div>
     </div>`;
-  const status = document.getElementById("content-results-status");
-  if (status) status.textContent = total.toLocaleString() + " matching records. Page " + (PAGE + 1) + " of " + pages + ".";
+  announceListCount(total.toLocaleString() + " matching records. Page " + (PAGE + 1) + " of " + pages + ".");
 
   if (total === 0) {
     results.innerHTML = header + `<div class="empty">No records match. Clear filters or the search box.</div>`;
