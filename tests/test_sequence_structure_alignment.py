@@ -130,6 +130,27 @@ def test_unusable_length_withholds_only_affected_example(sequence_fields, reason
     assert "skipped" in diagnostic and reason in diagnostic
 
 
+@pytest.mark.parametrize("sequence", ["MA C", " \t", "MAC\n", "MA-C", "MA1C", "MaC", "MÅC"])
+def test_invalid_inline_sequence_skips_features_and_pattern_hits(sequence, capsys):
+    """#1547: even a matching declared length cannot make separators into residues."""
+    end = len(sequence)
+    record = stored_record([(end, end)], sequence=sequence, sequence_length=end)
+    record["sequence_pattern"] = "M."
+    record["canonical_examples"].extend(stored_record([(8, 8)], sequence_length=8)["canonical_examples"])
+    assert align.located_residues(record) == {"UniProtKB:P00001": {8}}
+    diagnostic = capsys.readouterr().err
+    assert "test:motif UniProtKB:P00001" in diagnostic and "invalid inline sequence" in diagnostic
+
+
+def test_stored_inline_alphabet_matches_schema_and_accepts_extended_residues():
+    schema = Path(__file__).resolve().parents[1] / "src/proteintraitsmech/schema/proteintraitsmech.yaml"
+    example = yaml.safe_load(schema.read_text())["classes"]["CanonicalExample"]
+    assert align._STORED_SEQUENCE_RE.pattern == example["attributes"]["sequence"]["pattern"]
+    sequence = "ACDEFGHIKLMNPQRSTVWYUOBZJX*"
+    record = stored_record([(1, len(sequence))], sequence=sequence)
+    assert align.located_residues(record) == {"UniProtKB:P00001": set(range(1, len(sequence) + 1))}
+
+
 def test_invalid_bond_drops_both_ends_and_preserves_independent_pattern_hit(capsys):
     record = stored_record([(1, 5), (2, 7)], sequence="CAADCA")
     record["sequence_pattern"] = "D."
@@ -141,6 +162,7 @@ def test_invalid_bond_drops_both_ends_and_preserves_independent_pattern_hit(caps
 
 @pytest.mark.parametrize(("fields", "end", "reason"), [
     ({"sequence": "MACDEF"}, 7, "exceeds sequence length 6"),
+    ({"sequence": "MACD F", "sequence_length": 6}, 6, "invalid inline sequence"),
     ({}, 6, "no sequence or sequence_length"),
     ({"sequence": "MACDEF", "sequence_length": 8}, 6, "disagrees"),
 ])

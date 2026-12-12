@@ -313,6 +313,10 @@ def _covered_positions(coordinates: dict) -> list[int] | range:
     return range(coordinates["start"], coordinates["end"] + 1)
 
 
+# CanonicalExample.sequence in the LinkML schema. Stripping separators would shift coordinates.
+_STORED_SEQUENCE_RE = re.compile(r"^[ACDEFGHIKLMNPQRSTVWYUOBZJX*]+$")
+
+
 def _stored_sequence_length(seq, declared) -> int:
     """Require a usable upper bound from the example carrying the feature."""
     if seq is not None and not isinstance(seq, str):
@@ -320,6 +324,8 @@ def _stored_sequence_length(seq, declared) -> int:
     if declared is not None and (type(declared) is not int or declared < 1):
         raise ValueError(f"invalid sequence_length {declared!r}")
     if seq:
+        if _STORED_SEQUENCE_RE.fullmatch(seq) is None:
+            raise ValueError("invalid inline sequence: character outside the protein alphabet")
         length = len(seq)
         if declared is not None and length != declared:
             raise ValueError(f"inline sequence length {length} disagrees with sequence_length {declared}")
