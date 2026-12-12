@@ -19,15 +19,21 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import re
 import sys
+import tempfile
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from contextlib import ExitStack
 from pathlib import Path
 
-from record_io import insert_before_license
+from record_io import (
+    RecordChangedError, decode_record_snapshot, insert_before_license, ncbifam_writer_lock,
+    validate_record_candidate,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAITS = REPO_ROOT / "data" / "traits"
@@ -164,6 +170,30 @@ def evidence_block(pmids: list[str], pmid2doi: dict[str, str], source: str) -> s
     return "\n".join(lines) + "\n"
 
 
+def write_checked_citations(path: Path, target: Path, identity: os.stat_result,
+                           original: bytes, text: str) -> None:
+    """Validate first, then update the same writable record that supplied the preimage."""
+    payload = text.encode("utf-8")
+    with tempfile.NamedTemporaryFile(suffix=".tmp") as candidate:
+        candidate.write(payload)
+        candidate.flush()
+        validate_record_candidate(path, Path(candidate.name))
+    with ExitStack() as locks:
+        for directory in sorted({path.parent.resolve(), target.parent}):
+            locks.enter_context(ncbifam_writer_lock(directory))
+        if path.resolve() != target:
+            raise RecordChangedError(f"Record changed after preflight: {path}")
+        # Opening without truncation enforces the file's write permission and
+        # keeps aliases (including hard links) attached to the edited inode.
+        with path.open("r+b") as destination:
+            if (not os.path.samestat(identity, os.fstat(destination.fileno()))
+                    or destination.read() != original):
+                raise RecordChangedError(f"Record changed after preflight: {path}")
+            destination.seek(0)
+            destination.write(payload)
+            destination.truncate()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
@@ -188,7 +218,14 @@ def main() -> int:
         for sub in SOURCES[s][0]:
             base = TRAITS / sub
             for path in base.rglob("*.yaml") if base.exists() else []:
-                text = path.read_text(encoding="utf-8", errors="replace")
+                if s == "ncbifam":
+                    target = path.resolve(strict=True)
+                    with target.open("rb") as source:
+                        identity = os.fstat(source.fileno())
+                        original = source.read()
+                    text = decode_record_snapshot(original, errors="replace")
+                else:
+                    text = path.read_text(encoding="utf-8", errors="replace")
                 if re.search(r"^evidence:", text, re.M):
                     continue
                 m = ID_RE.search(text)
@@ -203,7 +240,10 @@ def main() -> int:
                 touched += 1
                 added += len(pmids)
                 if args.apply:
-                    path.write_text(new, encoding="utf-8")
+                    if s == "ncbifam":
+                        write_checked_citations(path, target, identity, original, new)
+                    else:
+                        path.write_text(new, encoding="utf-8")
         totals[s] = (touched, added)
 
     verb = "wrote" if args.apply else "would write"

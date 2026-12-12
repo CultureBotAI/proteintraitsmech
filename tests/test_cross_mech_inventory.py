@@ -10,6 +10,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build_cross_mech_inventory as inventory  # noqa: E402
+import grounding_registry_layout as layout  # noqa: E402
 
 
 @pytest.fixture
@@ -196,7 +197,8 @@ def test_search_without_ripgrep_reports_unreadable_record(tmp_path, monkeypatch)
         inventory.matching_records(tmp_path, {"UniProtKB:P12345"})
 
 
-def test_inventory_keeps_targets_and_legacy_separate(tmp_path, monkeypatch, reference):
+@pytest.fixture
+def inventory_inputs(tmp_path, monkeypatch, reference):
     snapshot = tmp_path / "snapshot"
     snapshot.mkdir()
     (snapshot / "manifest.json").write_text("{}")
@@ -207,7 +209,6 @@ def test_inventory_keeps_targets_and_legacy_separate(tmp_path, monkeypatch, refe
     record = {"identifier": "GO:0000001", "label": "Test trait", "trait_axis": "FUNCTION",
               "canonical_examples": [{"protein_id": reference["protein_id"]}]}
     (traits / "example.yaml").write_text(yaml.safe_dump(record))
-    before = (traits / "example.yaml").read_bytes()
     mentions = [{"protein_id": protein, "mech": "a", "record_path": "data/one.yaml",
                  "pointer": "/target", "text_span": None, "role": "TARGET",
                  "relation": "target", "annotations": []}
@@ -217,6 +218,12 @@ def test_inventory_keeps_targets_and_legacy_separate(tmp_path, monkeypatch, refe
     monkeypatch.setattr(inventory.cm, "load_snapshot", lambda path: (mentions, manifest))
     monkeypatch.setattr(inventory.cm, "audit", lambda *a, **k: {
         "pairs": [], "summary": {"pairs_by_status": {}}})
+    return snapshot, traits, registry
+
+
+def test_inventory_keeps_targets_and_legacy_separate(inventory_inputs):
+    snapshot, traits, registry = inventory_inputs
+    before = (traits / "example.yaml").read_bytes()
     result = inventory.build(snapshot, traits, registry, None)
     assert json.loads(result["coverage.json"])["schema_version"] == 2
     rows = [json.loads(line) for line in result["protein_inventory.jsonl"].splitlines()]
@@ -228,6 +235,87 @@ def test_inventory_keeps_targets_and_legacy_separate(tmp_path, monkeypatch, refe
     assert "/blob/" + "a" * 40 + "/" in rows[0]["sibling_mentions"][0]["url"]
     assert (traits / "example.yaml").read_bytes() == before
     assert inventory.build(snapshot, traits, registry, None) == result
+
+
+def test_record_pin_matches_bytes_used_for_the_example(inventory_inputs, monkeypatch):
+    snapshot, traits, registry = inventory_inputs
+    path = traits / "example.yaml"
+    original = path.read_bytes()
+    load_yaml = inventory.yaml.load
+
+    def replace_after_read(stream, **kwargs):
+        value = load_yaml(stream, **kwargs)
+        if isinstance(value, dict) and value.get("identifier") == "GO:0000001":
+            path.write_bytes(original.replace(b"Test trait", b"Changed trait"))
+        return value
+
+    monkeypatch.setattr(inventory.yaml, "load", replace_after_read)
+    outputs = inventory.build(snapshot, traits, registry, None)
+    example = json.loads(outputs["protein_inventory.jsonl"].splitlines()[0])["ptm_examples"][0]
+    pins = json.loads(outputs["coverage.json"])["record_sha256"]
+    assert path.read_bytes() != original
+    assert example["label"] == "Test trait"
+    assert pins[example["record_path"]] == hashlib.sha256(original).hexdigest()
+
+
+def test_publish_excludes_competing_record_writers_until_all_outputs_are_installed(
+        inventory_inputs, tmp_path, monkeypatch):
+    import fcntl
+    import os
+
+    snapshot, traits, registry = inventory_inputs
+    source_grounding = traits.parent / "grounding"
+    source_grounding.mkdir()
+    out = tmp_path / "other-project" / "data" / "cross_mech"
+    output_grounding = out.parent / "grounding"
+    output_grounding.mkdir(parents=True)
+    out.mkdir()
+    output_alias = tmp_path / "published-projection"
+    output_alias.symlink_to(out, target_is_directory=True)
+    directory = traits / "function/protein_family/ncbifam"
+    directory.mkdir(parents=True)
+    record = (traits / "example.yaml").rename(directory / "example.yaml")
+    args = ["--snapshot", str(snapshot), "--traits", str(traits), "--registry", str(registry),
+            "--out", str(output_alias), "--apply"]
+    for grounding in (source_grounding, output_grounding):
+        with layout.registry_lock(grounding):
+            with pytest.raises(layout.RegistryLayoutError, match="another writer"):
+                inventory.main(args)
+            assert list(out.iterdir()) == []
+    record.write_bytes(record.read_bytes().replace(b"Test trait", b"Updated trait"))
+
+    def assert_writers_excluded():
+        for grounding in (source_grounding, output_grounding):
+            with pytest.raises(layout.RegistryLayoutError, match="another writer"):
+                with layout.registry_lock(grounding):
+                    pass
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(descriptor)
+
+    match_records = inventory.matching_records
+    atomic_write = inventory.cm._atomic_write
+
+    def match_while_locked(*args):
+        assert_writers_excluded()
+        return match_records(*args)
+
+    def write_while_locked(path, text):
+        assert_writers_excluded()
+        atomic_write(path, text)
+
+    monkeypatch.setattr(inventory, "matching_records", match_while_locked)
+    monkeypatch.setattr(inventory.cm, "_atomic_write", write_while_locked)
+    assert inventory.main(args) == 0
+    assert {p.name for p in out.iterdir()} == set(inventory.OUTPUTS)
+    row = json.loads((out / "protein_inventory.jsonl").read_text().splitlines()[0])
+    example = row["ptm_examples"][0]
+    assert example["label"] == "Updated trait"
+    pins = json.loads((out / "coverage.json").read_text())["record_sha256"]
+    assert pins[example["record_path"]] == hashlib.sha256(record.read_bytes()).hexdigest()
 
 
 def test_current_inactive_resolution_does_not_substitute_a_sequence(reference):

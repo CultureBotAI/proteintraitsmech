@@ -1,6 +1,8 @@
 """Replay the Dec 5, 2026 disulfide correction for the DisMech integration PR.
 
-Inputs are the two tracked cross-Mech files from 8ba82ad0647. Outputs are
+Inputs are the two tracked cross-Mech files from 8ba82ad0647 or 4aa3be57dd9.
+The later manifest includes the historical TIGRFAMs attribution corrections.
+Outputs are
 protein_sequences.jsonl and coverage.json in a separate staging directory.
 Run with --canary to project only O00754, inspect it, then repeat without that
 flag to produce the full snapshot. Both runs read the same pinned originals.
@@ -15,13 +17,16 @@ from pathlib import Path
 SEQUENCES = "protein_sequences.jsonl"
 COVERAGE = "coverage.json"
 SEQUENCES_SHA = "2be14ffe471e41090604ce2f056a16de319b474af5b5771286c5ee2a70035011"
-COVERAGE_SHA = "6e71ba6aac95acf99f2271c4bcb5c5052feb2cf31b5e6ee09335ab42c1369c31"
+COVERAGE_DIGESTS = (
+    "6e71ba6aac95acf99f2271c4bcb5c5052feb2cf31b5e6ee09335ab42c1369c31",
+    "7729eef741b63b715f1c60fef22292a3582d5ee9f231cf8499f0a707fc201ab3",
+)
 CANARY = "UniProtKB:O00754"
 
 
-def pinned_bytes(path: Path, expected_sha: str) -> bytes:
+def pinned_bytes(path: Path, *expected_digests: str) -> bytes:
     data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != expected_sha:
+    if hashlib.sha256(data).hexdigest() not in expected_digests:
         raise ValueError(f"{path} differs from the retained snapshot")
     return data
 
@@ -65,7 +70,7 @@ def main() -> None:
     if args.source_dir.resolve() == args.output_dir.resolve():
         parser.error("choose a separate staging directory")
     original = pinned_bytes(args.source_dir / SEQUENCES, SEQUENCES_SHA)
-    coverage = json.loads(pinned_bytes(args.source_dir / COVERAGE, COVERAGE_SHA))
+    coverage = json.loads(pinned_bytes(args.source_dir / COVERAGE, *COVERAGE_DIGESTS))
     if coverage["artifact_sha256"][SEQUENCES] != SEQUENCES_SHA:
         raise ValueError("coverage does not attest the starting sequence export")
 

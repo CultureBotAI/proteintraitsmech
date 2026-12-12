@@ -265,6 +265,8 @@ class SiftsResidue:
     uniprot_position: int | None
     uniprot_amino_acid: str | None
     ambiguous: bool = False
+    not_observed: bool = False
+    pdbe_residue_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -277,6 +279,7 @@ class SiftsEntry:
     rights: str
     rights_url: str
     residues: tuple[SiftsResidue, ...]
+    pdb_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -995,15 +998,11 @@ def iter_ecod_occurrences(
             )
 
 
-def _open_xml(path: Path, *, allow_plain_xml: bool) -> bytes:
-    try:
-        raw = path.read_bytes()
-    except (OSError, gzip.BadGzipFile) as exc:
-        raise EcodSiftsError(f"cannot read SIFTS XML {path}: {exc}") from exc
+def _xml_bytes(raw: bytes, path: Path, *, allow_plain_xml: bool) -> bytes:
     if path.name.endswith(".xml.gz"):
         try:
             return gzip.decompress(raw)
-        except (OSError, gzip.BadGzipFile) as exc:
+        except (OSError, EOFError) as exc:
             raise EcodSiftsError(f"invalid gzip SIFTS XML {path}: {exc}") from exc
     if allow_plain_xml and path.name.endswith(".xml"):
         return raw
@@ -1025,15 +1024,27 @@ def _normalise_uniprot_release(value: str) -> str:
     return f"{match.group(1)}_{match.group(2)}"
 
 
-def load_sifts_xml(path: Path, *, allow_plain_xml: bool = False) -> SiftsEntry:
+def load_sifts_xml(
+    path: Path, *, allow_plain_xml: bool = False, expected_sha256: str | None = None,
+) -> SiftsEntry:
     """Load an exact residue-level mapping, requiring production gzip by default."""
     try:
         raw_file = path.read_bytes()
     except OSError as exc:
         raise EcodSiftsError(f"cannot read SIFTS XML {path}: {exc}") from exc
-    xml_bytes = _open_xml(path, allow_plain_xml=allow_plain_xml)
+    raw_sha256 = hashlib.sha256(raw_file).hexdigest()
+    if expected_sha256 is not None and raw_sha256 != expected_sha256:
+        raise EcodSiftsError(f"{path}: SIFTS XML digest mismatch")
+    xml_bytes = _xml_bytes(raw_file, path, allow_plain_xml=allow_plain_xml)
+    return parse_sifts_xml(xml_bytes, path=path, raw_sha256=raw_sha256)
+
+
+def parse_sifts_xml(
+    xml_bytes: bytes, *, path: Path, raw_sha256: str, parser: ET.XMLParser | None = None,
+) -> SiftsEntry:
+    """Parse expanded SIFTS XML with the identity of its original source file."""
     try:
-        root = ET.fromstring(xml_bytes)
+        root = ET.fromstring(xml_bytes, parser=parser)
     except ET.ParseError as exc:
         raise EcodSiftsError(f"invalid SIFTS XML {path}: {exc}") from exc
     if root.tag != f"{NAMESPACE}entry":
@@ -1053,6 +1064,11 @@ def load_sifts_xml(path: Path, *, allow_plain_xml: bool = False) -> SiftsEntry:
         raise EcodSiftsError(
             f"{path}: expected one SIFTS UniProt release, found {sorted(uniprot_versions)}"
         )
+    pdb_versions = {
+        node.attrib["dbVersion"]
+        for node in root.findall(f"{NAMESPACE}listDB/{NAMESPACE}db")
+        if node.get("dbSource") == "PDB" and node.get("dbVersion")
+    }
     rights_node = root.find(f".//{DC_NAMESPACE}rights")
     rights = _normal_space(rights_node.text if rights_node is not None else None)
     rights_url = (
@@ -1070,6 +1086,11 @@ def load_sifts_xml(path: Path, *, allow_plain_xml: bool = False) -> SiftsEntry:
         if not pdbe_position_text.isdigit():
             raise EcodSiftsError(f"{path}: invalid PDBe sequence position {pdbe_position_text!r}")
         pdbe_position = int(pdbe_position_text)
+        not_observed = any(
+            note.get("dbSource") == "PDBe" and note.get("property") == "Annotation"
+            and _normal_space(note.text) == "Not_Observed"
+            for note in residue.findall(f"{NAMESPACE}residueDetail")
+        )
         pdb_refs = [
             ref for ref in residue.findall(f"{NAMESPACE}crossRefDb") if ref.get("dbSource") == "PDB"
         ]
@@ -1115,6 +1136,8 @@ def load_sifts_xml(path: Path, *, allow_plain_xml: bool = False) -> SiftsEntry:
                         accession or None,
                         position,
                         uniprot_aa or None,
+                        not_observed=not_observed,
+                        pdbe_residue_name=residue.get("dbResName"),
                     )
                 )
             else:
@@ -1128,6 +1151,8 @@ def load_sifts_xml(path: Path, *, allow_plain_xml: bool = False) -> SiftsEntry:
                         None,
                         None,
                         bool(mappings),
+                        not_observed=not_observed,
+                        pdbe_residue_name=residue.get("dbResName"),
                     )
                 )
     uniprot_version = next(iter(uniprot_versions))
@@ -1136,10 +1161,11 @@ def load_sifts_xml(path: Path, *, allow_plain_xml: bool = False) -> SiftsEntry:
         entry_date=entry_date,
         uniprot_release=_normalise_uniprot_release(uniprot_version),
         uniprot_version=uniprot_version,
-        xml_sha256=hashlib.sha256(raw_file).hexdigest(),
+        xml_sha256=raw_sha256,
         rights=rights,
         rights_url=rights_url,
         residues=tuple(residues),
+        pdb_version=next(iter(pdb_versions)) if len(pdb_versions) == 1 else None,
     )
 
 

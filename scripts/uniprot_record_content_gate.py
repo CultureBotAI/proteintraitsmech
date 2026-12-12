@@ -702,9 +702,8 @@ class RecordContentGate:
                 self.interpro_entries,
                 self.pfam_integrations,
                 self.interpro_binding,
-            ) = _load_interpro(
-                config.interpro_xml,
-                config.interpro_xml_sha256,
+            ) = self._read_interpro(
+                config,
                 wanted_iprs,
                 wanted_hamap,
                 wanted_pfam,
@@ -719,7 +718,22 @@ class RecordContentGate:
         self.panther_entries: dict[str, PantherEntry] = {}
         self.panther_binding: dict[str, Any] | None = None
         if wanted_panther:
-            self.panther_entries, self.panther_binding = _load_panther(config, wanted_panther)
+            self.panther_entries, self.panther_binding = self._read_panther(config, wanted_panther)
+
+    @staticmethod
+    def _read_interpro(config, wanted_iprs, wanted_hamap, wanted_pfam, wanted_panther):
+        return _load_interpro(
+            config.interpro_xml,
+            config.interpro_xml_sha256,
+            wanted_iprs,
+            wanted_hamap,
+            wanted_pfam,
+            wanted_panther,
+        )
+
+    @staticmethod
+    def _read_panther(config, wanted):
+        return _load_panther(config, wanted)
 
     def _interpro_bindings(self, entry: InterProEntry) -> tuple[dict[str, Any], ...]:
         assert self.interpro_binding is not None

@@ -16,6 +16,8 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 import run_sfld_hmmsearch as runner  # noqa: E402
 import validate_sfld_hmmsearch_receipt as receipt  # noqa: E402
+from adhoc import project_sequence_registry as projection_tool  # noqa: E402
+from test_validate_sfld_hmmsearch_receipt import MAIN_QUERY_BLOCKS  # noqa: E402
 
 
 def _sha(raw: bytes) -> str:
@@ -105,11 +107,7 @@ DOMTBL_ROW = (
     "UniProtKB:P12345 - 6 Model_SFLDF00001 SFLDF00001 4 "
     "1e-10 10.5 0.0 1 1 1e-10 1e-10 9.3 0.0 1 4 1 6 1 6 0.99 -"
 )
-DOMTBLOUT_PREFIX = (
-    "# target name accession tlen query name accession qlen full-Evalue score bias\n"
-    "# Program:         hmmsearch\n"
-    "# Version:         3.4 (Aug 2023)\n"
-)
+DOMTBLOUT_PREFIX = "# target name accession tlen query name accession qlen full-Evalue score bias\n"
 
 
 def _registry_row() -> dict[str, Any]:
@@ -164,7 +162,18 @@ if BEHAVIOR == "no_selected_hit":
 alignment_path.write_text(ALIGNMENT, encoding="ascii")
 if BEHAVIOR == "replace_domtbl_inode":
     domtblout_path.unlink()
-domtblout_path.write_text(DOMTBL_PREFIX + row + "\\n", encoding="ascii")
+seed = args[args.index("--seed") + 1]
+cpu = args[args.index("--cpu") + 1]
+target_format = args[args.index("--tformat") + 1]
+domtblout_path.write_text(
+    DOMTBL_PREFIX + row + "\\n#\\n# Program:         hmmsearch\\n# Version:         3.4 (Aug 2023)\\n"
+    + "# Pipeline mode:   SEARCH\\n"
+    + f"# Query file:      {{hmm_path}}\\n# Target file:     {{fasta_path}}\\n"
+    + f"# Option settings: {{sys.argv[0]}} -A {{alignment_path}} --domtblout {{domtblout_path}}"
+    + f" --cut_ga --seed {{seed}} --tformat {{target_format}} --cpu {{cpu}} {{hmm_path}} {{fasta_path}} \\n"
+    + f"# Current dir:     {{pathlib.Path.cwd()}}\\n# Date:            Tue Aug 25 12:34:56 2026\\n# [ok]\\n",
+    encoding="ascii",
+)
 if BEHAVIOR == "mutate_copied_hmm":
     hmm_path.write_text("mutated by controlled process\\n", encoding="ascii")
 sys.stdout.write(
@@ -174,10 +183,9 @@ sys.stdout.write(
     + f"# MSA of all hits saved to file:   {{alignment_path}}\\n"
     + f"# per-dom hits tabular output:     {{domtblout_path}}\\n"
     + "# model-specific thresholding:     GA cutoffs\\n"
-    + "# random number seed set to:       42\\n"
     + "# targ <seqfile> format asserted:  fasta\\n"
     + "# number of worker threads:        0\\n"
-    + "Query: Model_SFLDF00001 [M=4]\\n//\\n"
+    + {MAIN_QUERY_BLOCKS!r}
 )
 """
     path.write_text(program, encoding="utf-8")
@@ -486,6 +494,86 @@ def test_cli_requires_saved_plan_for_apply_before_any_output(tmp_path, monkeypat
     assert not output_dir.exists()
 
 
+@pytest.mark.parametrize(
+    ("field", "value"), [("uniprot_release", "2026_04"), ("sequence_version", 3)]
+)
+def test_pinned_eno1_projection_rejects_sequence_identical_registry_changes(tmp_path, field, value):
+    registry = tmp_path / "registry.jsonl"
+    source = REPO / "data/grounding/protein_registry.jsonl"
+    row = next(
+        json.loads(line)
+        for line in source.read_bytes().splitlines()
+        if b'"protein_id":"UniProtKB:P06733"' in line
+    )
+    original = (receipt.canonical_json(row) + "\n").encode("ascii")
+    pin = "28220d4af651973b091f7116224622d3468ad425c63b442b50f40acb2b30ef15"
+    registry.write_bytes(original)
+    projection_tool.project_registry(
+        registry, row["protein_id"], tmp_path / "ok", expected_row_sha256=pin
+    )
+    row[field] = value
+    registry.write_text(receipt.canonical_json(row) + "\n")
+    with pytest.raises(ValueError, match="expected SHA-256"):
+        projection_tool.project_registry(
+            registry, row["protein_id"], tmp_path / "changed", expected_row_sha256=pin
+        )
+    assert not (tmp_path / "changed").exists()
+
+
+def test_project_one_exact_isoform_from_mixed_release_registry(tmp_path, capsys):
+    canonical = _registry_row()
+    isoform_id = canonical["protein_id"] + "-2"
+    isoform = {**canonical, "protein_id": isoform_id, "isoform": 2, "uniprot_release": "2026_03"}
+    raw = (receipt.canonical_json(isoform) + "\n").encode()
+    parent = (receipt.canonical_json(canonical) + "\n").encode() + raw
+    registry = tmp_path / "registry.jsonl"
+    registry.write_bytes(parent)
+    cohort = tmp_path / "cohort"
+    argv = ["--protein-id", isoform_id, "--registry", str(registry), "--output-dir", str(cohort)]
+    assert projection_tool.main(argv) == 0
+    manifest = json.loads((cohort / "projection.json").read_bytes())
+    assert json.loads(capsys.readouterr().out) == manifest
+    assert manifest == {
+        "schema_version": 1,
+        "parent_registry_sha256": _sha(parent),
+        "parent_registry_rows": 2,
+        "parent_line_number": 2,
+        "projected_registry_sha256": _sha(raw),
+        "protein_id": isoform_id,
+        "sequence_sha256": isoform["sequence_sha256"],
+        "uniprot_release": "2026_03",
+    }
+    assert (cohort / "protein_registry.jsonl").read_bytes() == raw
+    with pytest.raises(FileExistsError):
+        projection_tool.project_registry(registry, canonical["protein_id"], cohort)
+    assert (cohort / "protein_registry.jsonl").read_bytes() == raw
+
+
+@pytest.mark.parametrize(
+    "problem", ["duplicate", "missing", "bad_checksum", "duplicate_key", "no_lf"]
+)
+def test_registry_projection_rejects_bad_inputs_before_publishing(tmp_path, problem):
+    row = _registry_row()
+    target = row["protein_id"]
+    if problem == "missing":
+        target += "-2"
+    elif problem == "bad_checksum":
+        row["sequence_sha256"] = "f" * 64
+    raw = receipt.canonical_json(row).encode() + b"\n"
+    if problem == "duplicate":
+        raw += raw
+    elif problem == "duplicate_key":
+        raw = b'{"protein_id":"UniProtKB:P99999",' + raw[1:]
+    elif problem == "no_lf":
+        raw = raw[:-1]
+    registry = tmp_path / "registry.jsonl"
+    registry.write_bytes(raw)
+    cohort = tmp_path / "cohort"
+    with pytest.raises(ValueError):
+        projection_tool.project_registry(registry, target, cohort)
+    assert not cohort.exists()
+
+
 def test_current_production_sources_support_exact_dry_plan_without_hmmer_execution(
     tmp_path,
     capsys,
@@ -499,15 +587,17 @@ def test_current_production_sources_support_exact_dry_plan_without_hmmer_executi
     if not all(path.is_file() for path in production.values()):
         pytest.skip("production SFLD/registry source artifacts are not installed")
     executable = _fake_executable(tmp_path / "synthetic-hmmsearch")
-    first_registry_row = json.loads(
-        production["registry"].read_text(encoding="ascii").splitlines()[0]
-    )
+    protein_id = "UniProtKB:P06733"
+    cohort = tmp_path / "cohort"
+    projection = projection_tool.project_registry(production["registry"], protein_id, cohort)
+    registry = cohort / "protein_registry.jsonl"
+    expected_fasta = f">{protein_id}\n{json.loads(registry.read_bytes())['sequence']}\n"
     paths = runner.SourcePaths(
         executable=executable,
         hmm=production["hmm"],
         hierarchy=production["hierarchy"],
         sites=production["sites"],
-        registry=production["registry"],
+        registry=registry,
         runner=REPO / "scripts/run_sfld_hmmsearch.py",
     )
     output_dir = tmp_path / "production-dry-plan"
@@ -515,18 +605,19 @@ def test_current_production_sources_support_exact_dry_plan_without_hmmer_executi
     plan = runner.derive_execution_plan(
         paths=paths,
         output_dir=output_dir,
-        model_accession="SFLDF00001",
-        target_protein_id=first_registry_row["protein_id"],
+        model_accession="SFLDF00002",
+        target_protein_id=protein_id,
         domain_number=1,
         timeout_seconds=30,
         approved_executable_sha256=_sha(executable.read_bytes()),
     )
 
     assert plan["source_binding"]["model_count"] == 299
-    assert plan["target_registry_projection"]["protein_count"] == 126
-    assert plan["target_registry_projection"]["canonical_fasta_sha256"] == (
-        "0aa2b6f9d1ce74ebc132184284475de53f55ccc62d0ecd7498d79d522ef18e9f"
+    assert plan["target_registry_projection"]["protein_count"] == 1
+    assert plan["target_registry_projection"]["canonical_fasta_sha256"] == _sha(
+        expected_fasta.encode()
     )
+    assert plan["inputs"]["registry"]["sha256"] == projection["projected_registry_sha256"]
     assert plan["inputs"]["hmm"]["sha256"] == runner.SFLD_4_HMM_SHA256
     assert not output_dir.exists()
 
@@ -535,10 +626,12 @@ def test_current_production_sources_support_exact_dry_plan_without_hmmer_executi
         str(executable),
         "--output-dir",
         str(output_dir),
+        "--registry",
+        str(registry),
         "--model-accession",
-        "SFLDF00001",
+        "SFLDF00002",
         "--target-protein-id",
-        first_registry_row["protein_id"],
+        protein_id,
         "--timeout-seconds",
         "30",
         "--approved-executable-sha256",

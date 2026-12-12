@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -22,7 +23,9 @@ from urllib.parse import quote
 import yaml
 
 import cross_mech_proteins as cm
+import grounding_registry_layout as layout
 from docs_protein_sequences import ProteinSequenceRegistry
+from record_io import ncbifam_writer_lock
 from residue_coordinates import (
     exact_location, feature_coordinates, frame_feature, is_disulfide, supported_frame_feature_schema,
 )
@@ -308,10 +311,12 @@ def build(snapshot: Path, traits: Path, registry: Path, frame_path: Path | None,
     examples = defaultdict(list)
     record_inputs = {}
     for path in matching_records(traits, set(by_protein)):
-        record = yaml.load(path.read_text(), Loader=cm.Loader)  # noqa: S506
+        raw_record = path.read_bytes()
+        record = yaml.load(raw_record, Loader=cm.Loader)  # noqa: S506
         if not isinstance(record, dict):
             raise cm.CrossMechError(f"{path}: record is not a mapping")
         relative = "data/traits/" + path.relative_to(traits).as_posix()
+        record_hash = hashlib.sha256(raw_record).hexdigest()
         for example in record.get("canonical_examples") or []:
             protein = example.get("protein_id")
             if protein not in by_protein:
@@ -325,7 +330,7 @@ def build(snapshot: Path, traits: Path, registry: Path, frame_path: Path | None,
                 sequences.project(example, trait_id=record["identifier"], record_path=relative)
                 item["trait_occurrences"] = example.get("trait_occurrences") or []
             examples[protein].append(item)
-            record_inputs[relative] = digest(path)
+            record_inputs[relative] = record_hash
     pair_report = cm.audit(mentions, traits_root=traits)
     pairs = defaultdict(list)
     for pair in pair_report["pairs"]:
@@ -469,6 +474,26 @@ def main(argv=None) -> int:
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
+    with ExitStack() as locks:
+        if args.apply:
+            # Repairs and reseeds lock grounding first, then the NCBIfam directories.
+            # A separate output checkout has its own consumers of coverage.json.
+            grounding = {(args.traits.resolve().parent / "grounding").resolve()}
+            for out in {args.out.absolute(), args.out.resolve()}:
+                if out.name == "cross_mech":
+                    grounding.add((out.parent / "grounding").resolve())
+            registry_directory = args.registry.resolve().parent
+            if registry_directory.name == "grounding":
+                grounding.add(registry_directory)
+            for directory in sorted(grounding):
+                locks.enter_context(layout.registry_lock(directory))
+            for directory in sorted(args.traits.glob("*/*/ncbifam")):
+                if directory.is_dir():
+                    locks.enter_context(ncbifam_writer_lock(directory))
+        return run_inventory(args)
+
+
+def run_inventory(args: argparse.Namespace) -> int:
     if args.apply or args.check:
         supplied = {key for key, value in (("residue_frame_sha256", args.residue_frame),
                     ("uniprot_discovery_sha256", args.uniprot_discovery),

@@ -143,6 +143,8 @@ BYPASS = {
 # explicit review gate.  The audit verifies the call structurally and rejects stale or
 # overlapping entries.
 VALIDATED_WRITERS = {
+    "repair_tigrfams_attribution": "corrects historical TIGRFAMs license and credit "
+                                   "after matching the original PGAP source inventory",
     "ground_uniprot_examples": "review-bound UniProt grounding promotion; every applied "
                                "record uses write_validated_record after closed LinkML and "
                                "sequence-dependent semantic validation",
@@ -379,6 +381,17 @@ def writes_trait_records(tree: ast.AST) -> bool:
     return False
 
 
+def calls_validated_route(tree: ast.AST, *, allow_transaction: bool = False) -> bool:
+    names = {"write_validated_record"}
+    if allow_transaction:
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom) and node.module == "ground_uniprot_examples":
+                names.update(alias.asname or alias.name for alias in node.names
+                             if alias.name == "_install_promotion_transaction")
+    return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in names
+               for node in ast.walk(tree))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -407,11 +420,8 @@ def main() -> int:
             continue
         examined += 1
         uses_choke_point = "write_record(" in src
-        uses_validated_write = any(
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "write_validated_record"
-            for node in ast.walk(tree)
+        uses_validated_write = calls_validated_route(
+            tree, allow_transaction=stem == "repair_tigrfams_attribution"
         )
         in_place = writes_trait_records(tree)
         if stem in VALIDATED_WRITERS:

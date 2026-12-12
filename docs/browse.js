@@ -173,9 +173,47 @@ async function boot() {
 /* Routing                                                            */
 /* ------------------------------------------------------------------ */
 
+function setCatalogueView(active) {
+  document.getElementById("nav-browse").ariaCurrent = active ? null : "page";
+  document.getElementById("nav-diagrams").ariaCurrent = active ? "page" : null;
+  // The catalogue has a fixed order and no selected filters. Search and facets
+  // still let the visitor move directly into a filtered corpus view.
+  document.getElementById("sort").disabled = active;
+  document.getElementById("clear-facets").disabled = active;
+}
+
+// The sidebar describes the active list, including while viewing one of its records.
+function restoreBrowseControls(hash, initialQuery = "") {
+  const state = new URLSearchParams(hash.replace(/^#/, ""));
+  const query = state.get("q") || initialQuery;
+  QUERY = query.trim().toLowerCase();
+  document.getElementById("q").value = query;
+  const sort = state.get("sort") || "id";
+  SORT = ["id", "label", "label-desc", "axis", "source"].includes(sort) ? sort : "id";
+  document.getElementById("sort").value = SORT;
+  applyHashFacets(parseHashParams(hash));
+  PAGE = Math.max(0, Number.parseInt(state.get("page"), 10) || 0);
+}
+
 async function route() {
   const h = window.location.hash;
-  if (h.startsWith("#record=")) {
+  const isCatalogue = h === "#diagrams";
+  const isRecord = h.startsWith("#record=");
+  // A copied record URL must not carry an unrelated Home search into a fresh tab.
+  if ((isCatalogue || isRecord) && new URLSearchParams(window.location.search).has("q")) {
+    history.replaceState(history.state, "", browseURL(h));
+  }
+  setCatalogueView(isCatalogue);
+  if (isRecord) {
+    // Browser Back and Forward revisit individual record entries. Save the
+    // originating list on the entry so a later catalogue visit cannot replace it.
+    const savedOrigin = history.state?.resultsHash;
+    if (typeof savedOrigin === "string" && savedOrigin.startsWith("#")) {
+      LAST_RESULTS_HASH = savedOrigin;
+    } else {
+      history.replaceState({...history.state, resultsHash: LAST_RESULTS_HASH}, "");
+    }
+    restoreBrowseControls(LAST_RESULTS_HASH);
     const id = decodeURIComponent(h.slice("#record=".length));
     let rec = ID_INDEX.get(id);
     if (!rec) {
@@ -195,29 +233,29 @@ async function route() {
     return renderNotFound(id);
   }
   LAST_RESULTS_HASH = h || "#";
-  // Facet deep-links (e.g. "#cat=STRUCT_FOLD", "#axis=SEQUENCE&src=PROSITE").
-  // Query, facets and page are restored from the complete results URL.
-  const params = parseHashParams(h);
-  const state = new URLSearchParams(h.replace(/^#/, ""));
-  let query = state.get("q") || "";
-  if (!query && !INITIAL_SEARCH_CONSUMED) {
-    INITIAL_SEARCH_CONSUMED = true;
-    if (window.location && window.location.search) {
-      query = new URLSearchParams(window.location.search).get("q") || "";
-    }
-  } else {
-    INITIAL_SEARCH_CONSUMED = true;
+  const initialQuery = INITIAL_SEARCH_CONSUMED || isCatalogue ? ""
+    : new URLSearchParams(window.location.search).get("q") || "";
+  INITIAL_SEARCH_CONSUMED = true;
+  restoreBrowseControls(LAST_RESULTS_HASH, initialQuery);
+  if (isCatalogue) {
+    document.title = "Catalytic diagrams — ProteinTraitsMech";
+    const links = [...diagramTraits].map(([id, label]) =>
+      `<li><a href="#record=${encodeURIComponent(id)}">${escapeHTML(label)}</a></li>`).join("");
+    document.getElementById("results").innerHTML = `<section class="landing">
+      <h1 id="diagram-list-title" tabindex="-1">Catalytic diagrams</h1><ul>${links}</ul></section>`;
+    document.getElementById("diagram-list-title").focus();
+    return;
   }
-  QUERY = query.trim().toLowerCase();
-  document.getElementById("q").value = query;
-  const sortParam = state.get("sort") || "id";
-  SORT = ["id", "label", "label-desc", "axis", "source"].includes(sortParam) ? sortParam : "id";
-  const sortEl = document.getElementById("sort");
-  if (sortEl) sortEl.value = SORT;
-  applyHashFacets(params);
-  PAGE = Math.max(0, Number.parseInt(state.get("page"), 10) || 0);
   syncResultsHash();
   renderList();
+}
+
+// The fragment owns routed filters; preserve unrelated URL parameters.
+function browseURL(hash) {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("q");
+  url.hash = hash;
+  return url;
 }
 
 // Keep the current history entry aligned with visible filters before any record link
@@ -232,7 +270,13 @@ function syncResultsHash() {
   if (SORT && SORT !== "id") params.set("sort", SORT);
   if (PAGE) params.set("page", String(PAGE));
   LAST_RESULTS_HASH = "#" + params.toString();
-  history.replaceState(null, "", LAST_RESULTS_HASH);
+  const url = browseURL(LAST_RESULTS_HASH);
+  if (window.location.hash === "#diagrams" || window.location.hash.startsWith("#record=")) {
+    history.pushState(null, "", url);
+    setCatalogueView(false);
+  } else {
+    history.replaceState(null, "", url);
+  }
 }
 
 // Parse a facet deep-link hash into per-group value lists. Repeated keys
@@ -405,10 +449,12 @@ function describeFacetCounts(words) {
 function wireInputs() {
   const q = document.getElementById("q");
   let timer;
+  window.addEventListener("hashchange", () => clearTimeout(timer));
   q.addEventListener("input", () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
       QUERY = q.value.trim().toLowerCase();
+      if (!QUERY && window.location.hash === "#diagrams") return;
       FILTERED_CACHE = null;
       PAGE = 0;
       refreshFacetCounts();
@@ -473,6 +519,7 @@ function filterRecords() {
 /* ------------------------------------------------------------------ */
 
 async function renderList() {
+  document.title = "Browse — ProteinTraitsMech";
   const generation = ++LIST_RENDER_GENERATION;
   const hash = window.location.hash;
   const isCurrent = () => generation === LIST_RENDER_GENERATION && window.location.hash === hash;
@@ -564,10 +611,26 @@ window._go = function (delta) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 };
 
+function resultsBreadcrumb() {
+  const label = LAST_RESULTS_HASH === "#diagrams" ? "back to catalytic diagrams" : "back to results";
+  return `<a href="${escapeAttr(LAST_RESULTS_HASH)}">← ${label}</a>`;
+}
+
+// Loading replaces the focused catalogue link. Keep focus on the new result
+// unless the visitor already moved to another control.
+function focusFromDiagramCatalogue(id) {
+  if (LAST_RESULTS_HASH === "#diagrams" && document.activeElement === document.body)
+    document.getElementById(id).focus();
+}
+
 function renderShardLoadFailure(error) {
+  const isRecord = window.location.hash.startsWith("#record=");
+  if (isRecord) document.title = "Record unavailable — ProteinTraitsMech";
   document.getElementById("results").innerHTML =
+    (isRecord ? `<div class="breadcrumb">${resultsBreadcrumb()}</div>` : "") +
     `<div class="empty" role="alert">Records could not be loaded. Please try again. ` +
-    `<button onclick="_retryShardLoad()">Retry</button></div>`;
+    `<button id="retry-shard-load" onclick="_retryShardLoad()">Retry</button></div>`;
+  if (isRecord) focusFromDiagramCatalogue("retry-shard-load");
 }
 
 window._retryShardLoad = function () { route(); };
@@ -604,6 +667,9 @@ async function renderDetail(r) {
        </ul>`
     : "";
   const rawYamlLink = REPO_RAW + (r.path || "");
+  const tigrfamsNotice = /^NCBIfam:TIGR\d+$/.test(r.id)
+    ? `<a href="${REPO_RAW}docs/tigrfams-attribution.md">TIGRFAMs attribution in earlier releases</a>`
+    : "";
   const xrefsHtml = (r.xr || []).length
     ? `<ul class="xref-list">
         ${r.xr.map(x => `<li>${curieLink(x)}</li>`).join("")}
@@ -679,10 +745,8 @@ async function renderDetail(r) {
 
   results.innerHTML = `
     <div class="detail">
-      <div class="breadcrumb">
-        <a href="${escapeAttr(LAST_RESULTS_HASH)}">← back to results</a>
-      </div>
-      <h1>${escapeHTML(r.label)}</h1>
+      <div class="breadcrumb">${resultsBreadcrumb()}</div>
+      <h1 id="record-title" tabindex="-1">${escapeHTML(r.label)}</h1>
       <div class="cid">${escapeHTML(r.id)}</div>
       <p>${sourceEntry(r.id)}</p>
       ${!r._dl ? '<p role="alert">Record details could not be loaded. Evidence, examples and other supplemental fields are unavailable. <button onclick="_retrySupplement()">Retry details</button></p>' : ""}
@@ -699,6 +763,8 @@ async function renderDetail(r) {
         ${row("Axis", `<dd>${escapeHTML(r.axis || "")}</dd>`, true)}
         ${row("Category", `<dd>${escapeHTML(r.cat  || "")}</dd>`, true)}
         ${row("Source", `<dd>${escapeHTML(r.src   || "")}</dd>`, true)}
+        ${r.license ? row("Source license", `<dd>${escapeHTML(r.license)}</dd>`, true) : ""}
+        ${r.source_attribution ? row("Source attribution", `<dd>${escapeHTML(r.source_attribution)} ${tigrfamsNotice}</dd>`, true) : ""}
         ${row("Status", `<dd>${escapeHTML(r.sta   || "")}</dd>`, true)}
         ${(r.syn || []).length ? row("Synonyms", `<dd>${r.syn.map(escapeHTML).join("; ")}</dd>`, true) : ""}
         ${ssRow}
@@ -726,17 +792,20 @@ async function renderDetail(r) {
         ${eqHtml ? row("Equivalent entries", `<dd>${eqHtml}</dd>`, true) : ""}
         ${relatedHtml ? row("Related traits (semantic)", `<dd>${relatedHtml}</dd>`, true) : ""}
         ${(r.cp || []).length ? row("Chemistry", `<dd id="chem-list">${chemistryHtml(r)}</dd>`, true) : ""}
+        ${r.affinities?.length ? row("Experimental binding affinity",
+          `<dd>${r.affinities.map(affinityHtml).join("")}</dd>`, true) : ""}
         ${(r.chemx || []).length ? row("Chemistry (via mappings)", `<dd>${r.chemx.map(escapeHTML).join(", ")}</dd>`, true) : ""}
         ${(r.ev || []).length ? row(`Evidence (${r.ev.length})`, `<dd>${
           r.ev.map(e => `${curieLink(e[0])}${e[1] ? ` <span class="map-src">${escapeHTML(e[1])}</span>` : ""}`).join("<br>")
         }</dd>`, true) : ""}
         ${row("Detection methods", `<dd id="method-list">${METHODS ? (methodsHtml(r) || "<em>—</em>") : "<em>loading…</em>"}</dd>`, true)}
-        ${(r.cg || []).length ? row("Causal graphs", `<dd><p>Asserted relations and their recorded evidence:</p>${structuredData(r.cg)}</dd>`, true) : ""}
+        ${(r.cg || []).length ? row("Causal graphs", `<dd>${recordCausalGraphs(r)}</dd>`, true) : ""}
         ${(r.history || []).length ? row("Curation history", `<dd>${structuredData(r.history)}</dd>`, true) : ""}
         ${r.path ? row("Repository YAML source", `<dd><a href="${escapeAttr(rawYamlLink)}" target="_blank" rel="noopener"><code>${escapeHTML(r.path)}</code></a></dd>`, true) : ""}
       </dl>
     </div>`;
   document.title = r.label + " — ProteinTraitsMech";
+  focusFromDiagramCatalogue("record-title");
   // Enrich the chemistry row with names/formulae/InChIKeys once the ChEBI
   // sidecar loads (the row already shows linked ChEBI ids + roles).
   if ((r.cp || []).length && !CHEBI) {
@@ -763,6 +832,46 @@ async function renderDetail(r) {
 
 window._retrySupplement = () => route();
 
+function affinityHtml(measurement) {
+  const {metric, relation, value, unit, uncertainty, replicates, method, interpretation,
+         target_protein_id, partner_id, target_material, partner_material,
+         evidence, source_locator, ...context} = measurement;
+  const units = {MOLAR: "M", MILLIMOLAR: "mM", MICROMOLAR: "µM",
+                 NANOMOLAR: "nM", PICOMOLAR: "pM", FEMTOMOLAR: "fM"};
+  const reciprocal = unit.startsWith("PER_");
+  const symbol = units[unit.replace(/^PER_/, "")] + (reciprocal ? "⁻¹" : "");
+  const comparator = {EQUAL: "=", APPROXIMATE: "≈", LT: "<", LE: "≤", GT: ">", GE: "≥"}[relation];
+  let error = "", statistic = "";
+  if (uncertainty?.value != null) {
+    if (/^(SD|SE|SEM|standard deviation|standard error(?: of the mean)?)$/i.test(uncertainty.kind.trim())) {
+      error = ` ± ${uncertainty.value}`;
+      statistic = ` (${uncertainty.kind})`;
+    } else {
+      statistic = ` (${uncertainty.kind} ${uncertainty.value} ${symbol})`;
+    }
+  } else if (uncertainty) {
+    const {kind, lower, upper} = uncertainty;
+    const bounds = lower == null ? `upper ${upper}` :
+      upper == null ? `lower ${lower}` : `${lower}–${upper}`;
+    statistic = ` (${kind} ${bounds} ${symbol})`;
+  }
+  const qualifier = {APPARENT: "Apparent ", INTRINSIC: "Intrinsic "}[interpretation] || "";
+  const result = `${qualifier}${metric} ${comparator} ${value}${error} ${symbol}${statistic}`;
+  const details = {...context};
+  if (uncertainty) details.uncertainty = {...uncertainty, unit: symbol};
+  if (replicates != null) details.replicates = replicates;
+  const reference = /^https?:\/\//i.test(evidence.reference)
+    ? `<a href="${escapeAttr(evidence.reference)}" target="_blank" rel="noopener">${escapeHTML(evidence.reference)}</a>`
+    : curieLink(evidence.reference);
+  return `<details><summary>${escapeHTML(result)} · ${escapeHTML(method)}<br>
+    ${escapeHTML(target_material)} / ${escapeHTML(partner_material)}</summary>
+    <p>${curieLink(target_protein_id)} · ${curieLink(partner_id)}</p>
+    ${structuredData(details)}
+    <p>${reference} · ${escapeHTML(source_locator)}</p>
+    ${evidence.notes ? `<p>${escapeHTML(evidence.notes)}</p>` : ""}
+    ${evidence.snippet ? `<blockquote>${escapeHTML(evidence.snippet)}</blockquote>` : ""}</details>`;
+}
+
 // Render all source fields, including nested edge evidence, without inventing relations.
 function structuredData(value) {
   if (Array.isArray(value)) return `<ol>${value.map(item => `<li>${structuredData(item)}</li>`).join("")}</ol>`;
@@ -770,6 +879,77 @@ function structuredData(value) {
     `<div><dt>${escapeHTML(key.replace(/_/g, " "))}</dt><dd>${structuredData(item)}</dd></div>`).join("")}</dl>`;
   return escapeHTML(value);
 }
+
+// Catalogue records with a reviewed catalytic diagram; all records retain their source fields.
+const diagramTraits = new Map([
+  ["MCSA:613", "deoxyribose-phosphate aldolase"],
+  ["MCSA:578", "ferrochelatase"],
+  ["MCSA:1", "glutamate racemase"],
+  ["MCSA:785", "phosphoglycerate dehydrogenase"],
+  ["MCSA:40", "phosphoglycerate kinase"],
+  ["MCSA:645", "rhamnulose-1-phosphate aldolase"],
+  ["MCSA:324", "triosephosphate isomerase"],
+]);
+
+function recordCausalGraphs(record) {
+  if (!diagramTraits.has(record.id)) return structuredData(record.cg);
+  return record.cg.map((graph, index) =>
+    graph?.graph_id === "catalysis" ? causalGraphFigure(graph, index) : structuredData(graph)).join("");
+}
+
+function causalGraphFigure(graph, index) {
+  const nodes = graph?.nodes;
+  const edges = graph?.edges;
+  const raw = structuredData(graph);
+  if (!Array.isArray(nodes) || !nodes.length || !Array.isArray(edges)) return raw;
+
+  // Use the record's IDs for lookups only. Imported labels and IDs never become SVG IDs.
+  const positions = new Map();
+  let height = 10;
+  for (const node of nodes) {
+    if (typeof node?.node_id !== "string" || !node.node_id || positions.has(node.node_id)) return raw;
+    const label = String(node.label || node.node_id);
+    const lines = label.trim().replace(/\s+/gu, " ").match(/.{1,24}(?:\s|$)|.{1,24}/gu) || [label];
+    const rowHeight = Math.max(38, lines.length * 16 + 12);
+    positions.set(node.node_id, {label, lines, y: height + rowHeight / 2});
+    height += rowHeight;
+  }
+  if (edges.some(edge => !positions.has(edge?.subject) || !positions.has(edge?.object) || !edge.predicate)) return raw;
+
+  const title = escapeHTML(graph.title || graph.graph_id || `Graph ${index + 1}`);
+  const marker = `causal-arrow-${index}`;
+  const nodeX = 212;
+  const labels = [...positions.values()].map(({label, lines, y}) => {
+    const firstLine = y - (lines.length - 1) * 8 + 4;
+    const spans = lines.map((line, i) => `<tspan x="${nodeX - 12}" y="${firstLine + i * 16}">${escapeHTML(line.trim())}</tspan>`).join("");
+    return `<g class="causal-node"><title>${escapeHTML(label)}</title><text text-anchor="end">${spans}</text><circle cx="${nodeX}" cy="${y}" r="5"/></g>`;
+  }).join("");
+
+  // Each relation has its own arc. Separate ports keep self-loops and reverse edges visible.
+  const relations = edges.map((edge, i) => {
+    const source = positions.get(edge.subject);
+    const target = positions.get(edge.object);
+    const description = [source.label, edge.predicate, target.label].map(escapeHTML).join(" → ");
+    const x = nodeX + 4;
+    const reach = 32 + 32 * i;
+    const start = source.y - 4;
+    const end = target.y + 4;
+    const loop = edge.subject === edge.object ? 16 : 0;
+    const path = `M ${x} ${start} C ${x + reach} ${start - loop} ${x + reach} ${end + loop} ${x} ${end}`;
+    const arc = `<g class="causal-edge"><title>${description}</title><path d="${path}" marker-end="url(#${marker})"/><text x="${x + reach * 0.75}" y="${(start + end) / 2 + 4}" text-anchor="middle">${i + 1}</text></g>`;
+    return {arc, description};
+  });
+  const width = nodeX + 30 + relations.length * 24;
+  const svg = `<svg class="causal-diagram" role="img" aria-labelledby="causal-title-${index}" width="${width}" height="${height + 10}">
+    <title id="causal-title-${index}">${title}. ${nodes.length} nodes, ${edges.length} directed relationships.</title>
+    <defs><marker id="${marker}" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 Z"/></marker></defs>
+    ${relations.map(relation => relation.arc).join("")}${labels}</svg>`;
+  const key = relations.length ? `<ol class="causal-key" aria-label="Directed relationships">${relations.map(relation => `<li>${relation.description}</li>`).join("")}</ol>` : "";
+  return `<figure class="causal-figure"><figcaption>${title}</figcaption>
+    <div class="causal-scroll" tabindex="0" role="region" aria-label="Diagram for ${title}">${svg}</div>
+    ${key}<details><summary>Graph data and evidence</summary>${raw}</details></figure>`;
+}
+
 function localTraitLink(id) {
   const known = ID_INDEX.has(id) || (LABELS && Object.prototype.hasOwnProperty.call(LABELS, id));
   return known ? `<a href="#record=${encodeURIComponent(id)}">${escapeHTML(id)}</a>${labelSuffix(id)}` : curieLink(id);
@@ -975,12 +1155,14 @@ async function loadNeighbors(r) {
 }
 
 function renderNotFound(id) {
+  document.title = "Record not found — ProteinTraitsMech";
   document.getElementById("results").innerHTML = `
     <div class="detail">
-      <div class="breadcrumb"><a href="#">← back to results</a></div>
-      <h1>Record not found</h1>
+      <div class="breadcrumb">${resultsBreadcrumb()}</div>
+      <h1 id="record-title" tabindex="-1">Record not found</h1>
       <p><code>${escapeHTML(id)}</code> is not in the current index.</p>
     </div>`;
+  focusFromDiagramCatalogue("record-title");
 }
 
 function row(dt, ddHtml, always) {

@@ -36,8 +36,12 @@ from __future__ import annotations
 import atexit
 import os
 import re
+import stat
 import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+from uuid import uuid4
 
 import yaml
 
@@ -722,8 +726,59 @@ def _strict_validation_errors(path: Path) -> list[dict]:
     return validate_one(path)
 
 
+def validate_record_candidate(path: Path, candidate: Path) -> None:
+    errors = _strict_validation_errors(candidate)
+    if errors:
+        raise RecordValidationError(path, errors)
+
+
+def decode_record_snapshot(data: bytes, *, errors: str = "strict") -> str:
+    """Match UTF-8 read_text's universal newlines while retaining the caller's preimage."""
+    return data.decode("utf-8", errors=errors).replace("\r\n", "\n").replace("\r", "\n")
+
+
+_locked_directories = ContextVar("locked_record_directories", default=frozenset())
+
+
+@contextmanager
+def ncbifam_writer_lock(directory: Path):
+    """Serialize normal NCBIfam writers with multi-record attribution repairs."""
+    if directory.name != "ncbifam":
+        yield
+        return
+    import fcntl
+
+    key = (os.getpid(), directory.resolve())
+    held = _locked_directories.get()
+    if key in held:
+        yield
+        return
+    # Directory inodes stay stable across atomic replacements of their YAMLs.
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        token = _locked_directories.set(held | {key})
+        try:
+            yield
+        finally:
+            _locked_directories.reset(token)
+    finally:
+        os.close(descriptor)
+
+
+class RecordChangedError(RecordError):
+    """The checked bytes changed before the new record could be installed."""
+
+
+def _ncbifam_terms(text: str) -> tuple:
+    record = yaml.load(text, Loader=_Loader)
+    if not isinstance(record, dict):
+        raise RecordError("Expected an NCBIfam trait mapping when checking source terms")
+    return record.get("license"), record.get("source_attribution")
+
+
 def write_validated_record(
-    path, text: str, encoding: str = "utf-8"
+    path, text: str, encoding: str = "utf-8", *, expected_bytes: bytes | None = None,
 ) -> None:
     """Atomically replace one record only after strict closed-schema validation.
 
@@ -742,11 +797,43 @@ def write_validated_record(
     candidate = Path(tmp_name)
     try:
         candidate.write_text(text, encoding=encoding)
-        errors = _strict_validation_errors(candidate)
-        if errors:
-            raise RecordValidationError(path, errors)
-        mode = (path.stat().st_mode & 0o777) if path.exists() else 0o644
-        candidate.chmod(mode)
+        validate_record_candidate(path, candidate)
+        with ncbifam_writer_lock(path.parent):
+            mode = (path.stat().st_mode & 0o777) if path.exists() else 0o644
+            candidate.chmod(mode)
+            if expected_bytes is not None and (not path.is_file() or path.read_bytes() != expected_bytes):
+                raise RecordChangedError(f"Record changed after preflight: {path}")
+            if expected_bytes is None and path.parent.name == "ncbifam" and path.is_file():
+                if _ncbifam_terms(path.read_text(encoding=encoding)) != _ncbifam_terms(text):
+                    raise RecordChangedError(f"{path}: changing NCBIfam source terms requires a checked preimage")
+            os.replace(candidate, path)
+    finally:
+        candidate.unlink(missing_ok=True)
+
+
+def _publish_ncbifam_seed(path: Path, text: str, encoding: str) -> None:
+    """Keep a partly written seed out of the accession index, even after a hard stop."""
+    if path.is_symlink():
+        path = path.resolve()  # Preserve write_text's destination for a linked record.
+    try:
+        previous = os.open(path, os.O_WRONLY)  # Retain the existing write-permission check.
+    except FileNotFoundError:
+        mode = None
+    else:
+        try:
+            mode = stat.S_IMODE(os.fstat(previous).st_mode)
+        finally:
+            os.close(previous)
+
+    candidate = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    # For a new record, let the process umask choose the same mode as write_text.
+    descriptor = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                         0o666 if mode is None else mode)
+    try:
+        with os.fdopen(descriptor, "w", encoding=encoding) as stream:
+            stream.write(text)
+        if mode is not None:
+            candidate.chmod(mode)
         os.replace(candidate, path)
     finally:
         candidate.unlink(missing_ok=True)
@@ -791,9 +878,15 @@ def write_record(
     text given, unchanged -- which is what a repair, migration or errata script wants,
     and what `path.write_text` would have done.
     """
-    if merge and path.exists():
-        text = merge_on_reseed(path.read_text(encoding=encoding), text)
+    path = Path(path)
     if validate:
-        write_validated_record(path, text, encoding=encoding)
-    else:
-        path.write_text(text, encoding=encoding)
+        path.parent.mkdir(parents=True, exist_ok=True)
+    with ncbifam_writer_lock(path.parent):
+        if merge and path.exists():
+            text = merge_on_reseed(path.read_text(encoding=encoding), text)
+        if validate:
+            write_validated_record(path, text, encoding=encoding)
+        elif path.parent.name == "ncbifam":
+            _publish_ncbifam_seed(path, text, encoding)
+        else:
+            path.write_text(text, encoding=encoding)

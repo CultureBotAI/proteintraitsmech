@@ -4697,15 +4697,20 @@ def test_promoter_refuses_stale_durable_record_receipt_without_any_write(local_s
     assert all(local_sources[key].read_bytes() == value for key, value in before.items())
 
 
+@pytest.mark.parametrize("change", ["source pin", "numeric type"])
 def test_promoter_refuses_stale_content_gate_projection_with_valid_receipt_digest(
-    local_sources, capsys
+    local_sources, capsys, change
 ):
     assert ground.main(_resolve_args(local_sources)) == 0
     approved = local_sources["review"].with_name("stale-gate-binding-approved.tsv")
     _approve(local_sources["review"], approved)
     assert ground.main(_promote_args(local_sources, approved, apply=True)) == 0
     receipt = _jsonl_rows(local_sources["durable_bindings"])[0]
-    receipt["content_gate_projection"]["source_artifact_sha256"]["interpro_xml"] = "0" * 64
+    if change == "source pin":
+        receipt["content_gate_projection"]["source_artifact_sha256"]["interpro_xml"] = "0" * 64
+    else:
+        assert receipt["content_gate_projection"]["schema_version"] == 1
+        receipt["content_gate_projection"]["schema_version"] = 1.0
     receipt["content_gate_digest"] = ground._value_digest(receipt["content_gate_projection"])
     _jsonl(local_sources["durable_bindings"], [receipt])
     before = {
@@ -4965,6 +4970,62 @@ def _plain_record_writer(path, text, encoding="utf-8"):
 # 4 steps for the existing registry, 2 for the migrated one, the flat delete, the
 # verbatim receipt, and the trait write.
 TRANSACTION_STEPS = 9
+
+
+@pytest.mark.parametrize("path_kind", ["relative", "symlink"])
+def test_transaction_rollback_preserves_a_later_edit_through_a_path_alias(tmp_path, monkeypatch, path_kind):
+    record_dir = tmp_path / "records"
+    record_dir.mkdir()
+    monkeypatch.chdir(tmp_path)
+    if path_kind == "relative":
+        root = pathlib.Path("records")
+    else:
+        root = tmp_path / "linked-records"
+        root.symlink_to(record_dir, target_is_directory=True)
+    first, second = root / "a.yaml", root / "b.yaml"
+    for path in (first, second):
+        path.write_bytes(b"original\n")
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text("{}\n")
+
+    def validate(candidate):
+        if candidate.name.startswith(".b.yaml."):
+            assert first.read_text() == "installed\n"
+            first.write_text("later edit\n")
+            raise OSError("second write failed")
+        return []
+
+    monkeypatch.setattr("record_io._strict_validation_errors", validate)
+    traits = {first: "installed\n", second: "installed\n"}
+    with pytest.raises(ground.GroundingError, match="preserved a later edit during rollback"):
+        ground._install_promotion_transaction(
+            [(receipt, '{"changed": true}\n')], traits,
+            expected_traits={path: b"original\n" for path in traits},
+        )
+    assert first.read_text() == "later edit\n"
+    assert second.read_bytes() == b"original\n"
+    assert receipt.read_text() == "{}\n"
+
+
+@pytest.mark.parametrize("alias_kind", ["trait", "artifact"])
+def test_transaction_rejects_duplicate_alias_destinations_before_install(tmp_path, alias_kind):
+    original = tmp_path / "record.yaml"
+    original.write_text("original\n")
+    alias = tmp_path / "alias.yaml"
+    alias.symlink_to(original)
+    traits = {original: "first\n"}
+    artifacts = [(tmp_path / "receipt.json", "{}\n")]
+    if alias_kind == "trait":
+        traits[alias] = "second\n"
+    else:
+        artifacts.append((alias, "second\n"))
+    with pytest.raises(ground.GroundingError, match="duplicate output paths"):
+        ground._install_promotion_transaction(
+            artifacts, traits, expected_traits={path: b"original\n" for path in traits},
+        )
+    assert original.read_text() == "original\n"
+    assert alias.is_symlink()
+    assert not (tmp_path / "receipt.json").exists()
 
 
 def test_transaction_installs_shards_manifests_deletes_and_verbatim_files(
