@@ -15,6 +15,7 @@ import verify_plant_sequence_links as pilot  # noqa: E402
 @pytest.mark.parametrize("change", [
     {"taxon_id": "NCBITaxon:9606"},
     {"fetched_at": "2000-01-01"},
+    {"fetched_at": "2026-12-13"},
     {"qualification_status": "QUALIFIED"},
     {"features": [{"start": 1, "end": 2}]},
     {"sequence_version": 3},

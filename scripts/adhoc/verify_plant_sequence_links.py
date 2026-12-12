@@ -25,13 +25,18 @@ from validate_uniprot_grounding import validate_protein_reference  # noqa: E402
 REGISTRY = ROOT / "data/grounding/protein_registry.jsonl"
 DAT_HASH = "c87208822a56e8ae0d6bf5072c287b35e42a8b9f25e8bd771389abc5b7a29c38"
 PROFILE_HASH = "9a713d7c6619d976a564bd3325e97e8b298261fbaa13a9be84a96b5093930bbf"
+RELEASE_DATE = date(2026, 9, 2)
+SUPERFAMILIES = ROOT / "data/traits/sequence/homologous_superfamily/interpro"
 PILOTS = {
     "InterPro:IPR024680": ("UniProtKB:P10795", ROOT / "data/traits/sequence/domain/interpro/"
                            "ribulose-1-5-bisphosphate-carboxylase-small-subunit-n-terminal-ipr024680.yaml"),
-    "InterPro:IPR036385": ("UniProtKB:P10795", ROOT / "data/traits/sequence/homologous_superfamily/interpro/"
+    "InterPro:IPR036385": ("UniProtKB:P10795", SUPERFAMILIES /
                            "ribulose-bisphosphate-carboxylase-small-subunit-superfamily-ipr036385.yaml"),
-    "InterPro:IPR036099": ("UniProtKB:P56775", ROOT / "data/traits/sequence/homologous_superfamily/interpro/"
-                           "cytochrome-b6-f-complex-subunit-5-superfamily-ipr036099.yaml"),
+    "InterPro:IPR036099": ("UniProtKB:P56775", SUPERFAMILIES / "cytochrome-b6-f-complex-subunit-5-superfamily-ipr036099.yaml"),
+    "InterPro:IPR036062": ("UniProtKB:P56769", SUPERFAMILIES / "photosystem-i-psaj-reaction-centre-subunit-ix-superfamily-ipr036062.yaml"),
+    "InterPro:IPR037271": ("UniProtKB:P62100", SUPERFAMILIES / "photosystem-ii-psbi-superfamily-ipr037271.yaml"),
+    "InterPro:IPR037267": ("UniProtKB:P56781", SUPERFAMILIES / "photosystem-ii-psbj-superfamily-ipr037267.yaml"),
+    "InterPro:IPR036863": ("UniProtKB:P56780", SUPERFAMILIES / "photosystem-ii-reaction-centre-protein-h-superfamily-ipr036863.yaml"),
 }
 
 
@@ -84,7 +89,8 @@ def verify(record, path, state, reference, profile, entry, version_date):
             f"{trait}: this pilot only covers examples with no coordinate assertions or inline sequence")
     require(trait in example["family_classifications"] and trait in profile["traits"]
             and trait in entry.family_curies, f"{trait}: membership missing from a source")
-    require(date.fromisoformat(example["fetched_at"]) >= version_date, f"{trait}: sequence postdates example")
+    require(version_date <= date.fromisoformat(example["fetched_at"]) <= RELEASE_DATE,
+            f"{trait}: source date outside the archived sequence version's verified interval")
     for key, profile_key in (("sequence_length", "length"), ("taxon_id", "taxon"),
                              ("taxon_label", "taxon_label"), ("protein_label", "name"), ("reviewed", "reviewed")):
         require(example[key] == profile[profile_key] == reference[key], f"{trait}: mismatched {key}")
@@ -154,6 +160,7 @@ def main():
                       "registry_row_sha256": registry_hash, "sequence_sha256": reference["sequence_sha256"],
                       "taxon": reference["taxon_id"], "sequence_length": entry.sequence_length,
                       "sequence_version": reference["sequence_version"], "sequence_version_date": str(version_date),
+                      "release_date": str(RELEASE_DATE),
                       "records": records}, indent=2))
 
 
