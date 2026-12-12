@@ -1,0 +1,32 @@
+---
+name: mech-tree
+description: Build, refresh, and verify an interactive Mech category tree with record-level typed relationships. Use for ProteinTraitsMech or to adapt the same view to another Mech knowledge base.
+---
+
+# Mech tree
+
+Choose the route that matches the data. ProteinTraitsMech has a live, sharded browser index. A smaller Mech, a named subset or an offline handoff can use the portable renderer.
+
+## Refresh ProteinTraitsMech
+
+From the project root run `just build-docs`, then serve `docs/` over HTTP and open `trait-tree.html`. The normal Pages build runs the same index generator. A data-only update flows through the existing facets, record shards and detail buckets. The tree requires no curated copy of the taxonomy. Keep the view linked from both the homepage and record browser.
+
+Use the index from the intended revision. An ignored `docs/data/` left by a previous build can open successfully and still show an old hierarchy. Check the root count, axis and category counts against the fresh `data/facets.json`. Open a real record with a known outgoing relation, follow the target, then navigate back. Confirm that opening the root alone does not download record shards. Compare a changed category or edge with its source YAML when updating a release.
+
+The PTM adapter in `docs/trait-tree-adapter.js` maps axis and category to navigation and consumes the existing indexer's typed edges. The browser uses different predicates for subclass, membership and other relationships. A record can have several targets, including targets in other categories or outside the catalogue.
+
+To preview the current viewer against the **published** PTM catalogue, run `python3 /path/to/mech-tree/scripts/preview_ptm.py --docs docs --output protein-trait-tree.html` from the PTM checkout. Open that HTML directly. It fetches index data from Pages when online, and the navigation and full-record links open the public site.
+
+## Make a tree for another Mech
+
+Start from its schema and existing browser export. Identify a stable record ID, human-readable label, one top-level grouping, category memberships, and directed source relationship fields. Use the source predicate when available. If a source supplies only a target name, preserve the name and scope it appropriately. Only use a local record ID when the source or a verified mapping resolves the target.
+
+For small collections, write a JSON object with a `title` and a `records` array. Each record has `id`, `label`, `group` and a `categories` array. An optional `url` opens the source record. Each optional `relations` entry has a `predicate`, a `target` ID or source key, and an optional `label`. Use absolute HTTP(S) source links. Preserve distinct IDs with the same display label. Multiple categories can contain one record, so category counts can sum to more than the number of records.
+
+```bash
+python3 /path/to/mech-tree/scripts/render_tree.py mech-records.json --output mech-tree.html
+```
+
+Open the resulting HTML directly. It embeds data and viewer assets. For a full-size collection with its own web index, supply the viewer's `groups`, paged `records`, exact `record` and `browse` methods through a repository-specific adapter, as PTM does. Retrieve the selected record's relationships on demand.
+
+For DisMech, the [single-disease projection](scripts/dismech_record.jq) accepts a Disease object in JSON. Run `jq -f /path/to/mech-tree/scripts/dismech_record.jq disease.json > mech-records.json`, then render it as above. A disease's `category` groups the disease record and `parents` describes its declared parents. The projection also includes the record's pathophysiology and phenotypes. It preserves the direction of `downstream` links and scopes component identifiers to that disease. Expanding to a collection requires resolving inter-disease references against that collection's identifiers. Validate the first record from source to screen before expanding.

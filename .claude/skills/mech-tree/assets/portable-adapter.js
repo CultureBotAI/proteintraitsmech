@@ -25,6 +25,7 @@ function createPortableTree(data) {
   })).sort(compareLabels);
   return {
     title: data.title,
+    groupsPartitionRecords: true,
     groups: () => summary,
     records(groupId, categoryId, page = 1) {
       const group = groups.get(groupId);

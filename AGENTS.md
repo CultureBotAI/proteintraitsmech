@@ -135,6 +135,7 @@ claims; do not upgrade status merely because a machine generated content.
 | Merge duplicates | [merge-traits](.claude/skills/merge-traits/SKILL.md) |
 | Select within-axis equivalence | [merge-within-axis](.claude/skills/merge-within-axis/SKILL.md) |
 | Review schema/hierarchy | [codex-schema-hierarchy-review](.claude/skills/codex-schema-hierarchy-review/SKILL.md) |
+| Refresh the trait tree or adapt it to another Mech | [mech-tree](.claude/skills/mech-tree/SKILL.md) |
 | Audit embedding fields | [embedding-field-audit](.claude/skills/embedding-field-audit/SKILL.md) |
 | Measure Git/Pages scale | [scalability-check](.claude/skills/scalability-check/SKILL.md) |
 | Assess/maintain the backlog ("what's next") | [next-tasks](.claude/skills/next-tasks/SKILL.md) |
