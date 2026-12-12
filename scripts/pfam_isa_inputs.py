@@ -8,7 +8,9 @@ those bytes and immutable Git blobs even in a sparse checkout.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import csv
+import fcntl
 import gzip
 import hashlib
 import io
@@ -71,6 +73,17 @@ def _git_blob(repo: Path, revision: str, path: str) -> bytes:
     return blob.stdout
 
 
+@contextmanager
+def publication_lock(directory: Path):
+    """Serialize the final destination check and rename by cooperating Pfam publishers."""
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def extract_profiles(archive: Path, models: list[str], output_dir: Path) -> None:
     """Publish selected exact HMMs together, only after verification to archive EOF."""
     aliases = {key.split(".")[0]: key for key in PILOT_MODELS}
@@ -100,12 +113,10 @@ def extract_profiles(archive: Path, models: list[str], output_dir: Path) -> None
         stage.mkdir(mode=0o700)
         for acc, raw in selected.items():
             (stage / f"{acc}.hmm").write_bytes(raw)
-        output_dir.mkdir(mode=0o700)
-        try:
-            stage.replace(output_dir)
-        except OSError:
-            output_dir.rmdir()
-            raise
+        with publication_lock(output_dir.parent):
+            if output_dir.exists() or output_dir.is_symlink():
+                raise FileExistsError(output_dir)
+            stage.rename(output_dir)
 
 
 def profile_metadata(profile: bytes, accession: str) -> tuple[str, int, tuple[str, str]]:

@@ -148,6 +148,37 @@ def test_rejects_truncated_archive_even_after_selected_member(tmp_path, monkeypa
         inputs.extract_profiles(archive, ["PF00113"], output)
 
 
+def test_interrupted_profile_publication_can_retry(tmp_path, monkeypatch, test_model):
+    monkeypatch.setattr(inputs, "archive_digest", lambda source: None)
+    archive = tmp_path / "models.gz"
+    archive.write_bytes(gzip.compress(test_model.read_bytes()))
+    destination = tmp_path / "profiles"
+
+    def interrupt(stage, target):
+        assert target == destination and not destination.exists()
+        assert (stage / "PF00113.29.hmm").read_bytes() == test_model.read_bytes()
+        raise InterruptedError("before rename")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupt)
+        with pytest.raises(InterruptedError, match="before rename"):
+            inputs.extract_profiles(archive, ["PF00113"], destination)
+    assert not destination.exists()
+    inputs.extract_profiles(archive, ["PF00113"], destination)
+    assert (destination / "PF00113.29.hmm").read_bytes() == test_model.read_bytes()
+
+
+def test_extract_profiles_preserves_preexisting_empty_directory(tmp_path, monkeypatch, test_model):
+    archive = tmp_path / "models.gz"
+    archive.write_bytes(gzip.compress(test_model.read_bytes()))
+    destination = tmp_path / "profiles"
+    # Another caller claims this path while our archive read is in progress.
+    monkeypatch.setattr(inputs, "archive_digest", lambda source: destination.mkdir())
+    with pytest.raises(FileExistsError):
+        inputs.extract_profiles(archive, ["PF00113"], destination)
+    assert list(destination.iterdir()) == []
+
+
 def test_unknown_signature_or_unverified_archive_cannot_produce_models(tmp_path):
     bad = tmp_path / "other.hmm"
     bad.write_bytes(b"HMMER3/f\nACC   PF12345.1\n//\n")

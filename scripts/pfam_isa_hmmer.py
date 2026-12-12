@@ -123,6 +123,8 @@ def run_search(*, raw_dir: Path, executable: Path, executable_sha256: str, profi
 def replay_search(*, raw_dir: Path, accession: str, targets: dict, fasta_sha256: str,
                   receipt: dict) -> list[DomtblRow]:
     """Verify retained native evidence after relocation, without reexecuting HMMER."""
+    if not isinstance(receipt, dict):
+        raise ValueError("expected a JSON object for the ISA search receipt")
     start, finish = receipt.get("started_at"), receipt.get("finished_at")
     if not all(isinstance(value, str) for value in (start, finish)):
         raise ValueError("missing execution timestamps")
