@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from pfam_isa_inputs import CONTROLS, load_models  # noqa: E402
 from scan_pfam_isa import checked_bytes, json_bytes, sha, verify_generation  # noqa: E402
 
+ZEIN_MODEL_SHA256 = "409fce1149d0d26694b01971aa437d15c13c530cef5e06152e8df78bfe53d334"
+
 
 def control(case):
     """Return target SV/digest and each expected model/protein domain list."""
@@ -79,6 +81,8 @@ def verify_control(case: str, result: Path):
                 or len(sequence) != target["sequence_length"] or sha(sequence.encode()) != target["sequence_sha256"]
                 or target["reviewed"] is not True or target["uniprot_release"] != plan["release"]):
             raise ValueError(f"control target differs from its frozen sequence identity: {pid}")
+        if case == "zein" and (target.get("taxon_id"), target.get("taxon_label")) != ("NCBITaxon:4577", "Zea mays"):
+            raise ValueError(f"zein control target differs from the frozen maize taxon: {pid}")
         targets[pid] = dict(target, sequence=sequence)
     accessions = sorted({acc for acc, _ in expected})
     revisions = {model["revision"] for model in plan["models"]}
@@ -87,10 +91,10 @@ def verify_control(case: str, result: Path):
     models = load_models(ROOT, revisions.pop(), [result / acc / "model.hmm" for acc in accessions])
     if json_bytes(plan["models"]) != json_bytes([model for model, _ in models]):
         raise ValueError("control mapping differs from the pinned PTM trait, catalogue or HMM")
-    if case == "zein" and models[0][0]["mapping_sha256"] != (
-        "33381c96e0e458a7bd63396d756911babf350f6dcf4897020ab18e8ffb661772"
-    ):
-        raise ValueError("zein family mapping differs from its frozen scientific control")
+    # The run's complete mapping was replayed above at its recorded revision.
+    # The same scientific control remains valid across catalogue-only edits.
+    if case == "zein" and models[0][0]["model_sha256"] != ZEIN_MODEL_SHA256:
+        raise ValueError("zein model differs from its frozen scientific control")
     # Normal offline replay reconstructs all four native digests, evidence/coverage
     # tables, occurrence coordinates and index lines before accepting completion counts.
     manifest = verify_generation(result, plan, targets, models, fasta, None)
