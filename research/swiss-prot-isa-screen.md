@@ -1,5 +1,7 @@
 # Finding trait occurrences across Swiss-Prot
 
+The first three profiles have completed their full Swiss-Prot runs. The [sequence-example census and next screening tranche](sequence-example-gap-triage.md) reports the resulting coverage, reviewed protein leads and next M5 control.
+
 Search a frozen protein collection with PTM’s coordinate-producing sequence recipes. Publish each hit that meets its recipe’s match criterion as **ISA (Inferred by Sequence Annotation)**, a proposed PTM evidence class. A protein can acquire such a candidate even when no provider has annotated the trait. A reviewed Swiss-Prot accession identifies the target sequence. The recipe, method-specific match criterion and run receipt support the inference.
 
 Start with the 287,017 PTM traits that had zero canonical examples at `9417f978`. Among them, 247,923 have an explicit FASTA placeholder somewhere in their resolved recipes and 141 specify a recipe on the record itself. The first selection criterion is an exact signature-to-trait mapping that can yield valid coordinates. A generic category command can cover thousands of records while identifying none of the individual traits. [Coverage audit and three named targets](recipe-first-uniprot-examples.md)
