@@ -1,5 +1,7 @@
 # First UniProt examples for traits with detection recipes
 
+The next implementation priority is a Swiss-Prot screen for **ISA (Inferred by Sequence Annotation)** occurrences. It will report coordinate-bearing predictions for empty traits even when a provider has not published the match. The examples and qualification workflow below provide controls and a route for later curation. [Swiss-Prot ISA screen and rollout plan](swiss-prot-isa-screen.md)
+
 Give first priority to an empty trait when a recipe can test that exact trait on a reviewed UniProt sequence and a supported provider supplies a release-pinned occurrence. The first pilot is the avidin-like profile on chicken avidin. Two empty Pfam records on one luciferase provide the next test, including a repeated domain. If all three pass, they add three first examples using two proteins.
 
 ## Coverage at the planning revision
