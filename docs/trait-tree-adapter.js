@@ -141,11 +141,11 @@
     const relations = detail.pt === undefined ? [] : detail.pt;
     if (!Array.isArray(relations)) throw new Error("Invalid trait relationship list");
     for (const relation of relations) {
-      // Older exports recorded a bare parent CURIE. Modern exports provide
-      // typed pairs. The predicate determines how the UI describes the link.
+      // A bare parent in an older export carries no predicate. Some parent
+      // fields describe family membership, so preserve the source field name.
       if (typeof relation !== "string" && !(Array.isArray(relation) && relation.length === 2))
         throw new Error("Invalid typed trait relationship");
-      const [target, predicate] = typeof relation === "string" ? [relation, "biolink:subclass_of"] : relation;
+      const [target, predicate] = typeof relation === "string" ? [relation, "parent_traits"] : relation;
       if (typeof target !== "string" || !target || typeof predicate !== "string" || !predicate)
         throw new Error("Invalid typed trait relationship");
       distinct.set(JSON.stringify([predicate, target]), {predicate, target});

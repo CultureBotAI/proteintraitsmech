@@ -31,7 +31,7 @@ function fixture() {
   addShard("records.STRUCTURE.STRUCT_CLASS.json", "STRUCTURE", "STRUCT_CLASS", 90, 1);
   files.set("facets.json", {total: 91, shards, lookup: {directory: "lookup", algorithm: "sha256-first16-mod", buckets: 128}});
   files.set("detail/007.json.gz", {"test:0": {
-    pt: ["old:parent", ["old:parent", "biolink:subclass_of"], ["external:member", "biolink:member_of"],
+    pt: ["Pfam:CL0036", ["old:parent", "biolink:subclass_of"], ["old:parent", "biolink:subclass_of"], ["external:member", "biolink:member_of"],
       ["external:entity", "biolink:has_participant"]],
     xr: ["xref:other"],
   }});
@@ -70,6 +70,7 @@ test("hash lookup and a single detail bucket expose directed typed relations, de
   assert.deepEqual(await adapter.record("test:0"), {
     id: "test:0", label: "Trait 0", url: "https://example.test/nested/browse.html#record=test%3A0",
     relations: [
+      {predicate: "parent_traits", target: "Pfam:CL0036"},
       {predicate: "biolink:subclass_of", target: "old:parent"},
       {predicate: "biolink:member_of", target: "external:member"},
       {predicate: "biolink:has_participant", target: "external:entity"},
