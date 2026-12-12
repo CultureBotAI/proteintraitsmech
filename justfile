@@ -639,6 +639,11 @@ fetch-biolip-sifts *args:
 stage-biolip-sifts-mappings *args:
     uv run python scripts/stage_biolip_sifts_mappings.py {{args}}
 
+# Replay the MAN2B1 product evidence or check a curator's decision on the resulting candidate.
+stage-man2b1-disulfide *args:
+    #!/usr/bin/env bash
+    exec uv run python scripts/stage_man2b1_disulfide.py "$@"
+
 # Reproduce the single PDXK variant/site candidate from private, pinned inputs.
 stage-pdxk-site-canary *args:
     #!/usr/bin/env bash
