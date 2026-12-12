@@ -4,7 +4,7 @@ version: '1'
 title: ProteinTraitsMech sequence-inferred occurrences
 description: >-
   A separate table of computational occurrences on canonical Swiss-Prot sequences.
-  A Pfam occurrence localizes one reported domain by its target alignment. The run,
+  A Pfam occurrence localizes one native model alignment on the target sequence. The run,
   scores, gathering thresholds, and raw evidence are linked through the occurrence ID.
 license: BSD-3-Clause
 prefixes:
@@ -28,6 +28,7 @@ enums:
   PfamPilotTrait:
     permissible_values:
       'Pfam:PF00113':
+      'Pfam:PF01559':
       'Pfam:PF03952':
       'Pfam:PF05295':
       'Pfam:PF10285':
@@ -36,9 +37,10 @@ classes:
   PfamISAOccurrence:
     tree_root: true
     description: >-
-      One Pfam domain aligned to an exact reference protein by the mapped recipe.
-      Repeated domains have separate rows. Independent searches can supply evidence
-      for the same occurrence.
+      One native Pfam model alignment on an exact reference protein. A family model
+      can align in separate partial spans on one protein. These rows can support a
+      single family assignment. Independent searches can supply evidence for the same
+      occurrence.
     attributes:
       occurrence_id:
         identifier: true
