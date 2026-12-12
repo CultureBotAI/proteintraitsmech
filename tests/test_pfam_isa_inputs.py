@@ -86,7 +86,7 @@ def test_registry_snapshot_pin_and_canonical_encoding(tmp_path):
 @pytest.fixture
 def test_model(tmp_path, monkeypatch):
     # Private HMM bytes are unnecessary for contract tests. Trust this miniature
-    # only inside pytest; the executable retains its four fixed release digests.
+    # only inside pytest; the executable retains its fixed release digests.
     raw = b"HMMER3/f [test]\nNAME  Enolase_C\nACC   PF00113.29\nLENG  4\nALPH  amino\nGA    5 6;\n//\n"
     path = tmp_path / "test.hmm"
     path.write_bytes(raw)
@@ -343,3 +343,24 @@ def test_reviewed_cohort_readonly(name, pin, scope, count, fragments, complete):
     proof = inputs.bind_cohort(path, pin, sha, inputs.canonical_registry_fasta(targets.values()), targets, "2026_03")
     assert proof["source_scope"] == scope and proof["complete_input"] is complete
     assert len(targets) == count and sum(row["fragment"] for row in targets.values()) == fragments
+
+
+def test_zein_family_mapping_requires_the_pinned_category_path_and_model_name(tmp_path, monkeypatch):
+    acc = "PF01559.22"
+    raw = b"HMMER3/f [test]\nNAME  Zein\nACC   PF01559.22\nLENG  246\nALPH  amino\nGA    24.6 24.6;\n//\n"
+    model = tmp_path / "zein.hmm"
+    model.write_bytes(raw)
+    slug, _ = inputs.PILOT_MODELS[acc]
+    monkeypatch.setitem(inputs.PILOT_MODELS, acc, (slug, hashlib.sha256(raw).hexdigest()))
+    (mapping, _), = inputs.load_models(ROOT, REVISION, [model])
+    assert mapping["trait_id"] == "Pfam:PF01559" and mapping["model_name"] == "Zein"
+    assert mapping["trait_path"] == "data/traits/sequence/family/pfam/zein-pf01559.yaml"
+    original = inputs._git_blob
+    for old, wrong in ((b"SEQ_FAMILY", b"SEQ_DOMAIN"), (b"EXACT_SYNONYM", b"RELATED_SYNONYM")):
+        def changed(repo, revision, path):
+            blob = original(repo, revision, path)
+            return blob.replace(old, wrong) if path == mapping["trait_path"] else blob
+
+        monkeypatch.setattr(inputs, "_git_blob", changed)
+        with pytest.raises(ValueError, match="map exactly"):
+            inputs.load_models(ROOT, REVISION, [model])

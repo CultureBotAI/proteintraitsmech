@@ -69,7 +69,7 @@ def make_occurrence(
     start: int,
     end: int,
 ) -> dict:
-    """Build one occurrence from a verified mapping, target and native target alignment."""
+    """Build one occurrence per native alignment, including separate partial spans of a family model."""
     payload = {
         "evidence_class": "ISA",
         "trait_id": trait_id,

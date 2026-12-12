@@ -38,6 +38,7 @@ from validate_uniprot_grounding import (
 # The single source is the digest-checked Pfam 38.2 archive in extract_profiles().
 PILOT_MODELS = {
     "PF00113.29": ("enolase-c-pf00113", "1018f64c6025a3916ba36786ecfa792b1b7ad4c721005d02f323ea309a1cf5e1"),
+    "PF01559.22": ("zein-pf01559", "409fce1149d0d26694b01971aa437d15c13c530cef5e06152e8df78bfe53d334"),
     "PF03952.22": ("enolase-n-pf03952", "6f83d04c85f6b332568cf1a6005d1ca03fa8a274501c34d7fbd7a5459a6c0992"),
     "PF05295.17": ("luciferase-n-pf05295", "daec1c5b7e0efd7a859d4bf532b26c2abc9f073f1b537854cde846187f362dc3"),
     "PF10285.15": ("luciferase-cat-pf10285", "3da53f30d6c6d55b8127ebeba9fcf527b7b5f5556afa06f5bc11f3554b52564e"),
@@ -142,14 +143,15 @@ def load_models(repo: Path, revision: str, model_paths: list[Path]) -> list[tupl
             raise ValueError(f"duplicate Pfam model {accession}")
         name, length, ga = profile_metadata(raw, accession)
         slug, digest = PILOT_MODELS[accession]
-        trait_path = f"data/traits/sequence/domain/pfam/{slug}.yaml"
+        category = "family" if accession == "PF01559.22" else "domain"
+        trait_path = f"data/traits/sequence/{category}/pfam/{slug}.yaml"
         trait_bytes = _git_blob(repo, revision, trait_path)
         trait = yaml.safe_load(trait_bytes)
         trait_id = f"Pfam:{accession.split('.')[0]}"
         if not isinstance(trait, dict):
             raise ValueError(f"invalid pinned trait record: {trait_path}")
         if ((trait.get("identifier"), trait.get("trait_axis"), trait.get("trait_category"),
-             trait.get("term_kind")) != (trait_id, "SEQUENCE", "SEQ_DOMAIN", "CLASS")
+             trait.get("term_kind")) != (trait_id, "SEQUENCE", f"SEQ_{category.upper()}", "CLASS")
                 or not any(s.get("synonym_type") == "EXACT_SYNONYM" and s.get("synonym_text") == name
                            for s in trait.get("synonyms", []))):
             raise ValueError(f"trait does not map exactly to Pfam model {accession}")
