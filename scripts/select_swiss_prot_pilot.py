@@ -21,6 +21,20 @@ from validate_uniprot_grounding import RELEASE_RE, SEQUENCE_RE, SHA256_RE, UNIPR
 ALGORITHM = "taxon-round-robin-sha256-v1"
 DEFAULT_SEED = "ptm-swiss-prot-pilot-v1"
 DEFAULT_SIZE = 10_000
+# Exact compressed FASTA members of publisher-verified numbered releases.
+RELEASE_2026_03 = "a9c3496aa727e61d25d9e1291c9ba28d2c2ad19c0e26569dc083d53ec4169536"
+# Keys bind the release, scope and bytes. Counts are independent preflight pins.
+SOURCE_PINS = {
+    ("2026_03", "release", RELEASE_2026_03): (575_748, 209_017_843),
+    ("2026_03", "control", "a92b37165ccc002665f75c402d82ea199a6292109fceb371a5a68351cf9f6106"): (
+        1,
+        1241,
+    ),
+    ("2026_03", "control", "344e66285e5111dbc7013e3cbc4944f25902bc266147c3fa6ed820fd64f4f258"): (
+        2,
+        1675,
+    ),
+}
 HEADER = re.compile(
     r">sp\|(?P<accession>[A-Z0-9]+)\|[^ \t]+ (?P<label>.+?) OS=(?P<organism>.+?) "
     r"OX=(?P<taxon>[1-9][0-9]*)(?: GN=.+?)? PE=[1-5] SV=(?P<version>[1-9][0-9]*)"
@@ -185,6 +199,11 @@ def file_digest(path):
 def write_cohort(args):
     if not RELEASE_RE.fullmatch(args.release) or not SHA256_RE.fullmatch(args.input_sha256):
         raise ValueError("invalid release or input SHA-256")
+    source_key = (args.release, args.source_scope, args.input_sha256)
+    if SOURCE_PINS.get(source_key) != (args.expected_entries, args.expected_residues):
+        raise ValueError(
+            "source release, scope, SHA-256 or counts differ from the registered input pin"
+        )
     if not args.seed or args.size < 1:
         raise ValueError("supply a nonempty seed and a positive cohort size")
     if args.size > args.expected_entries:
@@ -202,9 +221,12 @@ def write_cohort(args):
         with closing(sqlite3.connect(work / "ranking.sqlite")) as db:
             source_counts = index_source(snapshot, db, args)
             counts = write_products(stage, db, args)
+        complete = args.size == args.expected_entries
         manifest = {
-            "algorithm": ALGORITHM,
-            "seed": args.seed,
+            "algorithm": "all-accessions-sorted-v1" if complete else ALGORITHM,
+            "seed": None if complete else args.seed,
+            "source_scope": args.source_scope,
+            "complete_input": complete,
             "release": args.release,
             "requested_entries": args.size,
             "input_sha256": args.input_sha256,
@@ -221,6 +243,7 @@ def main():
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)
     parser.add_argument("--release", required=True)
+    parser.add_argument("--source-scope", choices=("release", "control"), default="release")
     parser.add_argument("--expected-entries", required=True, type=int)
     parser.add_argument("--expected-residues", required=True, type=int)
     parser.add_argument("--size", type=int, default=DEFAULT_SIZE)

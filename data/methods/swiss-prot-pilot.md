@@ -42,8 +42,16 @@ set -euo pipefail
 gzip -dc uniprot_sprot.fasta.gz | rg --no-filename -o -U \
     '^>sp\|O77206\|[^\n]*\n[A-Z]+(?:\n[A-Z]+)*' > O77206.release.fasta
 just select-swiss-prot-pilot \
-    --input O77206.release.fasta \
+    --source-scope control --input O77206.release.fasta \
     --input-sha256 a92b37165ccc002665f75c402d82ea199a6292109fceb371a5a68351cf9f6106 \
     --release 2026_03 --expected-entries 1 --expected-residues 1241 \
     --size 1 --output-dir reports/swiss-prot-pilot/canary
 ~~~
+
+The CLI requires a registered digest and entry/residue counts for the named release and
+source scope. The default scope is the complete release FASTA. Use control scope for
+registered subsets, whose pins are tied to the release from which they were extracted.
+The second control uses the same extraction expression with accession alternation
+`(O77206|P06733)` and contains 1,675 residues across two entries. Each manifest records
+whether the output contains all of its input. Complete projections use accession order
+and have a null seed. A complete projection of a control retains control scope.
