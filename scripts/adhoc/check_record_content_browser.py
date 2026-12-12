@@ -98,6 +98,12 @@ def browser_checks(site, baseline, baseline_site, manifest, records, screenshots
         cat = sample["categories"][0]
         native = site + "#" + urlencode({"cat": cat})
         signed = native + "&content-evidence=present"
+
+        def damage_vector(route):
+            part = route.fetch().json()
+            part[0]["cf"] = "invalid"
+            route.fulfill(json=part)
+
         for fault in ("helper", "profile", "legacy", "counts", "vector"):
             with chrome.new_context() as context:
                 page = context.new_page()
@@ -106,10 +112,6 @@ def browser_checks(site, baseline, baseline_site, manifest, records, screenshots
                 if fault == "helper":
                     page.route("**/record-facets.js", lambda route: route.abort())
                 elif fault == "vector":
-                    def damage_vector(route):
-                        part = route.fetch().json()
-                        part[0]["cf"] = "invalid"
-                        route.fulfill(json=part)
                     page.route("**/" + sample["file"], damage_vector)
                 else:
                     def damage_metadata(route):
@@ -133,6 +135,20 @@ def browser_checks(site, baseline, baseline_site, manifest, records, screenshots
                 page.locator("#clear-facets").click()
                 expect(page.locator(".landing")).to_be_visible()
                 assert "content-evidence=" not in page.url and not errors, errors
+        with chrome.new_context() as context:
+            page = context.new_page()
+            page.goto(site)
+            expect(page.locator(".axis-cards")).to_be_visible()
+            note = page.locator("#facet-info-text")
+            native_note = note.inner_text()
+            counts = page.locator("#facet-scroll .facet-item .count")
+            native_counts = counts.all_text_contents()
+            assert native_counts
+            page.route("**/records.*.json", damage_vector)
+            page.goto(site + "#content-evidence=present")
+            expect(page.locator("#content-results-status")).to_contain_text("unavailable")
+            expect(note).to_have_text(native_note)
+            assert counts.all_text_contents() == native_counts, "Native sidebar retained content-filtered counts"
         for width, height in ((1280, 880), (390, 844)):
             with chrome.new_context(viewport={"width": width, "height": height}) as context:
                 page = context.new_page()

@@ -189,6 +189,7 @@ function disableContent() {
   FILTERED_CACHE = null;
   document.querySelectorAll("#facet-scroll .mech-content-filters, #facet-scroll .content-totals")
     .forEach(node => { node.hidden = true; });
+  if (document.getElementById("clear-facets")) refreshFacetCounts();
 }
 
 function unavailableContentSelection() {
