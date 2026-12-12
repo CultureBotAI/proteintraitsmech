@@ -21,6 +21,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from build_docs_index import SAFE_YAML_LOADER, infer_source  # noqa: E402
 from validate_uniprot_grounding import (  # noqa: E402
+    RELEASE_RE,
     SEQUENCE_RE,
     UNIPROT_RE,
     _validate_qualified_example,
@@ -71,10 +72,12 @@ def read_accessions(path):
     return (accessions if path else None), digest
 
 
-def read_isa(path):
+def read_isa(path, expected_release):
     traits, proteins, occurrences = set(), set(), set()
     digest = None
     if path:
+        if not expected_release or not RELEASE_RE.fullmatch(expected_release):
+            raise ValueError("ISA ledger requires an expected UniProt release in YYYY_NN form")
         raw = path.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         with io.BytesIO(raw) as stream:
@@ -82,6 +85,10 @@ def read_isa(path):
                 row = json.loads(line)
                 if row["evidence_class"] != "ISA" or row["occurrence_id"] in occurrences:
                     raise ValueError("Unexpected or duplicate occurrence in ISA ledger")
+                if row.get("uniprot_release") != expected_release:
+                    raise ValueError(
+                        f"ISA occurrence does not match expected UniProt release {expected_release}"
+                    )
                 traits.add(row["trait_id"])
                 proteins.add(row["protein_id"])
                 occurrences.add(row["occurrence_id"])
@@ -90,6 +97,7 @@ def read_isa(path):
         "proteins": len(proteins),
         "occurrences": len(occurrences),
         "sha256": digest,
+        "uniprot_release": expected_release,
     }
 
 
@@ -113,6 +121,19 @@ def protein_flags(example, reference, record, path, index):
         )
         if findings:
             raise ValueError(f"{path} qualified example {index}: {findings[0]}")
+        identity = {
+            "qualification_status": "QUALIFIED",
+            "trait_id": record["identifier"],
+            "protein_id": example["protein_id"],
+            "sequence_sha256": reference["sequence_sha256"],
+        }
+        for occurrence in example["trait_occurrences"]:
+            if not isinstance(occurrence, dict) or any(
+                occurrence.get(key) != value for key, value in identity.items()
+            ):
+                raise ValueError(
+                    f"{path} qualified example {index}: occurrence status or identity mismatch"
+                )
         flags.add("qualified")
         if example.get("sequence_version") is not None:
             flags.add("qualified_with_version")
@@ -241,13 +262,16 @@ def main():
     parser.add_argument("--path", action="append", help="Limit the audit to a tracked trait path")
     parser.add_argument("--reviewed-index", type=Path, help="protein_id and fragment TSV")
     parser.add_argument("--isa-ledger", type=Path, help="A previously validated ISA JSONL")
+    parser.add_argument("--isa-release", help="Expected UniProt release for every ISA occurrence")
     args = parser.parse_args()
+    if bool(args.isa_ledger) != bool(args.isa_release):
+        parser.error("--isa-ledger and --isa-release must be supplied together")
     revision = (
         git(args.repo, "rev-parse", "--verify", f"{args.revision}^{{commit}}").decode().strip()
     )
     registry, registry_hash = read_registry(args.repo, revision)
     accessions, index_hash = read_accessions(args.reviewed_index)
-    isa, isa_counts = read_isa(args.isa_ledger)
+    isa, isa_counts = read_isa(args.isa_ledger, args.isa_release)
     paths = args.path or [TRAITS_PATH]
     report = audit(args.repo, revision, paths, registry, accessions, isa)
     inputs = {
