@@ -43,3 +43,18 @@ def test_control_replays_bounds_score_and_installed_index(tmp_path, monkeypatch)
     (output / "index.jsonl.gz").write_bytes(b"bad")
     with pytest.raises(ValueError, match="reconstruction"):
         verify.verify_control("synthetic", output)
+
+
+def test_zein_control_pins_one_family_pair_and_two_model_spans():
+    pins, expected = verify.control("zein")
+    pid = "UniProtKB:P02859"
+    assert pins == {pid: (1, "71873aff92383572461c6a58978c671f5de9ff32bbbac1b2c0b736c6ecfbc41f")}
+    assert expected == {("PF01559.22", pid): [(23, 146, "172.9", 1, 133),
+                                               (147, 234, "124.4", 159, 246)]}
+
+
+def test_zein_control_rejects_different_installed_cohort(tmp_path, monkeypatch):
+    output = tmp_path / "other-control"
+    _case(tmp_path, monkeypatch)(output, "--apply")
+    with pytest.raises(ValueError, match="frozen sequence identity"):
+        verify.verify_control("zein", output)

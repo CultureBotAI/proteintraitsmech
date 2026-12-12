@@ -365,3 +365,5 @@ For an independent native replay, run `uv run python scripts/adhoc/replay_isa_pf
 ### Maize zein family control
 
 The PF01559.22 profile maps to the Zein family through its exact Pfam accession and synonym. The reviewed maize A30 sequence is UniProtKB:P02859, sequence version 1, with 234 residues in Swiss-Prot 2026_03. The native Pfam 38.2 search at both 24.6-bit gathering cutoffs gives alignments at 23–146 and 147–234 on this protein, corresponding to positions 1–133 and 159–246 in the HMM. Count two localized alignments and one protein–family pair. Each alignment has its own native locator and evidence. The annotated mature chain begins at residue 22. [Maize A30](https://www.uniprot.org/uniprotkb/P02859/entry) · [Source sequencing study](https://doi.org/10.1093/nar/9.19.5163) · [Pfam model](https://www.ebi.ac.uk/interpro/entry/pfam/PF01559/)
+
+After normal manifest verification, run `uv run python scripts/adhoc/verify_pfam_isa_control.py zein RESULT` on the completed single-target generation. The checker verifies the reviewed sequence identity, pinned family mapping, target intervals, model spans and domain scores against the independent control.

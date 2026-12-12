@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Purpose: verify a published Pfam ISA control against its frozen scientific expectations.
-Inputs: canary/panel/luciferase, one completed scan directory and this repository's tracked controls.
+Inputs: canary/panel/luciferase/zein, one completed scan directory and this repository's tracked controls.
 Output: a JSON summary with run and occurrence IDs. Reads local files only.
 Issue/design: PR #1569, Swiss-Prot ISA contract and canary. Date: 2026-12-12.
 """
@@ -21,6 +21,11 @@ from scan_pfam_isa import checked_bytes, json_bytes, sha, verify_generation  # n
 
 def control(case):
     """Return target SV/digest and each expected model/protein domain list."""
+    if case == "zein":
+        pid = "UniProtKB:P02859"
+        return {pid: (1, "71873aff92383572461c6a58978c671f5de9ff32bbbac1b2c0b736c6ecfbc41f")}, {
+            ("PF01559.22", pid): [(23, 146, "172.9", 1, 133), (147, 234, "124.4", 159, 246)],
+        }
     if case == "luciferase":
         pid = "UniProtKB:O77206"
         # Canonical Swiss-Prot 2026_03/SV1; independent Pfam 38.2 HMMER 3.4 control.
@@ -82,6 +87,10 @@ def verify_control(case: str, result: Path):
     models = load_models(ROOT, revisions.pop(), [result / acc / "model.hmm" for acc in accessions])
     if json_bytes(plan["models"]) != json_bytes([model for model, _ in models]):
         raise ValueError("control mapping differs from the pinned PTM trait, catalogue or HMM")
+    if case == "zein" and models[0][0]["mapping_sha256"] != (
+        "33381c96e0e458a7bd63396d756911babf350f6dcf4897020ab18e8ffb661772"
+    ):
+        raise ValueError("zein family mapping differs from its frozen scientific control")
     # Normal offline replay reconstructs all four native digests, evidence/coverage
     # tables, occurrence coordinates and index lines before accepting completion counts.
     manifest = verify_generation(result, plan, targets, models, fasta, None)
@@ -93,17 +102,20 @@ def verify_control(case: str, result: Path):
         evidence = {row["occurrence_id"]: row for row in rows(part / "evidence.jsonl.gz")}
         for occ in rows(part / "occurrences.jsonl.gz"):
             interval, = occ["intervals"]
-            score = evidence[occ["occurrence_id"]]["native"]["domain_score_bits"]
-            observed[(acc, occ["protein_id"])].append((interval["start"], interval["end"], score))
+            native = evidence[occ["occurrence_id"]]["native"]
+            alignment = (interval["start"], interval["end"], native["domain_score_bits"])
+            if case == "zein":
+                alignment += (native["hmm_from"], native["hmm_to"])
+            observed[(acc, occ["protein_id"])].append(alignment)
     if observed != expected:
-        raise ValueError(f"{case} coordinates, domain bits or completed model/protein pairs differ from control")
+        raise ValueError(f"{case} coordinates, domain bits, model spans or completed model/protein pairs differ from control")
     return {"control": case, "run_id": manifest["run_id"], "counts": manifest["totals"],
             "occurrence_ids": [row["occurrence_id"] for row in rows(result / "index.jsonl.gz")]}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    ap.add_argument("control", choices=("canary", "panel", "luciferase"))
+    ap.add_argument("control", choices=("canary", "panel", "luciferase", "zein"))
     ap.add_argument("result", type=Path)
     args = ap.parse_args()
     try:
