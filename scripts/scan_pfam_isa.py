@@ -7,11 +7,9 @@ repeating it verifies the installed generation. --verify only reads.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import gzip
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -24,7 +22,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from pfam_isa_hmmer import ADAPTER, replay_search, run_search
-from pfam_isa_inputs import bind_cohort, load_models, load_targets
+from pfam_isa_inputs import bind_cohort, load_models, load_targets, publication_lock
 from pfam_isa_occurrence import make_occurrence
 from validate_sfld_hmmsearch_receipt import canonical_json, canonical_registry_fasta, value_sha256
 
@@ -178,13 +176,15 @@ def verify_generation(root, plan, targets, models, fasta, executable):
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f"missing or invalid ISA generation {root}")
     manifest = json.loads(checked_bytes(root / "manifest.json"))
+    if not isinstance(manifest, dict):
+        raise ValueError("expected a JSON object for the ISA generation manifest")
     run_id = manifest["run_id"]
     if not re.fullmatch(r"isa-run:[0-9a-f]{32}", run_id):
         raise ValueError("invalid ISA execution identity")
     start = datetime.fromisoformat(manifest["started_at"])
     finish = datetime.fromisoformat(manifest["finished_at"])
-    if start.tzinfo is None or finish.tzinfo is None or finish < start:
-        raise ValueError("inconsistent run timestamps")
+    if any(t.tzinfo is None or t.utcoffset().total_seconds() != 0 for t in (start, finish)) or finish < start:
+        raise ValueError("inconsistent UTC run timestamps")
     expected = materialize(root, plan, targets, models, fasta, executable, run_id=run_id, verify=True)
     expected.update(started_at=manifest["started_at"], finished_at=manifest["finished_at"])
     compare(root / "manifest.json", json_bytes(expected))
@@ -208,14 +208,10 @@ def publish(output: Path, plan, targets, models, fasta, executable, *, verify_on
         manifest.update(started_at=started, finished_at=datetime.now(timezone.utc).isoformat())
         (stage / "manifest.json").write_bytes(json_bytes(manifest))
         verify_generation(stage, plan, targets, models, fasta, executable)
-        fd = os.open(output.parent, os.O_RDONLY)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+        with publication_lock(output.parent):
             if output.exists() or output.is_symlink():
                 return verify_generation(output, plan, targets, models, fasta, executable)
             stage.rename(output)
-        finally:
-            os.close(fd)
     return manifest
 
 
@@ -252,22 +248,22 @@ def execute(args):
     if args.fasta and args.fasta.read_bytes() != fasta:
         raise ValueError("supplied cohort FASTA differs from selected registry rows")
     collection = None
-    if args.collection_manifest or args.collection_manifest_sha256:
+    if args.collection_manifest is not None or args.collection_manifest_sha256 is not None:
         if not (args.collection_manifest and args.collection_manifest_sha256) or args.protein_id:
             raise ValueError("a collection manifest requires its SHA-256 and the complete cohort")
         collection = bind_cohort(args.collection_manifest, args.collection_manifest_sha256,
                                  args.registry_sha256, fasta, targets, args.release)
     exe = args.hmmsearch
     exe_sha = args.executable_sha256
-    if not (args.verify and exe_sha):
+    if exe_sha is not None and not re.fullmatch(r"[a-f0-9]{64}", exe_sha):
+        raise ValueError("invalid executable SHA-256")
+    if not (args.verify and exe_sha is not None):
         if exe is None:
             raise ValueError("hmmsearch is required for this execution")
         actual = sha(Path(exe).read_bytes())
-        if exe_sha and actual != exe_sha:
+        if exe_sha is not None and actual != exe_sha:
             raise ValueError("hmmsearch executable SHA-256 mismatch")
         exe_sha = actual
-    if not re.fullmatch(r"[a-f0-9]{64}", exe_sha):
-        raise ValueError("invalid executable SHA-256")
     plan = {
         "schema_version": 1, "adapter": ADAPTER, "release": args.release,
         "registry": registry, "fasta_sha256": sha(fasta), "executable_sha256": exe_sha,

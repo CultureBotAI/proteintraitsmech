@@ -150,6 +150,47 @@ def test_failed_search_cannot_publish_a_negative(tmp_path, monkeypatch):
     assert not output.exists()
 
 
+@pytest.mark.parametrize("mode", [(), ("--apply",), ("--verify",)])
+def test_supplied_empty_executable_digest_is_rejected(tmp_path, monkeypatch, mode):
+    launch = _case(tmp_path, monkeypatch)
+    output = tmp_path / "result"
+    with pytest.raises(ValueError, match="invalid executable SHA-256"):
+        launch(output, *mode, "--executable-sha256", "")
+    assert not output.exists()
+
+
+def test_lone_empty_collection_pin_is_rejected(tmp_path, monkeypatch):
+    launch = _case(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="collection manifest requires"):
+        launch(tmp_path / "result", "--collection-manifest-sha256", "")
+
+
+@pytest.mark.parametrize("file", ["manifest.json", f"{ACCESSION}/search.json"])
+def test_replay_requires_json_objects_for_receipts(tmp_path, monkeypatch, file):
+    launch = _case(tmp_path, monkeypatch)
+    output = tmp_path / "result"
+    launch(output, "--apply")
+    (output / file).write_bytes(b"[]\n")
+    with pytest.raises(ValueError, match="expected a JSON object"):
+        launch(output, "--verify")
+
+
+@pytest.mark.parametrize("field", ["started_at", "finished_at"])
+def test_replay_requires_utc_for_both_run_timestamps(tmp_path, monkeypatch, field):
+    from datetime import datetime, timedelta, timezone
+
+    launch = _case(tmp_path, monkeypatch)
+    output = tmp_path / "result"
+    launch(output, "--apply")
+    path = output / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    instant = datetime.fromisoformat(manifest[field])
+    manifest[field] = instant.astimezone(timezone(timedelta(hours=1))).isoformat()
+    path.write_bytes(scan.json_bytes(manifest))
+    with pytest.raises(ValueError, match="UTC run timestamps"):
+        launch(output, "--verify")
+
+
 @pytest.mark.parametrize("leaf", [ACCESSION + "/occurrences.jsonl.gz", "index.jsonl.gz"])
 def test_corrupt_published_output_is_rejected_and_retained(tmp_path, monkeypatch, leaf):
     launch = _case(tmp_path, monkeypatch)
