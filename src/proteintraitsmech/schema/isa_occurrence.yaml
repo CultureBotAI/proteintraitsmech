@@ -1,0 +1,107 @@
+id: https://w3id.org/proteintraitsmech/isa-occurrence
+name: isa_occurrence
+version: '1'
+title: ProteinTraitsMech sequence-inferred occurrences
+description: >-
+  A separate table of computational occurrences on canonical Swiss-Prot sequences.
+  A Pfam occurrence localizes one reported domain by its target alignment. The run,
+  scores, gathering thresholds, and raw evidence are linked through the occurrence ID.
+license: BSD-3-Clause
+prefixes:
+  linkml: https://w3id.org/linkml/
+  proteintraitsmech: https://w3id.org/proteintraitsmech/
+default_prefix: proteintraitsmech
+default_range: string
+imports:
+  - linkml:types
+
+enums:
+  SequenceInferenceEvidenceClass:
+    permissible_values:
+      ISA:
+        title: Inferred by Sequence Annotation
+        meaning: proteintraitsmech:ISA
+  ISACoordinateFrame:
+    permissible_values:
+      UNIPROT_CANONICAL:
+        description: Residues of the exact accession and sequence version in this row.
+  PfamPilotTrait:
+    permissible_values:
+      'Pfam:PF00113':
+      'Pfam:PF03952':
+      'Pfam:PF05295':
+      'Pfam:PF10285':
+
+classes:
+  PfamISAOccurrence:
+    tree_root: true
+    description: >-
+      One Pfam domain aligned to an exact reference protein by the mapped recipe.
+      Repeated domains have separate rows. Independent searches can supply evidence
+      for the same occurrence.
+    attributes:
+      occurrence_id:
+        identifier: true
+        required: true
+        description: >-
+          ptm-isa: followed by the SHA-256 of the canonical JSON object containing
+          all other fields (sorted keys, ASCII, compact separators, no final newline).
+        pattern: '^ptm-isa:[0-9a-f]{64}$'
+      evidence_class:
+        required: true
+        range: SequenceInferenceEvidenceClass
+      trait_id:
+        required: true
+        range: PfamPilotTrait
+      mapping_sha256:
+        description: SHA-256 of the pinned mapping from trait and catalogue recipe to model.
+        required: true
+        pattern: '^[0-9a-f]{64}$'
+      model_accession:
+        description: Versioned ACC of the query Pfam HMM.
+        required: true
+        pattern: '^PF[0-9]{5}\.[1-9][0-9]*$'
+      model_sha256:
+        description: SHA-256 of the exact Pfam HMM bytes.
+        required: true
+        pattern: '^[0-9a-f]{64}$'
+      protein_id:
+        required: true
+        pattern: '^UniProtKB:([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2})$'
+      uniprot_release:
+        required: true
+        pattern: '^[0-9]{4}_[0-9]{2}$'
+      sequence_version:
+        required: true
+        range: integer
+        minimum_value: 1
+      sequence_sha256:
+        required: true
+        pattern: '^[0-9a-f]{64}$'
+      sequence_length:
+        required: true
+        range: integer
+        minimum_value: 1
+      coordinate_frame:
+        required: true
+        range: ISACoordinateFrame
+      intervals:
+        description: The one-based inclusive target alignment interval from a single domain row.
+        required: true
+        multivalued: true
+        inlined_as_list: true
+        range: PfamISAInterval
+        minimum_cardinality: 1
+        maximum_cardinality: 1
+
+  PfamISAInterval:
+    description: One 1-based inclusive interval on the target protein.
+    attributes:
+      start:
+        range: integer
+        minimum_value: 1
+        required: true
+      end:
+        range: integer
+        minimum_value: 1
+        required: true
