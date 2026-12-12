@@ -1,6 +1,6 @@
 # Finding trait occurrences across Swiss-Prot
 
-The first three profiles have completed their full Swiss-Prot runs. The [sequence-example census and next screening tranche](sequence-example-gap-triage.md) reports the resulting coverage, reviewed protein leads and next M5 control.
+The completed Swiss-Prot runs covered the luciferase domain profiles PF05295.17 and PF10285.15 and the zein family profile PF01559.22. The PROSITE avidin matrix PS51326 remains a proposed control. The updated census also reports reviewed protein leads and the native single-protein PsbX control. [Sequence-example census and next screening tranche](sequence-example-gap-triage.md)
 
 Search a frozen protein collection with PTM’s coordinate-producing sequence recipes. Publish each hit that meets its recipe’s match criterion as **ISA (Inferred by Sequence Annotation)**, a proposed PTM evidence class. A protein can acquire such a candidate even when no provider has annotated the trait. A reviewed Swiss-Prot accession identifies the target sequence. The recipe, method-specific match criterion and run receipt support the inference.
 
