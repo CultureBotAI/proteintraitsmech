@@ -154,10 +154,14 @@ def results(hits, targets):
                "fragment_targets": sum(r["fragment"] for r in targets.values()),
                "alignments": dict(Counter("reviewed" if r["reviewed"] else "unreviewed" for r in candidates)),
                "reviewed_trait_accession_pairs": len(pairs["reviewed"]),
-               "additional_unreviewed_trait_accession_pairs": len(pairs["unreviewed"]),
-               "additional_unreviewed_hit_sequence_hashes_vs_all_reviewed_species_targets": len(added_hashes),
+               "additional_unreviewed_trait_accession_pairs": len(pairs["unreviewed"]) if reviewed_hashes else None,
+               "additional_unreviewed_hit_sequence_hashes_vs_all_reviewed_species_targets": (
+                   len(added_hashes) if reviewed_hashes else None),
                "newly_covered_traits_vs_same_species_reviewed": (
                    int(bool(pairs["unreviewed"]) and not pairs["reviewed"]) if reviewed_hashes else None)}
+    if not reviewed_hashes:
+        summary["observed_unreviewed_hit_accessions"] = len(pairs["unreviewed"])
+        summary["observed_unreviewed_hit_sequence_hashes"] = len(added_hashes)
     return jsonl(candidates), summary
 
 

@@ -62,6 +62,10 @@ def test_control_cannot_imply_a_new_trait_or_reviewed_baseline(tmp_path):
     write_source(path, [one])
     _, counts = pilot.results([hit(pilot.CONTROL, 1, 4)], pilot.read_targets(path, "canary"))
     assert counts["newly_covered_traits_vs_same_species_reviewed"] is None
+    assert counts["additional_unreviewed_trait_accession_pairs"] is None
+    assert counts["additional_unreviewed_hit_sequence_hashes_vs_all_reviewed_species_targets"] is None
+    assert counts["observed_unreviewed_hit_accessions"] == 1
+    assert counts["observed_unreviewed_hit_sequence_hashes"] == 1
     write_source(path, [one, one])
     with pytest.raises(ValueError, match="duplicate target"):
         pilot.read_targets(path, "canary")
