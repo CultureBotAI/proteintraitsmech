@@ -12,12 +12,12 @@ def component_id($disease; $section; $name):
     ($disease.pathophysiology[]? | {
       id: component_id($id; "pathophysiology"; .name), label: .name,
       group: "Disease components", categories: ["Pathophysiology"],
-      section: "pathophysiology", downstream: [.downstream[]?.target]
+      section: "pathophysiology", predicate: "downstream", targets: [.downstream[]?.target]
     }),
     ($disease.phenotypes[]? | {
       id: component_id($id; "phenotypes"; .name), label: .name,
       group: "Disease components", categories: ["Phenotypes"],
-      section: "phenotypes", downstream: []
+      section: "phenotypes", predicate: "sequelae", targets: [.sequelae[]?.target]
     })
   ] as $components
 | {
@@ -34,9 +34,9 @@ def component_id($disease; $section; $name):
       ($components[] | . as $component | {
         id, label, group, categories,
         relations: [
-          $component.downstream[] as $name
+          $component.targets[] as $name
           | [$components[] | select(.label == $name)] as $matches
-          | {predicate: "downstream", label: $name,
+          | {predicate: $component.predicate, label: $name,
              target: (if ($matches | length) == 1 then $matches[0].id
                       else component_id($id; "unresolved"; $name) end)}
         ]

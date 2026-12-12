@@ -125,16 +125,26 @@ def test_disease_canary_keeps_typed_and_unresolved_targets_separate():
         "pathophysiology": [{"name": "Mechanism", "downstream": [
             {"target": "Phenotype"}, {"target": "Missing"}
         ]}],
-        "phenotypes": [{"name": "Phenotype"}],
+        "phenotypes": [
+            {"name": "Phenotype", "sequelae": [{"target": "Outcome"}, {"target": "Outside"}]},
+            {"name": "Outcome"},
+        ],
     }
     result = subprocess.run(["jq", "-f", str(SKILL / "scripts" / "dismech_record.jq")],
                             input=json.dumps(source), text=True, capture_output=True, check=True)
     data = json.loads(result.stdout)
     renderer.validate(data)
-    disease, mechanism, phenotype = data["records"]
+    disease, mechanism, phenotype, outcome = data["records"]
     assert disease["categories"] == ["Nutritional"]
     assert disease["relations"][0] == {
         "predicate": "parents", "target": "External family", "label": "External family"
     }
-    assert mechanism["relations"][0]["target"] == phenotype["id"]
+    assert mechanism["relations"][0] == {
+        "predicate": "downstream", "label": "Phenotype", "target": phenotype["id"]
+    }
     assert mechanism["relations"][1]["target"] == "MONDO:example#unresolved/Missing"
+    assert phenotype["relations"] == [
+        {"predicate": "sequelae", "label": "Outcome", "target": outcome["id"]},
+        {"predicate": "sequelae", "label": "Outside", "target": "MONDO:example#unresolved/Outside"},
+    ]
+    assert not outcome["relations"]
