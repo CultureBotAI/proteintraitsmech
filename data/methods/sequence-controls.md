@@ -313,7 +313,7 @@ done
 
 ## Persist Pfam ISA occurrences
 
-`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. It accepts the four exact Pfam 38.2 archive members PF00113.29, PF03952.22, PF05295.17 and PF10285.15. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
+`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. It accepts the exact Pfam 38.2 archive members PF00113.29, PF03952.22, PF05295.17, PF10285.15 and PF01559.22. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
 
 To replay the first control, use the pinned ENO1 registry projection from the SFLD instructions above and a verified Pfam 38.2 archive. In Bash:
 
@@ -361,3 +361,7 @@ The scanner consumes the cohort contract from selector revision `0f11a47184772a7
 To inspect the actual scope, selection algorithm, unique target count and residue count, invoke `just scan-pfam-isa` with the pinned registry, FASTA, model files and both collection-manifest arguments in plan mode (omit `--apply` and `--verify`). The plan reads the cohort products and writes the summary to stdout.
 
 For an independent native replay, run `uv run python scripts/adhoc/replay_isa_pfam_controls.py --help` for the input and output arguments. This oracle reads the pinned Pfam archive, canonical Swiss-Prot FASTA member, O77206 registry row and tracked enolase controls. It runs HMMER directly on the control proteins and writes native reports and `reference.json` to a new private directory. Use `verify_pfam_isa_control.py` to check an existing scanner generation against the same expected calls.
+
+### Maize zein family control
+
+The PF01559.22 profile maps to the Zein family through its exact Pfam accession and synonym. The reviewed maize A30 sequence is UniProtKB:P02859, sequence version 1, with 234 residues in Swiss-Prot 2026_03. The native Pfam 38.2 search at both 24.6-bit gathering cutoffs gives alignments at 23–146 and 147–234 on this protein, corresponding to positions 1–133 and 159–246 in the HMM. Count two localized alignments and one protein–family pair. Each alignment has its own native locator and evidence. The annotated mature chain begins at residue 22. [Maize A30](https://www.uniprot.org/uniprotkb/P02859/entry) · [Source sequencing study](https://doi.org/10.1093/nar/9.19.5163) · [Pfam model](https://www.ebi.ac.uk/interpro/entry/pfam/PF01559/)
