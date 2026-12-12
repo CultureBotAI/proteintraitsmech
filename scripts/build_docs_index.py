@@ -98,6 +98,9 @@ import yaml
 SAFE_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+CONTENT_COMPONENT = Path(__file__).resolve().parents[1] / "docs" / "record-content"
+sys.path.insert(0, str(CONTENT_COMPONENT))
+from facets import Facets, verify as verify_content_component  # noqa: E402
 from docs_protein_sequences import ProteinSequenceRegistry  # noqa: E402
 
 # The bucket count is calculated from serialized detail size. This target sits below the
@@ -112,6 +115,23 @@ MIN_DETAIL_BUCKETS = 256
 # 5x56x33x3 cross-product. Nothing bounds that sparsity, so it is bounded here
 # rather than discovered as a quietly enormous facets.json. See issue #638.
 MAX_CUBE_ROWS = 50_000
+
+# Source fields are the same display lists used by the native record detail page.
+# They have been assessed even when empty. An unavailable projection remains unknown.
+CONTENT_FIELDS = (
+    ("evidence", "Ref", "Evidence references", "ev"),
+    ("synonyms", "Syn", "Synonyms", "syn"),
+    ("cross-references", "Xref", "Source cross-references", "xr"),
+)
+CONTENT_PROFILE = {"version": 1, "features": [
+    {"key": key, "short": short, "label": label} for key, short, label, _ in CONTENT_FIELDS
+]}
+
+
+def content_vector(record: dict) -> str:
+    return "".join("?" if record.get(field) is None else "+" if record[field] else "-"
+                   for _, _, _, field in CONTENT_FIELDS)
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAITS_DIR = REPO_ROOT / "data" / "traits"
@@ -751,6 +771,8 @@ def write_shards(records: list[dict]) -> list[dict]:
                 "categories": [category],
                 "sources": sorted({rec.get("src") for rec in chunk if rec.get("src")}),
                 "statuses": sorted({rec.get("sta") for rec in chunk if rec.get("sta")}),
+                "contentVectors": sorted({rec["cf"] for rec in chunk if "cf" in rec}),
+                "firstId": chunk[0]["id"],
                 "count": len(chunk),
                 "bytes": path.stat().st_size,
             })
@@ -841,6 +863,7 @@ def write_map_coverage(records: list[dict]) -> None:
 
 
 def main() -> int:
+    verify_content_component(CONTENT_COMPONENT)
     protein_sequences = ProteinSequenceRegistry(PROTEIN_REGISTRY)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     load_equivalence()
@@ -854,6 +877,7 @@ def main() -> int:
         if rec is None:
             skipped += 1
             continue
+        rec["cf"] = content_vector(rec)
         records.append(rec)
 
     # Stable sort by identifier so JSON diffs stay small.
@@ -868,6 +892,11 @@ def main() -> int:
         "sta": _tally(records, "sta"),
     }
     cube = _cube(records)
+    content = {
+        "profile": CONTENT_PROFILE,
+        "counts": Facets(CONTENT_PROFILE).counts(rec["cf"] for rec in records),
+        "cube": _cube(records, ("axis", "cat", "src", "sta", "cf")),
+    }
 
     write_labels(records)
     write_map_coverage(records)
@@ -884,6 +913,7 @@ def main() -> int:
                 "total": len(records),
                 "counts": facets,
                 "cube": cube,
+                "content": content,
                 "shards": shards,
                 "detailDir": "detail",
                 "lookup": {"directory": "lookup", "buckets": lookup_count(len(records)),
@@ -932,7 +962,7 @@ def write_labels(records: list[dict]) -> Path:
     return path
 
 
-def _cube(records: list[dict]) -> list[list] | None:
+def _cube(records: list[dict], fields=("axis", "cat", "src", "sta")) -> list[list] | None:
     """Joint distribution of the four faceted fields, or None if it is too large.
 
     With AND-across-groups / OR-within-group facet semantics, exact counts for any
@@ -959,7 +989,7 @@ def _cube(records: list[dict]) -> list[list] | None:
     """
     counts: dict[tuple, int] = {}
     for r in records:
-        key = tuple(r.get(f) or None for f in ("axis", "cat", "src", "sta"))
+        key = tuple(r.get(f) or None for f in fields)
         if not any(key):
             continue
         counts[key] = counts.get(key, 0) + 1

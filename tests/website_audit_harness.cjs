@@ -134,6 +134,29 @@ const run=code=>vm.runInContext(code,context);
  assert.ok(licensedHtml.includes('Source license') && licensedHtml.includes('CC-BY-4.0'));
  assert.ok(!licensedHtml.includes('Source attribution') && !licensedHtml.includes(notice));
  run('RECORDS=[{id:"a",syn:["aacCA2"]},{id:"b",syn:["aacCA2"]}]; QUERY="aacca2"; FILTERED_CACHE=null');assert.equal(run('filterRecords().length'),2);
+ // A full first shard is not a full sorted page when another shard starts earlier.
+ const previousList = run('RECORDS');
+ const previousManifest = run('SHARD_MANIFEST');
+ const parts = {
+   a:[{id:'A', cf:'-'}, ...Array.from({length:60}, (_,i)=>({id:'Y'+String(i).padStart(2,'0'), cf:'+'}))],
+   b:[{id:'B', cf:'+'}], z:[{id:'Z', cf:'+'}]
+ };
+ const fetched = [];
+ run('RECORDS=[]; QUERY=""; SORT="id"; PAGE=0; matchContent=v=>v==="+"; FILTERED_CACHE=null; '+
+     'SHARD_MANIFEST=[{file:"z",firstId:"Z"},{file:"a",firstId:"A"},{file:"b",firstId:"B"}]');
+ shardLoad = async ([file]) => {
+   fetched.push(file);
+   run('RECORDS.push(...'+JSON.stringify(parts[file])+'); LOADED_SHARDS.add('+JSON.stringify(file)+'); FILTERED_CACHE=null');
+ };
+ await run('loadContentPage(["a","b","z"],62,()=>true)');
+ assert.deepEqual(fetched,['a','b']);
+ assert.equal(run('filterRecords()[0].id'), 'B');
+ assert.equal(run('filterRecords()[59].id'), 'Y58');
+ await run('PAGE=1; loadContentPage(["a","b","z"],62,()=>true)');
+ assert.deepEqual(fetched,['a','b','z']);
+ assert.equal(run('filterRecords()[61].id'), 'Z');
+ run('RECORDS='+JSON.stringify(previousList)+'; SHARD_MANIFEST='+JSON.stringify(previousManifest)+
+     '; QUERY="aacca2"; matchContent=null; PAGE=0; LOADED_SHARDS.clear(); FILTERED_CACHE=null');
  // Old list requests must not replace a newer record, either on failure or success.
  run('neededShards=()=>["slow.json"]; refreshFacetCounts=()=>{};');
  for (const fail of [false,true]) {

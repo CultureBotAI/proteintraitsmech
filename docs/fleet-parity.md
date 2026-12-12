@@ -108,6 +108,29 @@ Note also that the *schema* side of knowledge-gap capture already landed: `Discu
 
 ## Verifying
 
+### Catalogue card content
+
+The browser shows and filters the same three fields, in order. **Ref** means the record displays an evidence reference, **Syn** means it displays a synonym, and **Xref** means it displays a source-provided cross-reference. The detail page lists mapping-derived links separately. A missing value means the generator inspected the source record and found no displayed entry for that field. An unavailable field is unassessed. A bookmarked state with zero current records returns an empty result with a reset control.
+
+For the 429,421-record input tree `47eda43e45c40963b11bf06e3a940b2b99a0c768`, all three fields were assessed.
+
+| Content | Present | Missing |
+|---|---:|---:|
+| Evidence references | 78,875 | 350,546 |
+| Synonyms | 136,921 | 292,500 |
+| Source cross-references | 176,839 | 252,582 |
+
+`scripts/build_docs_index.py` owns the profile, three-character vectors, shard bounds and counts for every combination of native filters and content states. CLAW owns the controls, matcher, legend and accessible card strip. The generator verifies the installed component before building. To update or roll back the component, use an immutable commit from a local CLAW checkout and commit the refreshed files in a PR.
+
+```bash
+python docs/record-content/facets.py verify --dest docs/record-content
+python docs/record-content/facets.py refresh --claw "$CLAW_CHECKOUT" --revision "$CLAW_COMMIT" --dest docs/record-content
+```
+
+The pilot's 73 generated listing shards occupy 143,604,760 bytes before HTTP compression. The previous release of the same records used 138,881,129 bytes. With evidence present and synonyms missing, Chrome found 58,290 records across 34 shards. The first 60 identifier-sorted cards required one 1,874,942-byte listing shard and zero detail buckets on desktop and mobile. A native category with 64 records (`STRUCT_ARCHITECTURE`) fetched one 14,347-byte shard, up from 13,643 bytes. `scripts/adhoc/check_record_content_browser.py` reproduces the full source comparison, navigation checks and request measurements.
+
+### Curation checks
+
 ```bash
 just check-vendored-sync     # bytes/modes against claw's pinned immutable manifest
 just validate-history        # every history record against the vendored schema

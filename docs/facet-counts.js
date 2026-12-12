@@ -141,13 +141,14 @@
   // whether the cube was usable. Deriving them separately in the page is what
   // would let it hide values on global counts, or promise filter-aware counts
   // while painting corpus totals.
-  function sidebarState(cube, selected, hasQuery, globalCounts) {
+  function sidebarState(cube, selected, hasQuery, globalCounts, hasContentFilters = false) {
     const subset = countsFor(cube, selected);
     const subsetAware = subset !== null;
     return {
       counts: subset || globalCounts || {},
       subsetAware,
-      note: note(subsetAware, Boolean(hasQuery), KEYS.some(key => values(selected, key).length > 0)),
+      note: note(subsetAware, Boolean(hasQuery),
+        hasContentFilters || KEYS.some(key => values(selected, key).length > 0)),
     };
   }
 

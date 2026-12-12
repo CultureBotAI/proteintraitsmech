@@ -91,6 +91,12 @@ let RECORDS = [];       // all records, sorted by id
 let ID_INDEX = new Map(); // id → record
 let FACETS = { total: 0, counts: {} };
 let SELECTED = { axis: new Set(), src: new Set(), cat: new Set(), sta: new Set() };
+let contentView = null;
+let contentControls = "";
+const contentKeys = ["evidence", "synonyms", "cross-references"];
+const contentStates = ["present", "missing", "unassessed", "inapplicable"];
+let contentSelection = {};
+let matchContent = null;
 let QUERY = "";
 let SORT = "id";
 let PAGE = 0;
@@ -111,6 +117,15 @@ let SHARD_MANIFEST = [];
 const SHARD_LOADER = BrowseShards.createLoader(
   file => fetch("data/" + file),
   part => {
+    // Validate the complete shard before making any of its records visible.
+    if (contentView) {
+      try {
+        const validate = contentView.matching({});
+        for (const record of part) validate(record.cf);
+      } catch {
+        disableContent();
+      }
+    }
     for (const rec of part) {
       RECORDS.push(rec); ID_INDEX.set(rec.id, rec);
     }
@@ -145,7 +160,45 @@ async function fetchJSON(url) {
 }
 
 function neededShards() {
-  return BrowseShards.selectShardFiles(SHARD_MANIFEST, SELECTED, QUERY);
+  const manifest = matchContent ? SHARD_MANIFEST.filter(shard =>
+    !Array.isArray(shard.contentVectors) || shard.contentVectors.some(matchContent)) : SHARD_MANIFEST;
+  return BrowseShards.selectShardFiles(manifest, SELECTED, QUERY || matchContent);
+}
+
+// Keep all four ordinary facet groups' existing OR-within, AND-between semantics.
+// Filtering the complete aggregate cube first makes their counts agree with the strip.
+function selectedContentCube() {
+  if (!matchContent) return FACETS.cube;
+  const cube = FACETS.content?.cube;
+  if (!Array.isArray(cube)) return null;
+  const rows = cube.filter(row => matchContent(row[4]))
+    .map(([axis, cat, src, sta, , count]) => [axis, cat, src, sta, count]);
+  return rows.length ? rows : [[null, null, null, null, 0]];
+}
+
+function selectContent(selection) {
+  contentSelection = selection;
+  matchContent = contentView && Object.keys(selection).length ? contentView.matching(selection) : null;
+  FILTERED_CACHE = null;
+}
+
+function disableContent() {
+  contentView = null;
+  contentControls = "";
+  matchContent = null;
+  FILTERED_CACHE = null;
+  document.querySelectorAll("#facet-scroll .mech-content-filters, #facet-scroll .content-totals")
+    .forEach(node => { node.hidden = true; });
+  if (document.getElementById("clear-facets")) refreshFacetCounts();
+}
+
+function unavailableContentSelection() {
+  return !contentView && Object.keys(contentSelection).length > 0;
+}
+
+function renderUnavailableContent(results) {
+  results.innerHTML = '<div class="empty">Results for the selected record content are unavailable. Use Clear all to remove the filters.</div>';
+  announceListCount("Results for the selected record content are unavailable.");
 }
 
 async function boot() {
@@ -160,6 +213,25 @@ async function boot() {
   }
   SHARD_MANIFEST = (FACETS.shards && FACETS.shards.length)
     ? FACETS.shards : [{ file: "records.json" }];
+  if (FACETS.content && globalThis.MechContentFacets) {
+    try {
+      const {profile, counts, cube} = FACETS.content;
+      const viewer = globalThis.MechContentFacets.create(profile);
+      if (profile.features.length !== contentKeys.length ||
+          !contentKeys.every((key, i) => profile.features[i].key === key)) {
+        throw new Error("Unexpected record-content profile");
+      }
+      const validate = viewer.matching({});
+      for (const row of cube || []) validate(row[4]);
+      for (const shard of SHARD_MANIFEST) {
+        for (const vector of shard.contentVectors || []) validate(vector);
+      }
+      contentControls = viewer.controls(counts);
+      contentView = viewer;
+    } catch {
+      disableContent();
+    }
+  }
 
   document.getElementById("record-count").textContent =
     FACETS.total.toLocaleString() + " records";
@@ -182,6 +254,20 @@ function setCatalogueView(active) {
   document.getElementById("clear-facets").disabled = active;
 }
 
+function restoreContentControl(control, value) {
+  for (const previous of control.querySelectorAll("option[data-bookmark-state]")) {
+    if (previous.value !== value) previous.remove();
+  }
+  // Zero-cohort states stay visible for saved bookmarks that still select them.
+  if (["unassessed", "inapplicable"].includes(value) && ![...control.options].some(o => o.value === value)) {
+    const option = new Option(value === "unassessed" ? "Not assessed (0)" : "Inapplicable (0)", value);
+    option.disabled = true;
+    option.dataset.bookmarkState = "";
+    control.add(option);
+  }
+  control.value = value;
+}
+
 // The sidebar describes the active list, including while viewing one of its records.
 function restoreBrowseControls(hash, initialQuery = "") {
   const state = new URLSearchParams(hash.replace(/^#/, ""));
@@ -192,10 +278,22 @@ function restoreBrowseControls(hash, initialQuery = "") {
   SORT = ["id", "label", "label-desc", "axis", "source"].includes(sort) ? sort : "id";
   document.getElementById("sort").value = SORT;
   applyHashFacets(parseHashParams(hash));
+  const selection = {};
+  for (const key of contentKeys) {
+    const value = state.get("content-" + key);
+    if (contentStates.includes(value)) selection[key] = value;
+  }
+  for (const control of document.querySelectorAll("select[data-content-filter]")) {
+    restoreContentControl(control, selection[control.dataset.contentFilter] || "");
+  }
+  selectContent(selection);
+  updateActiveCount();
+  refreshFacetCounts();
   PAGE = Math.max(0, Number.parseInt(state.get("page"), 10) || 0);
 }
 
 async function route() {
+  announceListCount("");
   const h = window.location.hash;
   const isCatalogue = h === "#diagrams";
   const isRecord = h.startsWith("#record=");
@@ -265,6 +363,7 @@ function syncResultsHash() {
   for (const [key, values] of Object.entries(SELECTED)) {
     for (const value of values) params.append(key, value);
   }
+  for (const [key, value] of Object.entries(contentSelection)) params.set("content-" + key, value);
   const query = document.getElementById("q").value.trim();
   if (query) params.set("q", query);
   if (SORT && SORT !== "id") params.set("sort", SORT);
@@ -312,6 +411,10 @@ function applyHashFacets(params) {
 function renderFacetSidebar() {
   const scroll = document.getElementById("facet-scroll");
   const parts = [];
+  if (contentView) {
+    parts.push(contentControls);
+    parts.push('<p class="content-totals">Record content counts cover the full catalogue.</p>');
+  }
   for (const grp of FACET_GROUPS) {
     const counts = FACETS.counts[grp.key] || {};
     const entries = Object.entries(counts);
@@ -340,6 +443,20 @@ function renderFacetSidebar() {
       <span id="active-count" class="count"></span>
     </div>`);
   scroll.innerHTML = parts.join("");
+  scroll.querySelectorAll("select[data-content-filter]").forEach(control => {
+    control.addEventListener("change", () => {
+      restoreContentControl(control, control.value);
+      const selection = {...contentSelection};
+      if (control.value) selection[control.dataset.contentFilter] = control.value;
+      else delete selection[control.dataset.contentFilter];
+      selectContent(selection);
+      PAGE = 0;
+      updateActiveCount();
+      refreshFacetCounts();
+      syncResultsHash();
+      renderList();
+    });
+  });
 
   scroll.querySelectorAll("input[type=checkbox]").forEach(el => {
     el.addEventListener("change", () => {
@@ -365,6 +482,8 @@ function renderFacetSidebar() {
   });
   document.getElementById("clear-facets").addEventListener("click", () => {
     for (const k of Object.keys(SELECTED)) SELECTED[k].clear();
+    selectContent({});
+    scroll.querySelectorAll("select[data-content-filter]").forEach(el => restoreContentControl(el, ""));
     scroll.querySelectorAll(".facet-item").forEach(i => i.classList.remove("is-selected"));
     scroll.querySelectorAll("input[type=checkbox]").forEach(el => (el.checked = false));
     scroll.querySelectorAll(".facet-group").forEach(g => setGroupExpanded(g, false));
@@ -391,7 +510,7 @@ function setGroupExpanded(group, open) {
 }
 
 function updateActiveCount() {
-  const n = Object.values(SELECTED).reduce((a, s) => a + s.size, 0);
+  const n = Object.values(SELECTED).reduce((a, s) => a + s.size, Object.keys(contentSelection).length);
   const el = document.getElementById("active-count");
   el.textContent = n ? `${n} active` : "";
 }
@@ -408,7 +527,7 @@ function updateActiveCount() {
 // reading. It must never claim subset-aware counts while painting global ones.
 function refreshFacetCounts() {
   const state = BrowseFacetCounts.sidebarState(
-    FACETS.cube, SELECTED, QUERY, FACETS.counts);
+    selectedContentCube(), SELECTED, QUERY, FACETS.counts, Boolean(matchContent));
 
   document.querySelectorAll("#facet-scroll .facet-group").forEach(group => {
     const key = group.dataset.key;
@@ -483,6 +602,7 @@ function filterRecords() {
   const qs = QUERY;
   const anyFacet = Object.values(SELECTED).some(s => s.size > 0);
   let out = RECORDS;
+  if (matchContent) out = out.filter(record => matchContent(record.cf));
   if (anyFacet) {
     out = out.filter(r =>
       (!SELECTED.axis.size || SELECTED.axis.has(r.axis)) &&
@@ -501,7 +621,9 @@ function filterRecords() {
       (r.chemx && r.chemx.some(n => n.toLowerCase().includes(qs)))
     );
   }
-  if (SORT && SORT !== "id") {
+  if (SORT === "id" && matchContent) {
+    out = out.slice().sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  } else if (SORT && SORT !== "id") {
     out = out.slice().sort((a, b) => {
       if (SORT === "label") return String(a.label || a.id || "").localeCompare(String(b.label || b.id || ""));
       if (SORT === "label-desc") return String(b.label || b.id || "").localeCompare(String(a.label || a.id || ""));
@@ -518,14 +640,38 @@ function filterRecords() {
 /* List view                                                          */
 /* ------------------------------------------------------------------ */
 
+// For an identifier-sorted content selection, the cube already supplies the
+// full result count. A shard whose smallest ID follows this page's last match
+// cannot contribute to the page. Fetch other sort orders or text searches in full.
+async function loadContentPage(need, total, isCurrent) {
+  const cutoffIndex = Math.min(total, (PAGE + 1) * PAGE_SIZE) - 1;
+  if (cutoffIndex < 0) return;
+  const required = new Set(need);
+  const remaining = SHARD_MANIFEST.filter(s => required.has(s.file) && !LOADED_SHARDS.has(s.file))
+    .sort((a, b) => a.firstId < b.firstId ? -1 : a.firstId > b.firstId ? 1 : 0);
+  for (const shard of remaining) {
+    if (!isCurrent() || unavailableContentSelection()) return;
+    const known = filterRecords();
+    if (known.length === total || (known[cutoffIndex] && known[cutoffIndex].id < shard.firstId)) break;
+    await loadShards([shard.file]);
+  }
+}
+
+function announceListCount(message) {
+  const status = document.getElementById("content-results-status");
+  if (status) status.textContent = message;
+}
+
 async function renderList() {
+  announceListCount("");
   document.title = "Browse — ProteinTraitsMech";
   const generation = ++LIST_RENDER_GENERATION;
   const hash = window.location.hash;
   const isCurrent = () => generation === LIST_RENDER_GENERATION && window.location.hash === hash;
   const results = document.getElementById("results");
+  if (unavailableContentSelection()) return renderUnavailableContent(results);
   const need = neededShards();
-  const hasSelection = QUERY || Object.values(SELECTED).some(values => values.size > 0);
+  const hasSelection = QUERY || matchContent || Object.values(SELECTED).some(values => values.size > 0);
 
   // Landing: nothing selected and no query — don't bulk-load the corpus; the
   // facet panel (global counts) is already shown, so prompt the user to pick.
@@ -536,7 +682,7 @@ async function renderList() {
         <strong>${n.toLocaleString()}</strong><span>${escapeHTML(a)}</span></a>`).join("");
     results.innerHTML = `<div class="landing">
       <p><strong>${FACETS.total.toLocaleString()} trait records.</strong>
-      Pick an axis, category or source on the left — or search — to load records.
+      Choose a record-content filter, axis, category or source, or search to load records.
       (Records are loaded from filter-aware shards on demand.)</p>
       <div class="axis-cards">${cards}</div></div>`;
     return;
@@ -544,28 +690,37 @@ async function renderList() {
 
   // Load only shards intersecting every active facet; show a spinner while fetching.
   const missing = need.filter(file => !LOADED_SHARDS.has(file));
+  const cube = !QUERY && matchContent && SORT === "id" && SHARD_MANIFEST.every(shard => shard.firstId)
+    ? selectedContentCube() : null;
+  const exactTotal = cube ? BrowseFacetCounts.matchingTotal(cube, SELECTED) : null;
+  if (exactTotal !== null) PAGE = Math.min(PAGE, Math.max(0, Math.ceil(exactTotal / PAGE_SIZE) - 1));
   if (missing.length) {
-    results.innerHTML = `<div class="empty">Loading ${missing.length} shard${missing.length === 1 ? "" : "s"}…</div>`;
+    const loading = exactTotal !== null ? "Loading matching records…"
+      : `Loading ${missing.length} shard${missing.length === 1 ? "" : "s"}…`;
+    results.innerHTML = `<div class="empty">${loading}</div>`;
     try {
-      await loadShards(need);
+      if (exactTotal !== null) await loadContentPage(need, exactTotal, isCurrent);
+      else await loadShards(need);
     } catch (error) {
       if (!isCurrent()) return;
       return renderShardLoadFailure(error);
     }
     if (!isCurrent()) return;
+    if (unavailableContentSelection()) return renderUnavailableContent(results);
     refreshFacetCounts();
   }
 
   const list = filterRecords();
-  const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+  const total = exactTotal ?? list.length;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (PAGE >= pages) PAGE = pages - 1;
   const slice = list.slice(PAGE * PAGE_SIZE, (PAGE + 1) * PAGE_SIZE);
 
   const header = `
     <div class="results-header">
       <div class="summary">
-        ${list.length.toLocaleString()} record${list.length === 1 ? "" : "s"}
-        ${(QUERY || Object.values(SELECTED).some(s => s.size)) ? "· filtered" : ""}
+        ${total.toLocaleString()} record${total === 1 ? "" : "s"}
+        ${hasSelection ? "· filtered" : ""}
       </div>
       <div class="paging">
         <button ${PAGE === 0 ? "disabled" : ""} onclick="_go(-1)">‹ Prev</button>
@@ -573,8 +728,9 @@ async function renderList() {
         <button ${PAGE >= pages - 1 ? "disabled" : ""} onclick="_go(1)">Next ›</button>
       </div>
     </div>`;
+  announceListCount(total.toLocaleString() + " matching records. Page " + (PAGE + 1) + " of " + pages + ".");
 
-  if (list.length === 0) {
+  if (total === 0) {
     results.innerHTML = header + `<div class="empty">No records match. Clear filters or the search box.</div>`;
     return;
   }
@@ -590,6 +746,7 @@ async function renderList() {
       <a class="card-main" href="#record=${encodeURIComponent(r.id)}">
         <div class="cid">${escapeHTML(r.id)}</div>
         <h3>${escapeHTML(r.label)}</h3>
+        ${contentView ? contentView.strip(r.cf) : ""}
         <p>${escapeHTML(r.def || "")}</p>
       </a>
       <div class="pills">
@@ -600,7 +757,8 @@ async function renderList() {
       </div>
     </div>`).join("");
 
-  results.innerHTML = header + `<div class="grid">${cards}</div>` + header;
+  const legend = contentView ? contentView.legend() : "";
+  results.innerHTML = header + legend + `<div class="grid">${cards}</div>` + header;
 }
 
 // Called by inline paging buttons.
