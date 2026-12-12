@@ -376,16 +376,19 @@ def test_reviewed_cohort_readonly(name, pin, scope, count, fragments, complete):
     assert len(targets) == count and sum(row["fragment"] for row in targets.values()) == fragments
 
 
-def test_zein_family_mapping_requires_the_pinned_category_path_and_model_name(tmp_path, monkeypatch):
-    acc = "PF01559.22"
-    raw = b"HMMER3/f [test]\nNAME  Zein\nACC   PF01559.22\nLENG  246\nALPH  amino\nGA    24.6 24.6;\n//\n"
-    model = tmp_path / "zein.hmm"
+@pytest.mark.parametrize(("acc", "name", "length", "ga", "slug"), [
+    ("PF01559.22", "Zein", 246, 24.6, "zein-pf01559"),
+    ("PF06596.17", "PsbX", 39, 25.0, "psbx-pf06596"),
+])
+def test_family_mapping_requires_the_pinned_category_path_and_model_name(tmp_path, monkeypatch, acc, name, length, ga, slug):
+    raw = f"HMMER3/f [test]\nNAME  {name}\nACC   {acc}\nLENG  {length}\nALPH  amino\nGA    {ga} {ga};\n//\n".encode()
+    model = tmp_path / "family.hmm"
     model.write_bytes(raw)
-    slug, _ = inputs.PILOT_MODELS[acc]
+    assert inputs.PILOT_MODELS[acc][0] == slug
     monkeypatch.setitem(inputs.PILOT_MODELS, acc, (slug, hashlib.sha256(raw).hexdigest()))
     (mapping, _), = inputs.load_models(ROOT, REVISION, [model])
-    assert mapping["trait_id"] == "Pfam:PF01559" and mapping["model_name"] == "Zein"
-    assert mapping["trait_path"] == "data/traits/sequence/family/pfam/zein-pf01559.yaml"
+    assert mapping["trait_id"] == "Pfam:" + acc.split(".")[0] and mapping["model_name"] == name
+    assert mapping["trait_path"] == f"data/traits/sequence/family/pfam/{slug}.yaml"
     original = inputs._git_blob
     for old, wrong in ((b"SEQ_FAMILY", b"SEQ_DOMAIN"), (b"EXACT_SYNONYM", b"RELATED_SYNONYM")):
         def changed(repo, revision, path):

@@ -16,6 +16,9 @@ from test_scan_pfam_isa import ACCESSION, _case  # noqa: E402
 
 
 def test_expected_case_members_and_intervals():
+    targets, psbx = verify.control("psbx")
+    assert targets == {"UniProtKB:P51197": (1, "9c31295dc615b7f174143ecdcc1ecea8d9d9e387015304c2f01918bb6417e8c1")}
+    assert psbx == {("PF06596.17", "UniProtKB:P51197"): [(1, 39, "65.9", 1, 39)]}
     _, canary = verify.control("canary")
     assert canary == {("PF00113.29", "UniProtKB:P06733"): [(143, 430, "497.3")]}
     targets, panel = verify.control("panel")

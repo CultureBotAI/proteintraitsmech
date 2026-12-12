@@ -43,6 +43,7 @@ PILOT_MODELS = {
     "PF01559.22": ("zein-pf01559", "409fce1149d0d26694b01971aa437d15c13c530cef5e06152e8df78bfe53d334"),
     "PF03952.22": ("enolase-n-pf03952", "6f83d04c85f6b332568cf1a6005d1ca03fa8a274501c34d7fbd7a5459a6c0992"),
     "PF05295.17": ("luciferase-n-pf05295", "daec1c5b7e0efd7a859d4bf532b26c2abc9f073f1b537854cde846187f362dc3"),
+    "PF06596.17": ("psbx-pf06596", "c130b2990623ba1e817324b6b2aa3f658918e552437e8f99b68b7ed8d5cb258d"),
     "PF10285.15": ("luciferase-cat-pf10285", "3da53f30d6c6d55b8127ebeba9fcf527b7b5f5556afa06f5bc11f3554b52564e"),
 }
 PFAM_URL = "https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/Pfam-A.hmm.gz"
@@ -154,7 +155,7 @@ def load_models(repo: Path, revision: str, model_paths: list[Path]) -> list[tupl
             raise ValueError(f"duplicate Pfam model {accession}")
         name, length, ga = profile_metadata(raw, accession)
         slug, digest = PILOT_MODELS[accession]
-        category = "family" if accession == "PF01559.22" else "domain"
+        category = "family" if accession in {"PF01559.22", "PF06596.17"} else "domain"
         trait_path = f"data/traits/sequence/{category}/pfam/{slug}.yaml"
         trait_bytes = _git_blob(repo, revision, trait_path)
         trait = yaml.safe_load(trait_bytes)

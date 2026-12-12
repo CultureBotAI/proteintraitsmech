@@ -313,7 +313,7 @@ done
 
 ## Persist Pfam ISA occurrences
 
-`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. It accepts the exact Pfam 38.2 archive members PF00113.29, PF03952.22, PF05295.17, PF10285.15 and PF01559.22. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
+`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. It accepts the exact Pfam 38.2 archive members PF00113.29, PF01559.22, PF03952.22, PF05295.17, PF06596.17 and PF10285.15. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
 
 To replay the first control, use the pinned ENO1 registry projection from the SFLD instructions above and a verified Pfam 38.2 archive. In Bash:
 
@@ -367,3 +367,9 @@ For an independent native replay, run `uv run python scripts/adhoc/replay_isa_pf
 The PF01559.22 profile maps to the Zein family through its exact Pfam accession and synonym. The reviewed maize A30 sequence is UniProtKB:P02859, sequence version 1, with 234 residues in Swiss-Prot 2026_03. The native Pfam 38.2 search at both 24.6-bit gathering cutoffs gives alignments at 23–146 and 147–234 on this protein, corresponding to positions 1–133 and 159–246 in the HMM. Count two localized alignments and one protein–family pair. Each alignment has its own native locator and evidence. The annotated mature chain begins at residue 22. [Maize A30](https://www.uniprot.org/uniprotkb/P02859/entry) · [Source sequencing study](https://doi.org/10.1093/nar/9.19.5163) · [Pfam model](https://www.ebi.ac.uk/interpro/entry/pfam/PF01559/)
 
 After normal manifest verification, run `uv run python scripts/adhoc/verify_pfam_isa_control.py zein RESULT` on the completed single-target generation. The checker verifies the reviewed sequence and maize taxon, replays the complete family mapping at the generation's recorded PTM revision, and checks the Pfam model digest, target intervals, model spans and domain scores against the independent control.
+
+### Red-algal PsbX family control
+
+The Pfam 38.2 family model PF06596.17 matches the exact PsbX synonym of the PTM trait. Its 39-position profile has sequence and domain gathering cutoffs of 25 bits. The unmodified archive member has SHA-256 `c130b2990623ba1e817324b6b2aa3f658918e552437e8f99b68b7ed8d5cb258d`. Extract it with `scripts/pfam_isa_inputs.py --model PF06596.17` using the release archive and a new output directory. The scanner checks the original HMM member bytes.
+
+Use `--protein-id UniProtKB:P51197` with the frozen Swiss-Prot 2026_03 registry for the single-target control. Native HMMER 3.4 places the alignment at residues 1–39 on the 39-residue *Porphyra purpurea* protein (sequence version 1), spanning model positions 1–39. The domain scores 65.9 bits. After the standard `--apply` and `--verify` steps, run `uv run python scripts/adhoc/verify_pfam_isa_control.py psbx RESULT` to compare the production result with these expectations. Retain the selected sequence identity, model mapping, and local coordinates in the ISA output. [Reviewed protein](https://www.uniprot.org/uniprotkb/P51197/entry) · [Pfam family](https://www.ebi.ac.uk/interpro/entry/pfam/PF06596/)
