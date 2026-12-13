@@ -89,14 +89,12 @@ def _index_dat(path, proteins):
     return entries
 
 
-def _resolve(protein, registry, reference_row, profile_row, dat_row):
+def _resolve(protein, reference_row, profile_row, dat_row):
     for row in (dat_row, profile_row, reference_row):
         if isinstance(row, str):
             return row
     reference, registry_line, registry_hash = reference_row
     profile, profile_line, profile_hash = profile_row
-    if validate_protein_reference(reference, path=registry, line=registry_line):
-        return "invalid registry reference"
     raw = dat_row.decode("utf-8")
     entry, = parse_flatfile(raw)
     if (entry.accession != protein.removeprefix("UniProtKB:") or "Reviewed;" not in raw.splitlines()[0]
@@ -131,16 +129,19 @@ def load_sources(proteins, profiles: Path, dat_gz: Path, registry: Path, *, othe
     siblings = set(other_registry_ids)
     reference_rows = _index_jsonl(registry, "protein_id", proteins | siblings, REGISTRY_HASH)
     sibling_references = {}
-    for protein in sorted(siblings & reference_rows.keys()):
-        row = reference_rows[protein]
-        require(not isinstance(row, str), f"ambiguous sibling registry reference {protein}")
-        reference, line, _ = row
-        require(not validate_protein_reference(reference, path=registry, line=line),
-                f"invalid sibling registry reference {protein}")
-        sibling_references[protein] = reference
+    for protein, row in reference_rows.items():
+        if not isinstance(row, str):
+            reference, line, _ = row
+            if validate_protein_reference(reference, path=registry, line=line):
+                row = "invalid registry reference"
+        if isinstance(row, str):
+            require(protein in proteins, f"unusable sibling registry reference {protein}: {row}")
+            reference_rows[protein] = row
+        elif protein in siblings:
+            sibling_references[protein] = row[0]
     dat_rows = _index_dat(dat_gz, proteins)
     return {
-        protein: _resolve(protein, registry, reference_rows.get(protein, "missing registry entry"),
+        protein: _resolve(protein, reference_rows.get(protein, "missing registry entry"),
                           profile_rows.get(protein, "missing original profile row"),
                           dat_rows.get(protein, "primary accession absent from pinned Swiss-Prot DAT"))
         for protein in sorted(proteins)

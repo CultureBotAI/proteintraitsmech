@@ -121,3 +121,19 @@ def test_ambiguous_or_invalid_siblings_cannot_count_as_sequence_backed(tmp_path,
     paths = write_sources(tmp_path, monkeypatch, references=references)
     with pytest.raises(ValueError, match="sibling registry reference"):
         index.load_sources([SECONDARY], *paths, other_registry_ids=[PID])
+
+
+@pytest.mark.parametrize(("bad_rows", "reason"), [
+    ((REFERENCE, REFERENCE), "duplicate protein_id"),
+    ((dict(REFERENCE, sequence_sha256="0" * 64),), "invalid registry"),
+])
+def test_bad_target_also_requested_as_sibling_is_a_local_hold(tmp_path, monkeypatch, bad_rows, reason):
+    good = "UniProtKB:P10002"
+    second_dat = DAT.replace(b"P56775", b"P10002").replace(b"P10001", b"P10003")
+    paths = write_sources(tmp_path, monkeypatch,
+                          references=(*bad_rows, dict(REFERENCE, protein_id=good)),
+                          profiles=(PROFILE, dict(PROFILE, accession=good)), dat=DAT + second_dat)
+    sources, siblings = index.load_sources([PID, good], *paths, other_registry_ids=[PID, good])
+    assert reason in sources[PID]
+    assert isinstance(sources[good], index.Source)
+    assert siblings == {good: sources[good].reference}
