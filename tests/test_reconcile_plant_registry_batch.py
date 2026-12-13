@@ -139,8 +139,55 @@ def test_only_pinned_cohort_members_can_be_selected(tmp_path, monkeypatch):
     assert rows and batch.select_rows(None, False, rows[0][0]) == [r for r in rows if r[0] == rows[0][0]]
     with pytest.raises(ValueError, match="no selected plants"):
         batch.select_rows(None, False, "InterPro:IPR000000")
-    altered = tmp_path / "cohort.tsv"
-    altered.write_bytes(batch.COHORT.read_bytes() + b"\n")
-    monkeypatch.setattr(batch, "COHORT", altered)
+    name, _ = batch.COHORTS[batch.DEFAULT_COHORT]
+    altered = tmp_path / "data/methods" / name
+    altered.parent.mkdir(parents=True)
+    altered.write_bytes((batch.pilot.ROOT / "data/methods" / name).read_bytes() + b"\n")
+    monkeypatch.setattr(batch.pilot, "ROOT", tmp_path)
     with pytest.raises(ValueError, match="checksum"):
         batch.select_rows(None, False, None)
+
+
+@pytest.mark.parametrize("cohort", [batch.DEFAULT_COHORT, "plant-carbon"])
+def test_cli_reports_selected_manifest(cohort, monkeypatch, capsys):
+    import json
+
+    rows = batch.select_rows(None, False, None, cohort)
+    trait, protein, _ = rows[0]
+    argv = ["reconcile", "--profiles", "profiles", "--dat-gz", "dat", "--cohort", "--trait", trait]
+    if cohort != batch.DEFAULT_COHORT:
+        argv += ["--cohort-name", cohort]
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(batch, "load_sources", lambda *args, **kwargs: ({protein: "mock source hold"}, {}))
+    batch.main()
+    report = json.loads(capsys.readouterr().out)
+    name, digest = batch.COHORTS[cohort]
+    assert report["cohort_sha256"] == digest == hashlib.sha256((batch.pilot.ROOT / "data/methods" / name).read_bytes()).hexdigest()
+    assert [row["trait_id"] for row in report["rows"]] == [trait]
+
+
+@pytest.mark.parametrize(("second", "error"), [
+    (("InterPro:IPR000001", "UniProtKB:P56775", "data/traits/sequence/family/b.yaml"), "duplicate trait"),
+    (("InterPro:IPR000002", "UniProtKB:P56775", "data/traits/sequence/family/a.yaml"), "duplicate trait"),
+    (("InterPro:IPR000002", "UniProtKB:P56775-2", "data/traits/sequence/family/b.yaml"), "canonical protein"),
+    (("InterPro:IPR000002", "UniProtKB:P56775", "data/traits/sequence/../other/b.yaml"), "invalid record path"),
+])
+def test_named_manifest_rejects_invalid_rows_before_filter(second, error, tmp_path, monkeypatch):
+    path = tmp_path / "data/methods/cohort.tsv"
+    path.parent.mkdir(parents=True)
+    path.write_text("trait_id\tprotein_id\trecord_path\n"
+                    "InterPro:IPR000001\tUniProtKB:P56775\tdata/traits/sequence/family/a.yaml\n"
+                    + "\t".join(second) + "\n")
+    monkeypatch.setattr(batch.pilot, "ROOT", tmp_path)
+    monkeypatch.setitem(batch.COHORTS, "plant-carbon", (path.name, hashlib.sha256(path.read_bytes()).hexdigest()))
+    with pytest.raises(ValueError, match=error):
+        batch.select_rows(None, False, "InterPro:IPR000001", "plant-carbon")
+
+
+def test_named_cohort_cannot_be_combined_with_controls(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["reconcile", "--profiles", "p", "--dat-gz", "d", "--controls",
+                                     "--cohort-name", "plant-carbon"])
+    with pytest.raises(SystemExit) as error:
+        batch.main()
+    assert error.value.code == 2
+    assert "--cohort-name requires --cohort" in capsys.readouterr().err
