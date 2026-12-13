@@ -14,21 +14,16 @@ import sys
 
 import yaml
 
+from plant_registry_coverage import sequence_backed
+
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "c46193af8f07f131c389f169f302a4fe7d724812"
 NAMES = re.compile(r"photosystem|light-harvest|chlorophyll-a-b-binding|ribulose.*carboxylase|cytochrome-b6-f")
-PINS = ("uniprot_release", "sequence_version", "sequence_sha256")
 
 
 def git_output(*args):
     return subprocess.check_output(["git", "-C", ROOT, *args])
-
-
-def sequence_backed(example, registry):
-    if example.get("sequence") or example.get("qualification_status") == "QUALIFIED":
-        return True
-    return tuple(example.get(key) for key in PINS) == registry.get(example["protein_id"])
 
 
 def select():
@@ -38,7 +33,7 @@ def select():
         protein = row["protein_id"]
         if protein in registry:
             raise ValueError(f"Duplicate frozen registry accession {protein}")
-        registry[protein] = tuple(row[key] for key in PINS)
+        registry[protein] = row
 
     paths = git_output("ls-tree", "-r", "--name-only", BASE, "data/traits/sequence").decode().splitlines()
     selected = []
@@ -53,7 +48,7 @@ def select():
         if not examples:
             counts["no_existing_example"] += 1
             continue
-        if any(sequence_backed(example, registry) for example in examples):
+        if sequence_backed(record, path, registry):
             counts["already_sequence_backed"] += 1
             continue
         carriers = [
