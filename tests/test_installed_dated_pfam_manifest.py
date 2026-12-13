@@ -28,7 +28,7 @@ def registry_rows():
 
 def test_all_manifest_targets_have_reviewed_receipts():
     assert set(RECEIPTS) == set(TARGETS)
-    assert len(set(RECEIPTS.values())) == len(RECEIPTS)
+    assert len({row["receipt_sha256"] for row in RECEIPTS.values()}) == len(RECEIPTS)
 
 
 @pytest.mark.parametrize("trait", sorted(RECEIPTS))
@@ -42,7 +42,10 @@ def test_installed_manifest_observation(trait, registry_rows):
     assert example.get("qualification_status", "LEGACY_UNVERIFIED") == "LEGACY_UNVERIFIED"
     assert not example.get("trait_occurrences")
 
-    receipt_sha = RECEIPTS[trait]
+    reviewed = RECEIPTS[trait]
+    assert target.blob == reviewed["historical_blob"]
+    assert capture.http_date == reviewed["http_date"]
+    receipt_sha = reviewed["receipt_sha256"]
     path = f"data/provenance/sequence_observations/{receipt_sha}.json"
     raw = (ROOT / path).read_bytes()
     assert sha256(raw).hexdigest() == receipt_sha

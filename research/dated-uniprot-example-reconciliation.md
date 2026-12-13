@@ -46,7 +46,9 @@ The [reviewed manifest](../data/provenance/dated_uniprot_pfam_manifest.json) nam
 
 Add the capture and target to the manifest after verifying the original files. Run the command above with the corresponding trait and source files. Use `--emit-receipt` to produce the receipt and commit it at `data/provenance/sequence_observations/<receipt-sha256>.json`. Dry-run the installed command, apply the single link, check the citation and confirm a second application reports zero writes before processing another target.
 
-Record the independently checked receipt SHA-256 in [the offline test fixtures](../tests/fixtures/dated_pfam_receipts.json). CI checks the installed citation, its committed Git blob, and the corresponding registry row for every manifest target.
+For a new receipt or first installation, use a checkout containing the original historical commit. The command verifies its path and both original file digests. A shallow checkout can replay a previously committed installation by checking its cited receipt and reconstructing the original bytes.
+
+Record the independently checked receipt SHA-256, original record's Git blob and response HTTP Date in [the offline test fixtures](../tests/fixtures/dated_pfam_receipts.json). CI checks these values along with the installed citation and frozen registry row for every manifest target.
 
 ## Two Arabidopsis photosynthesis examples
 

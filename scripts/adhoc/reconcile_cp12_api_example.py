@@ -34,16 +34,36 @@ def git_blob(root, spec):
     return result.stdout
 
 
-def historical_bytes(root, target):
-    before = git_blob(root, target.blob)
-    if hashlib.sha256(before).hexdigest() != target.sha256:
-        raise ValueError(f"{target.path}: historical record checksum differs")
-    # The commit can disappear after squash or be omitted by a shallow checkout.
-    # When present it must identify this exact original at the specified path.
+def git_blob_id(raw):
+    return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw, usedforsecurity=False).hexdigest()
+
+
+def historical_bytes(root, target, receipt_raw=None, current=None):
     base = subprocess.run(["git", "-C", str(root), "cat-file", "-t", target.base], capture_output=True)
     if base.returncode == 0:
-        if base.stdout.strip() != b"commit" or git_blob(root, f"{target.base}:{target.path}") != before:
-            raise ValueError(f"{target.path}: historical commit and blob differ")
+        if base.stdout.strip() != b"commit":
+            raise ValueError(f"{target.path}: expected a historical commit")
+        before = git_blob(root, f"{target.base}:{target.path}")
+    else:
+        # A shallow or squashed checkout can replay a committed installation.
+        # Reconstruct its original and authenticate it with both independent pins.
+        if current is None or receipt_raw is None:
+            raise ValueError(f"{target.path}: historical commit is unavailable")
+        relative, _ = receipt_location(receipt_raw)
+        if (git_blob(root, f"HEAD:{relative}") != receipt_raw or (root / relative).read_bytes() != receipt_raw
+                or git_blob(root, f"HEAD:{target.path}") != current):
+            raise ValueError(f"{target.path}: historical commit is required for a new observation")
+        marker = f"- protein_id: UniProtKB:{target.accession}".encode("ascii")
+        lines = current.splitlines(keepends=True)
+        matches = [i for i, line in enumerate(lines) if line.strip() == marker]
+        if len(matches) != 1:
+            raise ValueError(f"{target.path}: expected one installed example")
+        first = matches[0] + 1
+        before = b"".join(lines[:first] + lines[first + len(PIN_FIELDS) + 1:])
+    if git_blob_id(before) != target.blob:
+        raise ValueError(f"{target.path}: historical commit and blob differ")
+    if hashlib.sha256(before).hexdigest() != target.sha256:
+        raise ValueError(f"{target.path}: historical record checksum differs")
     return before
 
 
@@ -51,12 +71,14 @@ def receipt_location(raw):
     # GitHub's blob URL survives branch deletion or squash as long as this
     # receipt is in the tree. The public filename also carries its SHA-256.
     sha256 = hashlib.sha256(raw).hexdigest()
-    oid = hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw, usedforsecurity=False).hexdigest()
+    oid = git_blob_id(raw)
     return (Path("data/provenance/sequence_observations") / f"{sha256}.json",
             f"https://api.github.com/repos/CultureBotAI/proteintraitsmech/git/blobs/{oid}")
 
 
-def reconcile(root, receipt, apply, trait=TRAIT_ID):
+def reconcile(root, receipt, apply, trait=TRAIT_ID, *, emit=False):
+    if emit and apply:
+        raise ValueError("receipt emission and installation are separate operations")
     target = TARGETS[trait]
     protein = f"UniProtKB:{target.accession}"
     history = receipt["historical_example"]
@@ -73,9 +95,10 @@ def reconcile(root, receipt, apply, trait=TRAIT_ID):
     artifact = root / relative
     if path.resolve() != path or artifact.resolve() != artifact:
         raise ValueError("expected regular repository paths for the record and public receipt")
-    if artifact.read_bytes() != raw or git_blob(root, f"HEAD:{relative}") != raw:
+    if not emit and (artifact.read_bytes() != raw or git_blob(root, f"HEAD:{relative}") != raw):
         raise ValueError("the public receipt must match the native capture and its committed bytes")
-    before = historical_bytes(root, target)
+    current = path.read_bytes()
+    before = historical_bytes(root, target, raw, current)
     original, = [e for e in yaml.safe_load(before)["canonical_examples"] if e["protein_id"] == protein]
     if (original["source"] != history["source"] or original["fetched_at"] != history["fetched_at"]
             or original["taxon_id"] != observed["taxon_id"] or original["reviewed"] is not True
@@ -83,7 +106,6 @@ def reconcile(root, receipt, apply, trait=TRAIT_ID):
         raise ValueError(f"{trait}: verified receipt differs from the historical example")
     pins = {key: receipt["registry_reference"][key] for key in PIN_FIELDS}
     expected = render_dated_api_link(before, trait, protein, pins, citation).encode("utf-8")
-    current = path.read_bytes()
     writes = 0
     if current == expected:
         status = "already_linked"
@@ -113,10 +135,11 @@ def main():
     args = parser.parse_args()
     receipt = build_receipt(args.body.read_bytes(), args.headers.read_bytes(),
                             ROOT / "data/grounding/protein_registry.jsonl", args.trait)
+    result = reconcile(ROOT, receipt, args.apply, args.trait, emit=args.emit_receipt)
     if args.emit_receipt:
         sys.stdout.buffer.write(receipt_bytes(receipt))
     else:
-        print(json.dumps(reconcile(ROOT, receipt, args.apply, args.trait), sort_keys=True, indent=2))
+        print(json.dumps(result, sort_keys=True, indent=2))
 
 
 if __name__ == "__main__":
