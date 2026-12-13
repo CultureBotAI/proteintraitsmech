@@ -47,9 +47,26 @@ def registry_at(repo, revision):
     return refs
 
 
+def validate_examples(record, path):
+    rows = record.get("canonical_examples", [])
+    if not isinstance(rows, list):
+        raise ValueError(f"{path}: canonical_examples must be a list")
+    for index, row in enumerate(rows):
+        where = f"{path}: canonical example {index}"
+        if not isinstance(row, dict) or not isinstance(row.get("protein_id"), str) or not row["protein_id"].strip():
+            raise ValueError(f"{where} requires a protein identifier")
+        for field in ("sequence_length", "sequence_version"):
+            if field in row and (type(row[field]) is not int or row[field] <= 0):
+                raise ValueError(f"{where}: {field} must be a positive integer")
+
+
 def select_records(repo, revision, trait):
-    paths = {p for p in git(repo, "ls-tree", "-r", "--name-only", revision, "data/traits/sequence").decode().splitlines()
-             if Path(p).parent.name == "pfam" and p.endswith(".yaml")}
+    paths = {}
+    for item in git(repo, "ls-tree", "-r", "-z", revision, "data/traits/sequence").decode().split("\0"):
+        if item:
+            metadata, path = item.split("\t", 1)
+            if Path(path).parent.name == "pfam" and path.endswith(".yaml"):
+                paths[path] = metadata.split()[2]
     denominator = len(paths)
     spec = PATHSPEC
     if trait is not None:
@@ -58,7 +75,7 @@ def select_records(repo, revision, trait):
         if len(selected) != 1:
             raise ValueError(f"expected one Pfam record for {trait}")
         spec, = selected
-        paths = set(selected)
+        paths = {spec: paths[spec]}
     records = {}
     process = subprocess.Popen(["git", "-C", repo, "archive", revision, "--", spec], stdout=subprocess.PIPE)
     with process, process.stdout, tarfile.open(fileobj=process.stdout, mode="r|") as archive:
@@ -67,7 +84,7 @@ def select_records(repo, revision, trait):
                 continue
             if not member.isfile() or member.name not in paths:
                 raise ValueError(f"unexpected archived Pfam member {member.name}")
-            paths.remove(member.name)
+            blob = paths.pop(member.name)
             value = archive.extractfile(member).read()
             record = yaml.load(value, Loader=LOADER)
             if not LABEL.search(record["label"]):
@@ -77,7 +94,8 @@ def select_records(repo, revision, trait):
             if (not match or key in records or record.get("trait_axis") != "SEQUENCE"
                     or not member.name.endswith("-" + match[1].lower() + ".yaml")):
                 raise ValueError(f"ambiguous Pfam record identity for {member.name}")
-            records[key] = (member.name, record, hashlib.sha256(value).hexdigest())
+            validate_examples(record, member.name)
+            records[key] = (member.name, record, hashlib.sha256(value).hexdigest(), blob)
     if process.returncode or paths:
         raise ValueError("incomplete Git archive of Pfam records")
     if trait is not None and trait not in records:
@@ -124,7 +142,7 @@ def route_hold(trait, example, ref, profile):
     return None
 
 
-def classify(trait, path, record, digest, registry, profiles):
+def classify(trait, path, record, digest, blob, registry, profiles):
     examples = record.get("canonical_examples") or []
     backed = sequence_backed(record, path, registry)
     groups = defaultdict(list)
@@ -151,21 +169,22 @@ def classify(trait, path, record, digest, registry, profiles):
         disposition = "held_registry_match"
     else:
         disposition = "no_reviewed_arabidopsis_registry_match"
-    return {"trait_id": trait, "label": record["label"], "path": path, "record_sha256": digest,
+    return {"trait_id": trait, "label": record["label"], "path": path, "record_sha256": digest, "record_git_blob": blob,
             "example_count": len(examples), "sequence_backed": backed, "disposition": disposition, "matches": matches}
 
 
 def inventory(repo, revision, profiles, trait=None):
     commit = git(repo, "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}").decode().strip()
+    sequence_tree = git(repo, "rev-parse", f"{commit}:data/traits/sequence").decode().strip()
     denominator, records = select_records(repo, commit, trait)
     registry = registry_at(repo, commit)
-    ids = {row.get("protein_id") for _, record, _ in records.values() for row in record.get("canonical_examples") or []
+    ids = {row.get("protein_id") for _, record, _, _ in records.values() for row in record.get("canonical_examples") or []
            if row.get("source") == "SWISSPROT_PROFILE" and row.get("protein_id") in registry}
     original = indexed_lines(profiles, "accession", ids, HASHES["profiles"])
     rows = [classify(key, *records[key], registry, original) for key in sorted(records)]
     gaps = [r for r in rows if not r["sequence_backed"]]
     pairs = {(r["trait_id"], m["protein_id"]) for r in gaps for m in r["matches"] if m["hold"] is None}
-    return {"commit": commit, "label_pattern": LABEL.pattern, "pfam_paths": denominator,
+    return {"commit": commit, "sequence_tree": sequence_tree, "label_pattern": LABEL.pattern, "pfam_paths": denominator,
             "registry_sha256": HASHES["registry"], "profiles_sha256": HASHES["profiles"],
             "summary": {"selected_traits": len(rows), "strict_gaps": len(gaps),
                         "dispositions": dict(sorted(Counter(r["disposition"] for r in rows).items())),

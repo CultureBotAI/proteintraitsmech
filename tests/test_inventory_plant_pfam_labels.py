@@ -1,6 +1,5 @@
 """Verify the named-label selector and its exact primary accession joins."""
 
-import json
 from pathlib import Path
 import subprocess
 import sys
@@ -24,7 +23,7 @@ PROFILE = {"accession": PROTEIN, "length": 173, "name": "Oleosin", "taxon": REF[
 
 def disposition(examples, ref=REF, profile=PROFILE):
     return inventory.classify(TRAIT, "oleosin.yaml", {"identifier": TRAIT, "label": "Oleosin",
-                             "canonical_examples": examples}, "record hash",
+                             "canonical_examples": examples}, "record hash", "record blob",
                               {PROTEIN: ref}, {PROTEIN: (profile, 1, "hash")})
 
 
@@ -53,6 +52,15 @@ def test_unconfirmed_joins_have_explicit_reasons(example, profile):
     assert result["matches"][0]["hold"]
 
 
+@pytest.mark.parametrize("rows", [{}, False, None, [{}], [None], [{"protein_id": " "}],
+                                 [{**EXAMPLE, "sequence_version": True}], [{**EXAMPLE, "sequence_version": 1.0}],
+                                 [{**EXAMPLE, "sequence": "A", "sequence_length": True}],
+                                 [{**EXAMPLE, "sequence": "AC", "sequence_length": 2.0}]])
+def test_invalid_canonical_input_fails_before_coverage(rows):
+    with pytest.raises(ValueError, match="example"):
+        inventory.validate_examples({"canonical_examples": rows}, "broken.yaml")
+
+
 def test_name_scope_uses_parsed_label_at_exact_revision(tmp_path):
     def git(*args):
         return subprocess.check_output(["git", "-C", tmp_path, "-c", "user.name=Inventory test", "-c",
@@ -74,4 +82,4 @@ def test_name_scope_uses_parsed_label_at_exact_revision(tmp_path):
     one_count, one_row = inventory.select_records(tmp_path, original, TRAIT)
     assert count == one_count == 2
     assert all_rows == one_row and list(all_rows) == [TRAIT]
-    assert json.dumps(all_rows[TRAIT][1]["label"]) == '"Seed storage oil body protein"'
+    assert all_rows[TRAIT][1]["label"] == "Seed storage oil body protein"
