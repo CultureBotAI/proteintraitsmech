@@ -9,6 +9,31 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/adhoc"))
 import select_plant_carbon_registry_cohort as selector  # noqa: E402
+import verify_plant_sequence_links as pilot  # noqa: E402
+
+
+def test_later_pilot_additions_do_not_expand_the_historical_cohort(monkeypatch, tmp_path):
+    new = "UniProtKB:Q99999"
+    monkeypatch.setitem(pilot.PILOTS, "InterPro:IPR999999", (new, tmp_path / "later.yaml"))
+    carriers = {"UniProtKB:P10795", "UniProtKB:P56769", "UniProtKB:P56775",
+                "UniProtKB:P56780", "UniProtKB:P56781", "UniProtKB:P62100"}
+    registry = [{"protein_id": p, "taxon_id": selector.TAXON, "reviewed": True,
+                 "protein_label": "not selected by label"} for p in sorted(carriers | {new})]
+
+    def frozen_git(*args):
+        if args[-1] == f"{selector.BASE}:data/grounding/protein_registry.jsonl":
+            return "\n".join(map(json.dumps, registry)).encode()
+        if args[-1] == f"{selector.BASE}:{selector.OLD_COHORT}":
+            return b"trait_id\tprotein_id\trecord_path\n"
+        assert args[:2] == ("ls-tree", "-r")
+        return b""
+
+    monkeypatch.setattr(selector, "git", frozen_git)
+    profiles = tmp_path / "profiles.jsonl"
+    profiles.write_bytes(b"")
+    monkeypatch.setattr(selector, "PROFILE_HASH", hashlib.sha256(b"").hexdigest())
+    _, counts = selector.select(profiles)
+    assert counts["anchored_carriers"] == counts["registry_carriers"] == len(carriers)
 
 
 def test_carriers_require_reviewed_plant_and_an_anchor_or_relevant_label():

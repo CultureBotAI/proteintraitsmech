@@ -20,10 +20,16 @@ import tarfile
 import yaml
 
 from plant_registry_coverage import sequence_backed
-from verify_plant_sequence_links import PILOTS, PROFILE_HASH, ROOT
 
 
 BASE = "9c9fd3b605c3fc7585cd99f561af71f75102a303"
+ROOT = Path(__file__).resolve().parents[2]
+PROFILE_HASH = "9a713d7c6619d976a564bd3325e97e8b298261fbaa13a9be84a96b5093930bbf"
+# Six distinct Arabidopsis carriers across the seven control traits at BASE.
+PILOT_CARRIERS = frozenset({
+    "UniProtKB:P10795", "UniProtKB:P56769", "UniProtKB:P56775",
+    "UniProtKB:P56780", "UniProtKB:P56781", "UniProtKB:P62100",
+})
 OLD_COHORT = "data/methods/plant-photosynthesis-registry-cohort.tsv"
 MAX_TRAITS = 120
 TAXON = "NCBITaxon:3702"
@@ -108,7 +114,7 @@ def select(profiles, trait_filter=None):
             raise ValueError(f"duplicate frozen registry accession {protein}")
         registry[protein] = row
     old = list(csv.DictReader(io.StringIO(git("show", f"{BASE}:{OLD_COHORT}").decode()), delimiter="\t"))
-    anchors = {r["protein_id"] for r in old} | {protein for protein, _ in PILOTS.values()}
+    anchors = {r["protein_id"] for r in old} | PILOT_CARRIERS
     proteins = carrier_set(registry, anchors)
     trait_proteins, found = associations(profiles, proteins, trait_filter)
     if trait_filter and trait_filter not in trait_proteins:
