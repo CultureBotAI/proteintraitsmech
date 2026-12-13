@@ -24,11 +24,16 @@ def registered():
     return row
 
 
-@pytest.mark.parametrize(("family", "relative_path", "entry_name", "match_status"), [
-    ("PF13692", "data/traits/sequence/domain/pfam/glyco-trans-1-4-pf13692.yaml", "Glyco_trans_1_4", "1"),
-    ("PF16760", "data/traits/sequence/family/pfam/cbm53-pf16760.yaml", "CBM53", "3"),
+@pytest.mark.parametrize(("family", "relative_path", "entry_name", "match_status", "receipt_sha", "original_sha"), [
+    ("PF13692", "data/traits/sequence/domain/pfam/glyco-trans-1-4-pf13692.yaml", "Glyco_trans_1_4", "1",
+     "510fcd0cffabd43887645857df6627dec2621d4901967e222ea4b036f92698a8",
+     "b480e61f71ac52d8275b84ab87be0794fa58de4675d004e5338c3ef9a2495ae5"),
+    ("PF16760", "data/traits/sequence/family/pfam/cbm53-pf16760.yaml", "CBM53", "3",
+     "9caafb7bf215b2f70930c59449c31703cbe137d0eb1c2b550d9fc5fef01b0d83",
+     "fff360a9267532f4cf09e5a6b3fcc0b617a604bff221d7c2e781a77b66361b08"),
 ])
-def test_installed_starch_synthase_example(family, relative_path, entry_name, match_status, registered):
+def test_installed_starch_synthase_example(family, relative_path, entry_name, match_status,
+                                          receipt_sha, original_sha, registered):
     record = yaml.safe_load((ROOT / relative_path).read_bytes())
     trait = f"Pfam:{family}"
     assert record["identifier"] == trait
@@ -41,7 +46,8 @@ def test_installed_starch_synthase_example(family, relative_path, entry_name, ma
     assert match
     blob = match[1]
     raw = subprocess.check_output(["git", "-C", ROOT, "cat-file", "blob", blob])
-    filename = f"data/provenance/sequence_observations/{sha256(raw).hexdigest()}.json"
+    assert sha256(raw).hexdigest() == receipt_sha
+    filename = f"data/provenance/sequence_observations/{receipt_sha}.json"
     assert subprocess.check_output(["git", "-C", ROOT, "rev-parse", f"HEAD:{filename}"]).decode().strip() == blob
     assert (ROOT / filename).read_bytes() == raw
     receipt = json.loads(raw)
@@ -51,6 +57,8 @@ def test_installed_starch_synthase_example(family, relative_path, entry_name, ma
     source = receipt["source"]
     ref = receipt["registry_reference"]
     assert history["record_path"] == relative_path
+    assert history["base_commit"] == "d258b44acc4b26a80d39151c0c722a8fd0133b13"
+    assert history["record_sha256"] == original_sha
     assert history["trait_id"] == observation["trait_id"] == trait
     assert history["protein_id"] == observation["protein_id"] == ref["protein_id"] == PROTEIN
     assert history["source"] == example["source"] == "UNIPROTKB_API"
