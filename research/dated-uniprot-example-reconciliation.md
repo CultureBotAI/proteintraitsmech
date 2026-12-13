@@ -21,3 +21,21 @@ uv run python scripts/adhoc/reconcile_cp12_api_example.py \
 ```
 
 The default run verifies the evidence and reports the current link state. Supply `--emit-receipt` to reproduce the committed JSON. To repeat the installation in an isolated checkout, start at pre-link commit `57c8d9ee5c3` and append `--apply` to the command above. The observed first run returned `linked` with one write. A second invocation with the same inputs returned `already_linked` with zero writes. M5's patch added four fields to the CP12-1 example and preserved all prior bytes in the three-example record.
+
+## Two family observations from one starch synthase entry
+
+M5 retrieved reviewed Arabidopsis starch synthase 3 (F4IAG2) on December 13, 2026. UniProt release 2026_04, entry 87, sequence version 1 contained both PF13692 and PF16760. All 1,042 residues matched the 2026_03 registry. Each original July record contained three API examples. F4IAG2 was the first example on PF13692 and the second on PF16760.
+
+| Trait | Source cross-reference | Dated receipt |
+| --- | --- | --- |
+| PF13692 | Glyco_trans_1_4, MatchStatus `1` | [PF13692 observation](../data/provenance/sequence_observations/510fcd0cffabd43887645857df6627dec2621d4901967e222ea4b036f92698a8.json) |
+| PF16760 | CBM53, MatchStatus `3` | [PF16760 observation](../data/provenance/sequence_observations/9caafb7bf215b2f70930c59449c31703cbe137d0eb1c2b550d9fc5fef01b0d83.json) |
+
+The two receipts identify the same source bytes and protein sequence. Each binds one family to one original record. The provider supplies no residue intervals in either cross-reference. Its MatchStatus values are preserved verbatim.
+
+Set `STARCH_BODY` and `STARCH_HEADERS` to the original M5 response and headers. The body is registered as `source:uniprot:F4IAG2-json`. Run one target at a time, substituting `Pfam:PF16760` for the second check.
+
+```sh
+uv run python scripts/adhoc/reconcile_cp12_api_example.py \
+  --body "$STARCH_BODY" --headers "$STARCH_HEADERS" --trait Pfam:PF13692
+```
