@@ -7,10 +7,12 @@ Use --trait for a one-trait canary before supplying the full frozen manifest.
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import csv
 from datetime import date, datetime
 import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -50,17 +52,34 @@ def equal_json(actual, expected):
     return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
 
 
-def input_hash(path):
-    hasher = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            hasher.update(block)
-    return hasher.hexdigest()
+class _HashingReader(io.RawIOBase):
+    """Hash the exact bytes fed to the buffered JSONL or gzip reader."""
+
+    def __init__(self, source):
+        self.source = source
+        self.hasher = hashlib.sha256()
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        count = self.source.readinto(buffer)
+        self.hasher.update(memoryview(buffer)[:count])
+        return count
 
 
-def indexed_lines(file, key, ids):
+@contextmanager
+def verified_stream(path, expected):
+    with path.open("rb") as source:
+        reader = _HashingReader(source)
+        with io.BufferedReader(reader, buffer_size=1024 * 1024) as stream:
+            yield stream
+            check(stream.read(1) == b"" and reader.hasher.hexdigest() == expected, f"{path.name}: input hash differs")
+
+
+def indexed_lines(file, key, ids, expected):
     rows = {}
-    with file.open("rb") as stream:
+    with verified_stream(file, expected) as stream:
         for number, raw in enumerate(stream, 1):
             row = json.loads(raw)
             if row[key] in ids:
@@ -69,10 +88,10 @@ def indexed_lines(file, key, ids):
     return rows
 
 
-def canonical_fasta(path, ids):
+def canonical_fasta(path, ids, expected):
     result = {}
     target = None
-    with gzip.open(path, "rt", encoding="ascii") as stream:
+    with verified_stream(path, expected) as raw, gzip.open(raw, "rt", encoding="ascii") as stream:
         for line in stream:
             if line.startswith(">"):
                 prefix, accession, detail = line.rstrip().split("|", 2)
@@ -88,9 +107,9 @@ def canonical_fasta(path, ids):
     return {key: ("".join(seq), sv) for key, (seq, sv) in result.items()}
 
 
-def dat_entries(path, ids):
+def dat_entries(path, ids, expected):
     result = {}
-    with gzip.open(path, "rb") as stream:
+    with verified_stream(path, expected) as raw_source, gzip.open(raw_source, "rb") as stream:
         pending = b""
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             *complete, pending = (pending + block).split(b"\n//\n")
@@ -192,13 +211,11 @@ def audit(args):
     manifest_bytes = (PFAM_MANIFEST if args.pfam else MANIFEST).read_bytes()
     manifest = list(csv.DictReader(manifest_bytes.decode("utf-8").splitlines(), delimiter="\t"))
     rows = checked_rows(report, manifest, digest(manifest_bytes), args.trait, args.pfam)
-    for name, path in files.items():
-        check(input_hash(path) == HASHES[name], f"{name}: input hash differs")
     ids = {r["protein_id"] for r in rows}
-    registry = indexed_lines(files["registry"], "protein_id", ids)
-    profiles = indexed_lines(files["profiles"], "accession", ids)
-    fasta = canonical_fasta(files["fasta"], ids)
-    entries = dat_entries(files["dat"], ids)
+    registry = indexed_lines(files["registry"], "protein_id", ids, HASHES["registry"])
+    profiles = indexed_lines(files["profiles"], "accession", ids, HASHES["profiles"])
+    fasta = canonical_fasta(files["fasta"], ids, HASHES["fasta"])
+    entries = dat_entries(files["dat"], ids, HASHES["dat"])
     check(set(fasta) == set(entries) == set(registry) == set(profiles) == ids, "missing source records")
     total_examples = 0
     statuses = Counter()

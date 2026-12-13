@@ -29,8 +29,6 @@ def test_result_hashes_identify_parsed_snapshots_after_replacement(tmp_path, mon
         return []
 
     monkeypatch.setattr(qa, "checked_rows", replace_after_parse)
-    monkeypatch.setattr(qa, "input_hash",
-                        lambda path: qa.HASHES["registry" if path.name == "protein_registry.jsonl" else path.name])
     monkeypatch.setattr(qa, "ROOT", tmp_path)
     for reader in ("canonical_fasta", "dat_entries", "indexed_lines"):
         monkeypatch.setattr(qa, reader, lambda *args: {})
@@ -47,10 +45,10 @@ def test_consume_only_primary_accession_and_keep_native_stanza(tmp_path):
     dat = tmp_path / "release.dat.gz"
     dat.write_bytes(gzip.compress(stanza + other))
     requested = {"UniProtKB:P00001", "UniProtKB:P00002", "UniProtKB:P00003"}
-    assert dat_entries(dat, requested) == {"UniProtKB:P00001": stanza}
+    assert dat_entries(dat, requested, qa.digest(dat.read_bytes())) == {"UniProtKB:P00001": stanza}
     dat.write_bytes(gzip.compress(stanza + other + stanza))
     with pytest.raises(ValueError, match="ambiguous primary"):
-        dat_entries(dat, requested)
+        dat_entries(dat, requested, qa.digest(dat.read_bytes()))
 
 
 def test_fasta_checks_full_canonical_sequence_taxon_and_version(tmp_path):
@@ -58,12 +56,51 @@ def test_fasta_checks_full_canonical_sequence_taxon_and_version(tmp_path):
     other = b">sp|P00002|OTHER example OX=1234 SV=3\nVLM\n"
     fasta = tmp_path / "release.fasta.gz"
     fasta.write_bytes(gzip.compress(first + other))
-    assert canonical_fasta(fasta, {"UniProtKB:P00001"}) == {"UniProtKB:P00001": ("MAPQ", 2)}
+    assert canonical_fasta(fasta, {"UniProtKB:P00001"}, qa.digest(fasta.read_bytes())) == {"UniProtKB:P00001": ("MAPQ", 2)}
     with pytest.raises(ValueError, match="taxonomy"):
-        canonical_fasta(fasta, {"UniProtKB:P00002"})
+        canonical_fasta(fasta, {"UniProtKB:P00002"}, qa.digest(fasta.read_bytes()))
     fasta.write_bytes(gzip.compress(first + first))
     with pytest.raises(ValueError, match="nonunique"):
-        canonical_fasta(fasta, {"UniProtKB:P00001"})
+        canonical_fasta(fasta, {"UniProtKB:P00001"}, qa.digest(fasta.read_bytes()))
+
+
+@pytest.mark.parametrize("kind", ["registry", "profiles", "dat", "fasta"])
+def test_native_parsers_hash_the_single_open_snapshot_including_unselected_bytes(tmp_path, monkeypatch, kind):
+    pid = "UniProtKB:P00001"
+    if kind == "fasta":
+        data = b">sp|P00001|LIGHT plant OX=3702 SV=2\nMA\n"
+        original, replacement = (gzip.compress(data, mtime=t) for t in (1, 2))
+        read, arguments = canonical_fasta, ({pid},)
+    elif kind == "dat":
+        data = b"ID   PLANT Reviewed;\nAC   P00001;\n//\n"
+        original, replacement = (gzip.compress(data, mtime=t) for t in (1, 2))
+        read, arguments = dat_entries, ({pid},)
+    else:
+        key = "protein_id" if kind == "registry" else "accession"
+        original = f'{{"{key}":"{pid}"}}\n{{"{key}":"other"}}\n'.encode()
+        replacement = original.replace(b"other", b"absent")
+        read, arguments = qa.indexed_lines, (key, {pid})
+    path = tmp_path / kind
+    path.write_bytes(original)
+    substitute = tmp_path / "other"
+    substitute.write_bytes(replacement)
+    opened = []
+    open_path = Path.open
+
+    def replace_after_open(candidate, *args, **kwargs):
+        handle = open_path(candidate, *args, **kwargs)
+        if candidate == path:
+            opened.append(candidate)
+            if len(opened) == 1:
+                substitute.replace(path)
+        return handle
+
+    monkeypatch.setattr(Path, "open", replace_after_open)
+    assert set(read(path, *arguments, qa.digest(original))) == {pid}
+    assert opened == [path]
+    with pytest.raises(ValueError, match="input hash differs"):
+        read(path, *arguments, qa.digest(original))
+    assert opened == [path, path]
 
 
 @pytest.mark.parametrize("change", ["mode", "registry_sha256", "summary", "manifest", "held", "applied"])
