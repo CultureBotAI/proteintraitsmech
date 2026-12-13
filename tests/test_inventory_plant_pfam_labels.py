@@ -1,5 +1,7 @@
 """Verify the named-label selector and its exact primary accession joins."""
 
+from hashlib import sha256
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -83,3 +85,14 @@ def test_name_scope_uses_parsed_label_at_exact_revision(tmp_path):
     assert count == one_count == 2
     assert all_rows == one_row and list(all_rows) == [TRAIT]
     assert all_rows[TRAIT][1]["label"] == "Seed storage oil body protein"
+
+
+def test_published_native_snapshot():
+    path = Path(__file__).resolve().parents[1] / "research/plant-pfam-label-inventory.json"
+    raw = path.read_bytes()
+    assert sha256(raw).hexdigest() == "20b8d25b392c2de1f216eb43d9712908ddffee540bce691c98b27da240feb075"
+    result = json.loads(raw)
+    rows = result["traits"]
+    assert len(rows) == len({row["trait_id"] for row in rows}) == result["summary"]["selected_traits"]
+    assert sum(not row["sequence_backed"] for row in rows) == result["summary"]["strict_gaps"]
+    assert len({row["path"] for row in rows}) == len(rows)
