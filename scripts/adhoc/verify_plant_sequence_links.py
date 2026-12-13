@@ -80,6 +80,13 @@ def verify(record, path, state, reference, profile, entry, version_date):
     trait = record["identifier"]
     protein = reference["protein_id"]
     require(PILOTS.get(trait) == (protein, path.resolve()), f"unsupported pilot {trait} / {protein} / {path}")
+    return verify_example(record, state, reference, profile, entry, version_date)
+
+
+def verify_example(record, state, reference, profile, entry, version_date):
+    """Verify the original association on a selected trait and exact protein."""
+    trait = record["identifier"]
+    protein = reference["protein_id"]
     matches = [e for e in record["canonical_examples"] if e["protein_id"] == protein]
     require(len(matches) == 1, f"{trait}: expected one example for {protein}")
     example = matches[0]
@@ -155,13 +162,16 @@ def main():
     version_date = datetime.strptime(changed[0][0], "%d-%b-%Y").date()
     records = [process(p, args, reference, profile, entry, version_date) for p in args.records]
     require(len({r["trait"] for r in records}) == len(records), "duplicate trait input")
-    print(json.dumps({"protein_id": protein, "release": "2026_03", "dat_gz_sha256": DAT_HASH,
-                      "profile_matrix_sha256": PROFILE_HASH, "profile_row_sha256": profile_hash,
-                      "registry_row_sha256": registry_hash, "sequence_sha256": reference["sequence_sha256"],
-                      "taxon": reference["taxon_id"], "sequence_length": entry.sequence_length,
-                      "sequence_version": reference["sequence_version"], "sequence_version_date": str(version_date),
-                      "release_date": str(RELEASE_DATE),
-                      "records": records}, indent=2))
+    print(json.dumps(legacy_receipt(reference, version_date, profile_hash, registry_hash, records), indent=2))
+
+
+def legacy_receipt(reference, version_date, profile_hash, registry_hash, records):
+    return {"protein_id": reference["protein_id"], "release": "2026_03", "dat_gz_sha256": DAT_HASH,
+            "profile_matrix_sha256": PROFILE_HASH, "profile_row_sha256": profile_hash,
+            "registry_row_sha256": registry_hash, "sequence_sha256": reference["sequence_sha256"],
+            "taxon": reference["taxon_id"], "sequence_length": reference["sequence_length"],
+            "sequence_version": reference["sequence_version"], "sequence_version_date": str(version_date),
+            "release_date": str(RELEASE_DATE), "records": records}
 
 
 if __name__ == "__main__":
