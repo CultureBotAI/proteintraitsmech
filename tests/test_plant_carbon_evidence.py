@@ -3,12 +3,42 @@
 import gzip
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/adhoc"))
 import verify_plant_carbon_evidence as qa  # noqa: E402
 from verify_plant_carbon_evidence import canonical_fasta, dat_entries  # noqa: E402
+
+
+def test_result_hashes_identify_parsed_snapshots_after_replacement(tmp_path, monkeypatch):
+    manifest, receipt = tmp_path / "manifest.tsv", tmp_path / "receipt.json"
+    original_manifest = b"trait_id\nInterPro:IPR003823\n"
+    original_receipt = b'{"original":true}\n'
+    manifest.write_bytes(original_manifest)
+    receipt.write_bytes(original_receipt)
+    monkeypatch.setattr(qa, "MANIFEST", manifest)
+
+    def replace_after_parse(report, members, manifest_hash, trait):
+        assert report == {"original": True}
+        assert members == [{"trait_id": "InterPro:IPR003823"}]
+        assert manifest_hash == qa.digest(original_manifest)
+        manifest.write_bytes(b"trait_id\nunknown\n")
+        receipt.write_bytes(b"{}\n")
+        return []
+
+    monkeypatch.setattr(qa, "checked_rows", replace_after_parse)
+    monkeypatch.setattr(qa, "input_hash",
+                        lambda path: qa.HASHES["registry" if path.name == "protein_registry.jsonl" else path.name])
+    monkeypatch.setattr(qa, "ROOT", tmp_path)
+    for reader in ("canonical_fasta", "dat_entries", "indexed_lines"):
+        monkeypatch.setattr(qa, reader, lambda *args: {})
+    args = SimpleNamespace(receipt=receipt, profiles=tmp_path / "profiles", dat=tmp_path / "dat",
+                           fasta=tmp_path / "fasta", trait=None)
+    result = qa.audit(args)
+    assert result["cohort_sha256"] == qa.digest(original_manifest)
+    assert result["dry_run_sha256"] == qa.digest(original_receipt)
 
 
 def test_consume_only_primary_accession_and_keep_native_stanza(tmp_path):
@@ -60,11 +90,12 @@ def test_run_identity_and_zero_hold_boundary(change):
         qa.checked_rows(report, [member], actual_digest, None)
 
 
-@pytest.mark.parametrize("change", ["source", "coordinate_disposition", "records", "dat_gz_sha256"])
+@pytest.mark.parametrize("change", ["source", "coordinate_disposition", "records", "dat_gz_sha256",
+                                    "taxon_prefix", "taxon_list"])
 def test_native_metadata_and_original_association_are_checked(change):
     pid, trait = "UniProtKB:O22914", "InterPro:IPR003823"
     raw = (b"ID   CP12 Reviewed;\nAC   O22914;\nDT   01-JAN-1998, sequence version 1.\n"
-           b"OX   NCBI_TaxID=3702;\nDR   InterPro; IPR003823; CP12.\nSQ   SEQUENCE 2 AA;\n   MA\n//\n")
+           b"OX   NCBI_TaxID=3702 {ECO:0000312};\nDR   InterPro; IPR003823; CP12.\nSQ   SEQUENCE 2 AA;\n   MA\n//\n")
     seq = "MA"
     digest = qa.digest(seq.encode("ascii"))
     pins = dict(uniprot_release=qa.RELEASE, sequence_version=1, sequence_sha256=digest)
@@ -85,6 +116,11 @@ def test_native_metadata_and_original_association_are_checked(change):
                coordinate_disposition="no_asserted_coordinates")
     evidence = (raw, (ref, 10, "ref"), (profile, 20, "prof"), (seq, 1), example)
     assert qa.check_source(row, *evidence)[1] == pins
+    if change.startswith("taxon_"):
+        taxon = b"37020" if change == "taxon_prefix" else b"3702, 1234"
+        with pytest.raises(ValueError, match="taxonomy"):
+            qa.check_source(row, raw.replace(b"TaxID=3702", b"TaxID=" + taxon), *evidence[1:])
+        return
     if change == "records":
         receipt["records"][0]["coordinate_claims"] = False
     elif change == "dat_gz_sha256":

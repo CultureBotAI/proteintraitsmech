@@ -107,7 +107,8 @@ def check_source(row, source, ref, profile, fasta, example):
     original, profile_line, profile_hash = profile
     seq, sv = fasta
     lines = source.decode("utf-8").splitlines()
-    check(" Reviewed;" in lines[0] and "NCBI_TaxID=3702;" in next(s for s in lines if s.startswith("OX")),
+    ox, = [line for line in lines if line.startswith("OX   ")]
+    check(" Reviewed;" in lines[0] and re.fullmatch(r"OX   NCBI_TaxID=3702(?: \{[^{}]+\})?;", ox),
           f"{pid}: DAT taxonomy or review")
     seq_start = next(i for i, line in enumerate(lines) if line.startswith("SQ   "))
     check("".join("".join(lines[seq_start + 1:-1]).split()) == seq == reference["sequence"],
@@ -170,7 +171,8 @@ def checked_rows(report, manifest, manifest_hash, trait):
 def audit(args):
     files = {"dat": args.dat, "fasta": args.fasta, "profiles": args.profiles,
              "registry": ROOT / "data/grounding/protein_registry.jsonl"}
-    report = json.loads(args.receipt.read_bytes())
+    receipt_bytes = args.receipt.read_bytes()
+    report = json.loads(receipt_bytes)
     manifest_bytes = MANIFEST.read_bytes()
     manifest = list(csv.DictReader(manifest_bytes.decode("utf-8").splitlines(), delimiter="\t"))
     rows = checked_rows(report, manifest, digest(manifest_bytes), args.trait)
@@ -213,8 +215,8 @@ def audit(args):
         check(current.count(inserted) == 1 and current.replace(inserted, b"", 1) == base,
               f"{trait}: affected bytes beyond the three identity fields")
     return {"traits": len(rows), "proteins_with_verified_links": len(ids), "all_original_examples": total_examples,
-            "dispositions": dict(statuses), "cohort_sha256": input_hash(MANIFEST), "source_sha256": HASHES,
-            "dry_run_sha256": input_hash(args.receipt), "baseline": BASE}
+            "dispositions": dict(statuses), "cohort_sha256": digest(manifest_bytes), "source_sha256": HASHES,
+            "dry_run_sha256": digest(receipt_bytes), "baseline": BASE}
 
 
 if __name__ == "__main__":
