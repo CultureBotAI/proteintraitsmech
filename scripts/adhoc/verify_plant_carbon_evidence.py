@@ -23,6 +23,10 @@ ROOT = Path(__file__).resolve().parents[2]
 BASE = "9c9fd3b605c3fc7585cd99f561af71f75102a303"
 MANIFEST = ROOT / "data/methods/plant-carbon-registry-cohort.tsv"
 MANIFEST_SHA256 = "8cf8239c8e0de362776ba9c92fbb312b727335b5d12b483821c5aa2a05221e47"
+PFAM_BASE = "987baf8d79042eeb4003b4665769bf2dbef0c329"
+PFAM_MANIFEST = ROOT / "data/methods/plant-carbon-pfam-registry-cohort.tsv"
+PFAM_MANIFEST_SHA256 = "988630a07b17237dfd90de0edaa954d8ecb855c723848aebb2a151fbbc66fc35"
+PFAM_HOLD = ("Pfam:PF08472", "UniProtKB:Q93WU4")
 RELEASE = "2026_03"
 HASHES = {
     "registry": "beca7bd5768ef4727a42bb0e33eeb288dfc835feb00a44041bb2196a96f3d4db",
@@ -115,8 +119,9 @@ def check_source(row, source, ref, profile, fasta, example):
           f"{pid}: DAT/FASTA/registry residues")
     check(re.fullmatch(r"[A-Z]+", seq) and reference["sequence_length"] == original["length"] == len(seq),
           f"{pid}: full-length residues")
-    headers = [refline for refline in lines if refline.startswith("DR   InterPro; ")]
-    check(any(refline.split("; ")[1] == trait.split(":", 1)[1] for refline in headers)
+    provider, family_id = trait.split(":", 1)
+    headers = [refline for refline in lines if refline.startswith(f"DR   {provider}; ")]
+    check(any(refline.split("; ")[1] == family_id for refline in headers)
           and trait in original["traits"], f"{pid}: source membership for {trait}")
     stamp, version = re.search(r"^DT   ([\dA-Z-]+), sequence version (\d+)\.$",
                                source.decode("utf-8"), re.M).groups()
@@ -140,6 +145,12 @@ def check_source(row, source, ref, profile, fasta, example):
                             "coordinate_claims": 0, "qualification": "LEGACY_UNVERIFIED", "state": "unlinked"}]}
     # The caller already bound these four fields to the manifest and baseline record.
     expected = {k: row[k] for k in ("trait_id", "protein_id", "record_path", "record_sha256")}
+    if (trait, pid) == PFAM_HOLD:
+        check(trait not in example["family_classifications"] and trait in example["note"],
+              f"{trait}: expected omission from original example classifications")
+        expected.update(sequence_backed_before=False, status="held", reason=f"{trait}: membership missing from a source")
+        check(equal_json(row, expected), f"{trait}: unexplained hold or unexpected provenance")
+        return changed, pins
     expected.update(sequence_backed_before=False, status="eligible", source="SWISSPROT_PROFILE",
                     coordinate_disposition="no_asserted_coordinates", pins=pins, dat_row_sha256=digest(source),
                     registry_line=registry_line, profile_line=profile_line, legacy_receipt=receipt)
@@ -147,8 +158,9 @@ def check_source(row, source, ref, profile, fasta, example):
     return changed, pins
 
 
-def checked_rows(report, manifest, manifest_hash, trait):
-    check(manifest_hash == MANIFEST_SHA256, "unexpected frozen manifest SHA-256")
+def checked_rows(report, manifest, manifest_hash, trait, pfam=False):
+    expected_hash = PFAM_MANIFEST_SHA256 if pfam else MANIFEST_SHA256
+    check(manifest_hash == expected_hash, "unexpected frozen manifest SHA-256")
     rows = report["rows"]
     wanted = [item for item in manifest if not trait or item["trait_id"] == trait]
     check(wanted and len({i["trait_id"] for i in manifest}) == len(manifest), "empty or duplicate manifest")
@@ -156,13 +168,16 @@ def checked_rows(report, manifest, manifest_hash, trait):
     fields = ("trait_id", "protein_id", "record_path")
     check([tuple(r[k] for k in fields) for r in rows] == [tuple(r[k] for k in fields) for r in selection],
           "dry-run and manifest rows differ")
-    check(all(row["status"] == "eligible" for row in rows),
-          "certification requires eligible rows; held rows require separate source review")
+    expected_holds = {PFAM_HOLD} if pfam else set()
+    dispositions = ["held" if (r["trait_id"], r["protein_id"]) in expected_holds else "eligible" for r in rows]
+    check([r["status"] for r in rows] == dispositions, "unexpected cohort disposition")
     n = len(selection)
-    header = {"mode": "cohort", "release": RELEASE, "cohort_sha256": MANIFEST_SHA256,
+    held = dispositions.count("held")
+    header = {"mode": "cohort", "release": RELEASE, "cohort_sha256": expected_hash,
               "registry_sha256": HASHES["registry"], "dat_gz_sha256": HASHES["dat"],
-              "profile_matrix_sha256": HASHES["profiles"], "summary": {"eligible": n, "held": 0, "already_linked": 0,
-                  "selected_pairs": n, "selected_traits": n, "newly_sequence_backed_traits_if_linked": n}}
+              "profile_matrix_sha256": HASHES["profiles"], "summary": {"eligible": n - held, "held": held,
+                  "already_linked": 0, "selected_pairs": n, "selected_traits": n,
+                  "newly_sequence_backed_traits_if_linked": n - held}}
     check(equal_json({k: v for k, v in report.items() if k != "rows"}, header),
           "unexpected run identity, summary, or input hashes")
     return [row for row in rows if not trait or row["trait_id"] == trait]
@@ -173,9 +188,10 @@ def audit(args):
              "registry": ROOT / "data/grounding/protein_registry.jsonl"}
     receipt_bytes = args.receipt.read_bytes()
     report = json.loads(receipt_bytes)
-    manifest_bytes = MANIFEST.read_bytes()
+    base_commit = PFAM_BASE if args.pfam else BASE
+    manifest_bytes = (PFAM_MANIFEST if args.pfam else MANIFEST).read_bytes()
     manifest = list(csv.DictReader(manifest_bytes.decode("utf-8").splitlines(), delimiter="\t"))
-    rows = checked_rows(report, manifest, digest(manifest_bytes), args.trait)
+    rows = checked_rows(report, manifest, digest(manifest_bytes), args.trait, args.pfam)
     for name, path in files.items():
         check(input_hash(path) == HASHES[name], f"{name}: input hash differs")
     ids = {r["protein_id"] for r in rows}
@@ -188,7 +204,8 @@ def audit(args):
     statuses = Counter()
     for row in rows:
         trait, pid, path = row["trait_id"], row["protein_id"], row["record_path"]
-        base = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{BASE}:{path}"])
+        held = row["status"] == "held"
+        base = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{base_commit}:{path}"])
         current = (ROOT / path).read_bytes()
         check(digest(base) == row["record_sha256"], f"{trait}: pre-link snapshot")
         old = yaml.safe_load(base)
@@ -200,7 +217,7 @@ def audit(args):
             check(example.get("qualification_status", "LEGACY_UNVERIFIED") == "LEGACY_UNVERIFIED"
                   and not (set(pins) | {"sequence"}) & example.keys(),
                   f"{trait}: a sibling already has a sequence claim or snapshot")
-        check(old["identifier"] == trait and trait in old_example["family_classifications"]
+        check(old["identifier"] == trait and (trait in old_example["family_classifications"]) == (not held)
               and old_example["source"] == "SWISSPROT_PROFILE" and old_example["reviewed"] is True
               and old_example["taxon_id"] == "NCBITaxon:3702" and old_example["sequence_length"] == len(fasta[pid][0])
               and old_example.get("qualification_status", "LEGACY_UNVERIFIED") == "LEGACY_UNVERIFIED"
@@ -208,15 +225,19 @@ def audit(args):
               f"{trait}: original legacy association")
         check(changed <= date.fromisoformat(old_example["fetched_at"]) <= date(2026, 9, 2),
               f"{trait}: historical sequence continuity")
+        if held:
+            check(current == base, f"{trait}: held record bytes changed")
+            continue
         new = yaml.safe_load(current)
         new_example, = [e for e in new["canonical_examples"] if e["protein_id"] == pid]
         check({k: new_example.pop(k) for k in pins} == pins and new == old, f"{trait}: semantic delta")
         inserted = "".join(f"    {k}: {json.dumps(v)}\n" for k, v in pins.items()).encode()
         check(current.count(inserted) == 1 and current.replace(inserted, b"", 1) == base,
               f"{trait}: affected bytes beyond the three identity fields")
-    return {"traits": len(rows), "proteins_with_verified_links": len(ids), "all_original_examples": total_examples,
+    linked = {r["protein_id"] for r in rows if r["status"] == "eligible"}
+    return {"traits": len(rows), "proteins_with_verified_links": len(linked), "all_original_examples": total_examples,
             "dispositions": dict(statuses), "cohort_sha256": digest(manifest_bytes), "source_sha256": HASHES,
-            "dry_run_sha256": digest(receipt_bytes), "baseline": BASE}
+            "dry_run_sha256": digest(receipt_bytes), "baseline": base_commit}
 
 
 if __name__ == "__main__":
@@ -224,4 +245,5 @@ if __name__ == "__main__":
     for name in ("profiles", "dat", "fasta", "receipt"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--trait", help="verify one selected trait")
+    parser.add_argument("--pfam", action="store_true", help="verify the frozen Pfam cohort and its historical hold")
     print(json.dumps(audit(parser.parse_args()), indent=2, sort_keys=True))

@@ -20,7 +20,7 @@ def test_result_hashes_identify_parsed_snapshots_after_replacement(tmp_path, mon
     receipt.write_bytes(original_receipt)
     monkeypatch.setattr(qa, "MANIFEST", manifest)
 
-    def replace_after_parse(report, members, manifest_hash, trait):
+    def replace_after_parse(report, members, manifest_hash, trait, pfam):
         assert report == {"original": True}
         assert members == [{"trait_id": "InterPro:IPR003823"}]
         assert manifest_hash == qa.digest(original_manifest)
@@ -35,7 +35,7 @@ def test_result_hashes_identify_parsed_snapshots_after_replacement(tmp_path, mon
     for reader in ("canonical_fasta", "dat_entries", "indexed_lines"):
         monkeypatch.setattr(qa, reader, lambda *args: {})
     args = SimpleNamespace(receipt=receipt, profiles=tmp_path / "profiles", dat=tmp_path / "dat",
-                           fasta=tmp_path / "fasta", trait=None)
+                           fasta=tmp_path / "fasta", trait=None, pfam=False)
     result = qa.audit(args)
     assert result["cohort_sha256"] == qa.digest(original_manifest)
     assert result["dry_run_sha256"] == qa.digest(original_receipt)
@@ -90,9 +90,7 @@ def test_run_identity_and_zero_hold_boundary(change):
         qa.checked_rows(report, [member], actual_digest, None)
 
 
-@pytest.mark.parametrize("change", ["source", "coordinate_disposition", "records", "dat_gz_sha256",
-                                    "taxon_prefix", "taxon_list"])
-def test_native_metadata_and_original_association_are_checked(change):
+def synthetic_source():
     pid, trait = "UniProtKB:O22914", "InterPro:IPR003823"
     raw = (b"ID   CP12 Reviewed;\nAC   O22914;\nDT   01-JAN-1998, sequence version 1.\n"
            b"OX   NCBI_TaxID=3702 {ECO:0000312};\nDR   InterPro; IPR003823; CP12.\nSQ   SEQUENCE 2 AA;\n   MA\n//\n")
@@ -115,7 +113,16 @@ def test_native_metadata_and_original_association_are_checked(change):
                status="eligible", sequence_backed_before=False, source="SWISSPROT_PROFILE",
                coordinate_disposition="no_asserted_coordinates")
     evidence = (raw, (ref, 10, "ref"), (profile, 20, "prof"), (seq, 1), example)
-    assert qa.check_source(row, *evidence)[1] == pins
+    return row, evidence
+
+
+@pytest.mark.parametrize("change", ["source", "coordinate_disposition", "records", "dat_gz_sha256",
+                                    "taxon_prefix", "taxon_list"])
+def test_native_metadata_and_original_association_are_checked(change):
+    row, evidence = synthetic_source()
+    raw = evidence[0]
+    receipt = row["legacy_receipt"]
+    assert qa.check_source(row, *evidence)[1] == row["pins"]
     if change.startswith("taxon_"):
         taxon = b"37020" if change == "taxon_prefix" else b"3702, 1234"
         with pytest.raises(ValueError, match="taxonomy"):
@@ -129,3 +136,30 @@ def test_native_metadata_and_original_association_are_checked(change):
         row[change] = "unknown"
     with pytest.raises(ValueError, match="scientific receipt"):
         qa.check_source(row, *evidence)
+
+
+@pytest.mark.parametrize("change", ["legacy_listed", "profile_missing", "dat_missing", "reason_changed", "apply"])
+def test_pfam_hold_requires_correct_family_in_both_sources_and_omission_from_legacy_example(change):
+    row, evidence = synthetic_source()
+    raw, registry, profile, fasta, example = evidence
+    trait, pid = qa.PFAM_HOLD
+    raw = raw.replace(b"AC   O22914;", b"AC   Q93WU4;")
+    raw = raw.replace(b"InterPro; IPR003823; CP12.", b"Pfam; PF08472; S6PP_C; 1.")
+    profile[0]["traits"] = [trait]
+    example.update(family_classifications=["Pfam:PF05116"], note=f"observed carrier of {trait}")
+    held = {k: row[k] for k in ("record_path", "record_sha256")}
+    held.update(trait_id=trait, protein_id=pid, status="held", sequence_backed_before=False,
+                reason=f"{trait}: membership missing from a source")
+    qa.check_source(held, raw, registry, profile, fasta, example)
+    if change == "legacy_listed":
+        example["family_classifications"].append(trait)
+    elif change == "profile_missing":
+        profile[0]["traits"] = []
+    elif change == "dat_missing":
+        raw = raw.replace(b"Pfam; PF08472;", b"InterPro; PF08472;")
+    elif change == "apply":
+        held["status"] = "eligible"
+    else:
+        held["reason"] = "unknown"
+    with pytest.raises(ValueError):
+        qa.check_source(held, raw, registry, profile, fasta, example)
