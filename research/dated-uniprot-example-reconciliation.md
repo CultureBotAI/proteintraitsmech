@@ -39,3 +39,9 @@ Set `STARCH_BODY` and `STARCH_HEADERS` to the original M5 response and headers. 
 uv run python scripts/adhoc/reconcile_cp12_api_example.py \
   --body "$STARCH_BODY" --headers "$STARCH_HEADERS" --trait Pfam:PF13692
 ```
+
+## Add a dated Pfam observation
+
+The [reviewed manifest](../data/provenance/dated_uniprot_pfam_manifest.json) names each captured primary accession once. Its capture row records the actual acquisition time, HTTP Date, entry and sequence versions, length and SHA-256 digests of the residues, response body and original headers. Each target row names its capture and pins the historical trait file by repository path, commit, Git blob and SHA-256. One capture can support several targets when the provider reports each family.
+
+Add the capture and target to the manifest after verifying the original files. Run the command above with the corresponding trait and source files. Use `--emit-receipt` to produce the receipt and commit it at `data/provenance/sequence_observations/<receipt-sha256>.json`. Dry-run the installed command, apply the single link, check the citation and confirm a second application reports zero writes before processing another target.

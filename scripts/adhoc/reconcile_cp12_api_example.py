@@ -34,6 +34,19 @@ def git_blob(root, spec):
     return result.stdout
 
 
+def historical_bytes(root, target):
+    before = git_blob(root, target.blob)
+    if hashlib.sha256(before).hexdigest() != target.sha256:
+        raise ValueError(f"{target.path}: historical record checksum differs")
+    # The commit can disappear after squash or be omitted by a shallow checkout.
+    # When present it must identify this exact original at the specified path.
+    base = subprocess.run(["git", "-C", str(root), "cat-file", "-t", target.base], capture_output=True)
+    if base.returncode == 0:
+        if base.stdout.strip() != b"commit" or git_blob(root, f"{target.base}:{target.path}") != before:
+            raise ValueError(f"{target.path}: historical commit and blob differ")
+    return before
+
+
 def receipt_location(raw):
     # GitHub's blob URL survives branch deletion or squash as long as this
     # receipt is in the tree. The public filename also carries its SHA-256.
@@ -62,9 +75,7 @@ def reconcile(root, receipt, apply, trait=TRAIT_ID):
         raise ValueError("expected regular repository paths for the record and public receipt")
     if artifact.read_bytes() != raw or git_blob(root, f"HEAD:{relative}") != raw:
         raise ValueError("the public receipt must match the native capture and its committed bytes")
-    before = git_blob(root, target.blob)
-    if hashlib.sha256(before).hexdigest() != target.sha256:
-        raise ValueError(f"{trait}: historical record checksum differs")
+    before = historical_bytes(root, target)
     original, = [e for e in yaml.safe_load(before)["canonical_examples"] if e["protein_id"] == protein]
     if (original["source"] != history["source"] or original["fetched_at"] != history["fetched_at"]
             or original["taxon_id"] != observed["taxon_id"] or original["reviewed"] is not True
