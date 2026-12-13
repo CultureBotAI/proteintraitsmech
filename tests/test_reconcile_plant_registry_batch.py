@@ -1,0 +1,104 @@
+"""Exercise the #1569 indexed plant reconciliation report and rejection paths."""
+
+from datetime import date
+import hashlib
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/adhoc"))
+import reconcile_plant_registry_batch as batch  # noqa: E402
+
+
+@pytest.fixture
+def carrier():
+    trait = "InterPro:IPR037271"
+    protein, path = batch.pilot.PILOTS[trait]
+    record = yaml.safe_load(path.read_bytes())
+    example = record["canonical_examples"][0]
+    ref = example.copy()
+    profile = {"traits": [trait], "length": example["sequence_length"], "taxon": example["taxon_id"],
+               "taxon_label": example["taxon_label"], "name": example["protein_label"], "reviewed": True}
+    source = SimpleNamespace(reference=ref, profile=profile, entry=SimpleNamespace(family_curies=[trait]),
+                             version_date=date(2004, 6, 21), profile_row_sha256="a" * 64,
+                             registry_row_sha256="b" * 64, dat_row_sha256="c" * 64, profile_line=3, registry_line=5)
+    return trait, protein, path, record, source
+
+
+def test_control_matches_original_receipt(carrier):
+    trait, protein, path, record, src = carrier
+    row = batch.assess(trait, protein, str(path), record, "sha", src, {protein: src.reference})
+    original = batch.pilot.verify(record, path, "linked", src.reference, src.profile, src.entry, src.version_date)
+    assert row["status"] == "already_linked"
+    assert row["sequence_backed_before"] is True
+    assert row["legacy_receipt"] == batch.pilot.legacy_receipt(
+        src.reference, src.version_date, src.profile_row_sha256, src.registry_row_sha256, [original])
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"features": [{"start": 1, "end": 4}]}, "no coordinate assertions"),
+    ({"fetched_at": "1990-01-02"}, "source date"),
+    ({"sequence_version": 5}, "incorrect pins"),
+    ({"qualification_status": "UNREVIEWED"}, "unexpected status"),
+])
+def test_held_example_explains_reason(carrier, change, reason):
+    trait, protein, path, record, src = carrier
+    record["canonical_examples"][0].update(change)
+    row = batch.assess(trait, protein, str(path), record, "sha", src, {protein: src.reference})
+    assert row["status"] == "held" and reason in row["reason"]
+    assert "pins" not in row
+
+
+@pytest.mark.parametrize(("sibling_mode", "new_traits"), [
+    ("accession_only", 1), ("inline", 0), ("pinned", 0), ("mismatched_pin", 1),
+])
+def test_one_source_index_covers_other_canonical_examples(carrier, tmp_path, monkeypatch, sibling_mode, new_traits):
+    trait, protein, path, record, src = carrier
+    for field in batch.PINS:
+        record["canonical_examples"][0].pop(field)
+    sibling = "UniProtKB:P10795"
+    second_ref = dict(src.reference, protein_id=sibling)
+    second = {"protein_id": sibling}
+    if sibling_mode in ("pinned", "mismatched_pin"):
+        second.update({key: second_ref[key] for key in (*batch.PINS, "sequence_length")})
+        if sibling_mode == "mismatched_pin":
+            second["sequence_sha256"] = "3" * 64
+    elif sibling_mode == "inline":
+        second.update(sequence="MDD", sequence_sha256=hashlib.sha256(b"MDD").hexdigest())
+    record["canonical_examples"].append(second)
+    selected_path = tmp_path / path.name
+    selected_path.write_text(yaml.safe_dump(record))
+    calls = []
+
+    def loader(targets, profiles, dat, registry, *, other_registry_ids):
+        calls.append((targets, other_registry_ids))
+        return {protein: src}, {protein: src.reference, sibling: second_ref}
+
+    monkeypatch.setattr(batch, "load_sources", loader)
+    monkeypatch.setattr(batch.pilot, "ROOT", tmp_path)
+    result = batch.reconcile([(trait, protein, selected_path)], "profiles", "dat", "cohort")
+    assert calls == [({protein}, {protein, sibling})]
+    assert result["rows"][0]["status"] == "eligible"
+    assert result["summary"]["newly_sequence_backed_traits_if_linked"] == new_traits
+    assert "sequence_version" not in yaml.safe_load(selected_path.read_bytes())["canonical_examples"][0]
+
+
+def test_unverified_source_is_a_hold(carrier):
+    trait, protein, path, record, src = carrier
+    row = batch.assess(trait, protein, str(path), record, "sha", "original profile missing", {})
+    assert row["status"] == "held" and row["reason"] == "original profile missing"
+
+
+def test_only_pinned_cohort_members_can_be_selected(tmp_path, monkeypatch):
+    rows = batch.select_rows(None, False, None)
+    assert rows and batch.select_rows(None, False, rows[0][0]) == [r for r in rows if r[0] == rows[0][0]]
+    with pytest.raises(ValueError, match="no selected plants"):
+        batch.select_rows(None, False, "InterPro:IPR000000")
+    altered = tmp_path / "cohort.tsv"
+    altered.write_bytes(batch.COHORT.read_bytes() + b"\n")
+    monkeypatch.setattr(batch, "COHORT", altered)
+    with pytest.raises(ValueError, match="checksum"):
+        batch.select_rows(None, False, None)
