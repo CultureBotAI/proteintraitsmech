@@ -86,6 +86,16 @@ def test_name_scope_uses_parsed_label_at_exact_revision(tmp_path):
     assert all_rows == one_row and list(all_rows) == [TRAIT]
     assert all_rows[TRAIT][1]["label"] == "Seed storage oil body protein"
 
+    # Even a record that would be excluded from the label filter must have
+    # its real blob bytes. Git archive substitutes the commit hash in this note.
+    (tmp_path / ".gitattributes").write_text("*.yaml export-subst\n")
+    (directory / "named-pf22222.yaml").write_text(
+        "identifier: Pfam:PF22222\ntrait_axis: SEQUENCE\nlabel: other\nnote: '$Format:%H$'\n")
+    git("add", ".gitattributes", "data")
+    git("commit", "-qm", "export changes one unselected record")
+    with pytest.raises(ValueError, match="archive bytes differ from the source Git blob"):
+        inventory.select_records(tmp_path, git("rev-parse", "HEAD"), None)
+
 
 def test_published_native_snapshot():
     path = Path(__file__).resolve().parents[1] / "research/plant-pfam-label-inventory.json"

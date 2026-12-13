@@ -61,6 +61,7 @@ def validate_examples(record, path):
 
 
 def select_records(repo, revision, trait):
+    object_format = git(repo, "rev-parse", "--show-object-format").decode().strip()
     paths = {}
     for item in git(repo, "ls-tree", "-r", "-z", revision, "data/traits/sequence").decode().split("\0"):
         if item:
@@ -86,6 +87,12 @@ def select_records(repo, revision, trait):
                 raise ValueError(f"unexpected archived Pfam member {member.name}")
             blob = paths.pop(member.name)
             value = archive.extractfile(member).read()
+            # export-subst can transform archive contents. Only parse the bytes
+            # identified by the source tree, including for excluded labels.
+            original = hashlib.new(object_format, f"blob {len(value)}\0".encode("ascii"), usedforsecurity=False)
+            original.update(value)
+            if original.hexdigest() != blob:
+                raise ValueError(f"archive bytes differ from the source Git blob for {member.name}")
             record = yaml.load(value, Loader=LOADER)
             if not LABEL.search(record["label"]):
                 continue
