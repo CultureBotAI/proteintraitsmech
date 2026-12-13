@@ -22,6 +22,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "9c9fd3b605c3fc7585cd99f561af71f75102a303"
 MANIFEST = ROOT / "data/methods/plant-carbon-registry-cohort.tsv"
+MANIFEST_SHA256 = "8cf8239c8e0de362776ba9c92fbb312b727335b5d12b483821c5aa2a05221e47"
 RELEASE = "2026_03"
 HASHES = {
     "registry": "beca7bd5768ef4727a42bb0e33eeb288dfc835feb00a44041bb2196a96f3d4db",
@@ -38,6 +39,11 @@ def check(value, message):
 
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def equal_json(actual, expected):
+    """Compare exact JSON values, including the difference between true and 1."""
+    return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
 
 
 def input_hash(path):
@@ -94,7 +100,7 @@ def dat_entries(path, ids):
     return result
 
 
-def check_source(row, source, ref, profile, fasta):
+def check_source(row, source, ref, profile, fasta, example):
     trait, pid = row["trait_id"], row["protein_id"]
     accession = pid.split(":", 1)[1]
     reference, registry_line, registry_hash = ref
@@ -119,36 +125,58 @@ def check_source(row, source, ref, profile, fasta):
     check(reference["taxon_id"] == original["taxon"] == "NCBITaxon:3702"
           and reference["reviewed"] is original["reviewed"] is True, f"{pid}: profile identity")
     pins = {"uniprot_release": RELEASE, "sequence_version": sv, "sequence_sha256": digest(seq.encode("ascii"))}
-    check(reference["sequence_sha256"] == pins["sequence_sha256"] and row["pins"] == pins,
+    check(reference["sequence_sha256"] == pins["sequence_sha256"],
           f"{pid}: receipt sequence identity")
-    receipt = row["legacy_receipt"]
-    check(row["profile_line"] == profile_line and receipt["profile_row_sha256"] == profile_hash
-          and row["registry_line"] == registry_line and receipt["registry_row_sha256"] == registry_hash
-          and row["dat_row_sha256"] == digest(source) and receipt["sequence_version_date"] == changed.isoformat(),
-          f"{accession}: source locators")
-    check(receipt["protein_id"] == pid and receipt["release"] == RELEASE and receipt["sequence_version"] == sv
-          and receipt["sequence_sha256"] == pins["sequence_sha256"] and receipt["sequence_length"] == len(seq)
-          and receipt["taxon"] == reference["taxon_id"] and receipt["release_date"] == "2026-09-02",
-          f"{accession}: historical snapshot")
+    check(reference["protein_label"] == original["name"] == example["protein_label"]
+          and reference["taxon_label"] == original["taxon_label"] == example["taxon_label"],
+          f"{pid}: source naming")
+    receipt = {"protein_id": pid, "release": RELEASE, "dat_gz_sha256": HASHES["dat"],
+               "profile_matrix_sha256": HASHES["profiles"], "profile_row_sha256": profile_hash,
+               "registry_row_sha256": registry_hash, "sequence_sha256": pins["sequence_sha256"],
+               "taxon": "NCBITaxon:3702", "sequence_length": len(seq), "sequence_version": sv,
+               "sequence_version_date": changed.isoformat(), "release_date": "2026-09-02",
+               "records": [{"trait": trait, "profile_source_date": example["fetched_at"],
+                            "coordinate_claims": 0, "qualification": "LEGACY_UNVERIFIED", "state": "unlinked"}]}
+    # The caller already bound these four fields to the manifest and baseline record.
+    expected = {k: row[k] for k in ("trait_id", "protein_id", "record_path", "record_sha256")}
+    expected.update(sequence_backed_before=False, status="eligible", source="SWISSPROT_PROFILE",
+                    coordinate_disposition="no_asserted_coordinates", pins=pins, dat_row_sha256=digest(source),
+                    registry_line=registry_line, profile_line=profile_line, legacy_receipt=receipt)
+    check(equal_json(row, expected), f"{accession}: scientific receipt differs from the verified source")
     return changed, pins
+
+
+def checked_rows(report, manifest, manifest_hash, trait):
+    check(manifest_hash == MANIFEST_SHA256, "unexpected frozen manifest SHA-256")
+    rows = report["rows"]
+    wanted = [item for item in manifest if not trait or item["trait_id"] == trait]
+    check(wanted and len({i["trait_id"] for i in manifest}) == len(manifest), "empty or duplicate manifest")
+    selection = manifest if len(rows) == len(manifest) else wanted
+    fields = ("trait_id", "protein_id", "record_path")
+    check([tuple(r[k] for k in fields) for r in rows] == [tuple(r[k] for k in fields) for r in selection],
+          "dry-run and manifest rows differ")
+    check(all(row["status"] == "eligible" for row in rows),
+          "certification requires eligible rows; held rows require separate source review")
+    n = len(selection)
+    header = {"mode": "cohort", "release": RELEASE, "cohort_sha256": MANIFEST_SHA256,
+              "registry_sha256": HASHES["registry"], "dat_gz_sha256": HASHES["dat"],
+              "profile_matrix_sha256": HASHES["profiles"], "summary": {"eligible": n, "held": 0, "already_linked": 0,
+                  "selected_pairs": n, "selected_traits": n, "newly_sequence_backed_traits_if_linked": n}}
+    check(equal_json({k: v for k, v in report.items() if k != "rows"}, header),
+          "unexpected run identity, summary, or input hashes")
+    return [row for row in rows if not trait or row["trait_id"] == trait]
 
 
 def audit(args):
     files = {"dat": args.dat, "fasta": args.fasta, "profiles": args.profiles,
              "registry": ROOT / "data/grounding/protein_registry.jsonl"}
+    report = json.loads(args.receipt.read_bytes())
+    manifest_bytes = MANIFEST.read_bytes()
+    manifest = list(csv.DictReader(manifest_bytes.decode("utf-8").splitlines(), delimiter="\t"))
+    rows = checked_rows(report, manifest, digest(manifest_bytes), args.trait)
     for name, path in files.items():
         check(input_hash(path) == HASHES[name], f"{name}: input hash differs")
-    report = json.loads(args.receipt.read_bytes())
-    check(report["cohort_sha256"] == input_hash(MANIFEST), "wrong cohort digest")
-    with MANIFEST.open() as stream:
-        manifest = list(csv.DictReader(stream, delimiter="\t"))
-    wanted = [item for item in manifest if not args.trait or item["trait_id"] == args.trait]
-    rows = [row for row in report["rows"] if not args.trait or row["trait_id"] == args.trait]
-    check(wanted and len({i["trait_id"] for i in wanted}) == len(wanted), "empty or duplicate manifest")
-    fields = ("trait_id", "protein_id", "record_path")
-    check([tuple(r[k] for k in fields) for r in rows] == [tuple(r[k] for k in fields) for r in wanted],
-          "dry-run and manifest rows differ")
-    ids = {r["protein_id"] for r in rows if r["status"] == "eligible"}
+    ids = {r["protein_id"] for r in rows}
     registry = indexed_lines(files["registry"], "protein_id", ids)
     profiles = indexed_lines(files["profiles"], "accession", ids)
     fasta = canonical_fasta(files["fasta"], ids)
@@ -157,24 +185,19 @@ def audit(args):
     total_examples = 0
     statuses = Counter()
     for row in rows:
-        trait, pid, path = (row[k] for k in fields)
+        trait, pid, path = row["trait_id"], row["protein_id"], row["record_path"]
         base = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{BASE}:{path}"])
         current = (ROOT / path).read_bytes()
         check(digest(base) == row["record_sha256"], f"{trait}: pre-link snapshot")
         old = yaml.safe_load(base)
         total_examples += len(old["canonical_examples"])
         statuses[row["status"]] += 1
-        if row["status"] == "held":
-            check(row.get("reason") and current == base, f"{trait}: held record")
-            continue
-        check(row["status"] == "eligible" and row["sequence_backed_before"] is False,
-              f"{trait}: unexpected pre-link disposition")
-        changed, pins = check_source(row, entries[pid], registry[pid], profiles[pid], fasta[pid])
+        old_example, = [e for e in old["canonical_examples"] if e["protein_id"] == pid]
+        changed, pins = check_source(row, entries[pid], registry[pid], profiles[pid], fasta[pid], old_example)
         for example in old["canonical_examples"]:
             check(example.get("qualification_status", "LEGACY_UNVERIFIED") == "LEGACY_UNVERIFIED"
                   and not (set(pins) | {"sequence"}) & example.keys(),
                   f"{trait}: a sibling already has a sequence claim or snapshot")
-        old_example, = [e for e in old["canonical_examples"] if e["protein_id"] == pid]
         check(old["identifier"] == trait and trait in old_example["family_classifications"]
               and old_example["source"] == "SWISSPROT_PROFILE" and old_example["reviewed"] is True
               and old_example["taxon_id"] == "NCBITaxon:3702" and old_example["sequence_length"] == len(fasta[pid][0])

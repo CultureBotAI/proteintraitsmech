@@ -7,6 +7,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/adhoc"))
+import verify_plant_carbon_evidence as qa  # noqa: E402
 from verify_plant_carbon_evidence import canonical_fasta, dat_entries  # noqa: E402
 
 
@@ -33,3 +34,62 @@ def test_fasta_checks_full_canonical_sequence_taxon_and_version(tmp_path):
     fasta.write_bytes(gzip.compress(first + first))
     with pytest.raises(ValueError, match="nonunique"):
         canonical_fasta(fasta, {"UniProtKB:P00001"})
+
+
+@pytest.mark.parametrize("change", ["mode", "registry_sha256", "summary", "manifest", "held", "applied"])
+def test_run_identity_and_zero_hold_boundary(change):
+    member = {"trait_id": "InterPro:IPR003823", "protein_id": "UniProtKB:O22914", "record_path": "one.yaml"}
+    row = dict(member, status="eligible")
+    summary = dict(eligible=1, held=0, already_linked=0, selected_pairs=1, selected_traits=1,
+                   newly_sequence_backed_traits_if_linked=1)
+    report = dict(rows=[row], summary=summary, mode="cohort", release=qa.RELEASE, cohort_sha256=qa.MANIFEST_SHA256,
+                  registry_sha256=qa.HASHES["registry"], dat_gz_sha256=qa.HASHES["dat"],
+                  profile_matrix_sha256=qa.HASHES["profiles"])
+    assert qa.checked_rows(report, [member], qa.MANIFEST_SHA256, None) == [row]
+    actual_digest = qa.MANIFEST_SHA256
+    if change == "summary":
+        report["summary"]["eligible"] = True
+    elif change == "manifest":
+        actual_digest = report["cohort_sha256"] = "0" * 64
+    elif change == "held":
+        row.update(status="held", reason="unexplained")
+        summary.update(held=1, eligible=0, newly_sequence_backed_traits_if_linked=0)
+    else:
+        report[change] = "changed"
+    with pytest.raises(ValueError):
+        qa.checked_rows(report, [member], actual_digest, None)
+
+
+@pytest.mark.parametrize("change", ["source", "coordinate_disposition", "records", "dat_gz_sha256"])
+def test_native_metadata_and_original_association_are_checked(change):
+    pid, trait = "UniProtKB:O22914", "InterPro:IPR003823"
+    raw = (b"ID   CP12 Reviewed;\nAC   O22914;\nDT   01-JAN-1998, sequence version 1.\n"
+           b"OX   NCBI_TaxID=3702;\nDR   InterPro; IPR003823; CP12.\nSQ   SEQUENCE 2 AA;\n   MA\n//\n")
+    seq = "MA"
+    digest = qa.digest(seq.encode("ascii"))
+    pins = dict(uniprot_release=qa.RELEASE, sequence_version=1, sequence_sha256=digest)
+    ref = dict(sequence=seq, sequence_length=2, taxon_id="NCBITaxon:3702", reviewed=True,
+               protein_label="CP12", taxon_label="Arabidopsis", **pins)
+    profile = dict(length=2, taxon="NCBITaxon:3702", reviewed=True, traits=[trait],
+                   name="CP12", taxon_label="Arabidopsis")
+    example = dict(fetched_at="2026-07-27", protein_label="CP12", taxon_label="Arabidopsis")
+    receipt = dict(protein_id=pid, release=qa.RELEASE, sequence_sha256=digest, sequence_version=1,
+                   sequence_length=2, taxon="NCBITaxon:3702", release_date="2026-09-02",
+                   sequence_version_date="1998-01-01", dat_gz_sha256=qa.HASHES["dat"],
+                   profile_matrix_sha256=qa.HASHES["profiles"], profile_row_sha256="prof", registry_row_sha256="ref",
+                   records=[dict(trait=trait, profile_source_date="2026-07-27", coordinate_claims=0,
+                                 qualification="LEGACY_UNVERIFIED", state="unlinked")])
+    row = dict(trait_id=trait, protein_id=pid, record_path="one.yaml", record_sha256="before", pins=pins,
+               registry_line=10, profile_line=20, legacy_receipt=receipt, dat_row_sha256=qa.digest(raw),
+               status="eligible", sequence_backed_before=False, source="SWISSPROT_PROFILE",
+               coordinate_disposition="no_asserted_coordinates")
+    evidence = (raw, (ref, 10, "ref"), (profile, 20, "prof"), (seq, 1), example)
+    assert qa.check_source(row, *evidence)[1] == pins
+    if change == "records":
+        receipt["records"][0]["coordinate_claims"] = False
+    elif change == "dat_gz_sha256":
+        receipt[change] = "unknown"
+    else:
+        row[change] = "unknown"
+    with pytest.raises(ValueError, match="scientific receipt"):
+        qa.check_source(row, *evidence)
