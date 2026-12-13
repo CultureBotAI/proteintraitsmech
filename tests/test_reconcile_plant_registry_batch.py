@@ -147,7 +147,7 @@ def test_only_pinned_cohort_members_can_be_selected(tmp_path, monkeypatch):
         batch.select_rows(None, False, None)
 
 
-@pytest.mark.parametrize("cohort", [batch.DEFAULT_COHORT, "plant-carbon"])
+@pytest.mark.parametrize("cohort", [batch.DEFAULT_COHORT, "plant-carbon", "plant-carbon-pfam"])
 def test_cli_reports_selected_manifest(cohort, monkeypatch, capsys):
     import json
 
