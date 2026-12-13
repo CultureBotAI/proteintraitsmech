@@ -94,9 +94,10 @@ def test_cli_dry_run_apply_and_replay(checkout, monkeypatch, capsys):
     body.write_bytes(b"body input")
     headers.write_bytes(b"header input")
 
-    def verified(body_bytes, header_bytes, registry):
+    def verified(body_bytes, header_bytes, registry, trait):
         assert (body_bytes, header_bytes) == (b"body input", b"header input")
         assert registry == root / "data/grounding/protein_registry.jsonl"
+        assert trait == "Pfam:PF02672"
         return receipt
 
     monkeypatch.setattr(cli, "ROOT", root)
