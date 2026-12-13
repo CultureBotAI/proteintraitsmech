@@ -14,7 +14,7 @@ The run used the original association matrix, the PTM registry and the canonical
 | Pre-link dry-run JSON | `ec32712b204d3d6bbf9dff76236b3ca52adc12b8aaab2d3e216f509c43987c93` |
 | Final replay with the writer enabled | `b23db384b9b6e0889137ffa2b173ba6bf5488f73a8043b71940e2bb7f1e2b137` |
 
-Set `PTM_PROFILES` to the original profiles JSONL, `PTM_DAT_GZ` to the compressed Swiss-Prot flat file and `PTM_FASTA_GZ` to the compressed canonical FASTA. At pre-link commit `20d08507021`, save the dry-run JSON. Run the independent check against the installed records at commit `85d41ee2a3a` or its descendant containing those records.
+Set `PTM_PROFILES` to the original profiles JSONL, `PTM_DAT_GZ` to the compressed Swiss-Prot flat file and `PTM_FASTA_GZ` to the compressed canonical FASTA. At pre-link commit `20d08507021`, save the dry-run JSON. Commit `85d41ee2a3a` installed the records. Run the independent check from `0e008ea6480` or a descendant containing those records and its support for attributed Swiss-Prot taxonomy.
 
 ```sh
 uv run python scripts/adhoc/reconcile_plant_registry_batch.py \
