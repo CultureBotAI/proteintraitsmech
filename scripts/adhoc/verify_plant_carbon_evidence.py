@@ -43,7 +43,7 @@ class Cohort:
 COHORTS = {
     "plant-carbon": Cohort(BASE, MANIFEST, MANIFEST_SHA256),
     "plant-carbon-pfam": Cohort(PFAM_BASE, PFAM_MANIFEST, PFAM_MANIFEST_SHA256, frozenset({PFAM_HOLD})),
-    "oleosin-pfam": Cohort("064d351ad36043dea736b1d767a3a20c93ffd4a7",
+    "oleosin-pfam": Cohort("0c385ecd239d018aa5ff4f04dbbfd985c055754f",
                            ROOT / "data/methods/oleosin-pfam-registry-cohort.tsv",
                            "1fc435b50f3fd6c4cfb93fc3a3f02948837b97034dde4b19054d0542b29a70a7"),
 }
@@ -230,20 +230,36 @@ def audit(args):
     manifest = list(csv.DictReader(manifest_bytes.decode("utf-8").splitlines(), delimiter="\t"))
     rows = checked_rows(report, manifest, digest(manifest_bytes), args.trait, args.cohort)
     ids = {r["protein_id"] for r in rows}
-    registry = indexed_lines(files["registry"], "protein_id", ids, HASHES["registry"])
+    originals = {}
+    registry_ids = ids.copy()
+    evidence = {}
+    for row in rows:
+        path = row["record_path"]
+        base = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{base_commit}:{path}"])
+        check(digest(base) == row["record_sha256"], f"{row['trait_id']}: pre-link snapshot")
+        old = yaml.safe_load(base)
+        originals[path] = (base, old)
+        if args.include_historical_examples:
+            registry_ids.update(e["protein_id"] for e in old["canonical_examples"])
+    registry = indexed_lines(files["registry"], "protein_id", registry_ids, HASHES["registry"])
     profiles = indexed_lines(files["profiles"], "accession", ids, HASHES["profiles"])
     fasta = canonical_fasta(files["fasta"], ids, HASHES["fasta"])
     entries = dat_entries(files["dat"], ids, HASHES["dat"])
-    check(set(fasta) == set(entries) == set(registry) == set(profiles) == ids, "missing source records")
+    check(set(fasta) == set(entries) == set(profiles) == ids and ids <= registry.keys(), "missing source records")
     total_examples = 0
     statuses = Counter()
     for row in rows:
         trait, pid, path = row["trait_id"], row["protein_id"], row["record_path"]
         held = row["status"] == "held"
-        base = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{base_commit}:{path}"])
+        base, old = originals[path]
         current = (ROOT / path).read_bytes()
-        check(digest(base) == row["record_sha256"], f"{trait}: pre-link snapshot")
-        old = yaml.safe_load(base)
+        if args.include_historical_examples:
+            examples = old["canonical_examples"]
+            accessions = [e["protein_id"] for e in examples]
+            normalized = json.dumps(examples, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            evidence[trait] = {"protein_ids": accessions, "registry_matches": sorted(registry.keys() & set(accessions)),
+                               "original_examples_sha256": digest(normalized), "record_path": path,
+                               "original_record_sha256": digest(base), "installed_record_sha256": digest(current)}
         total_examples += len(old["canonical_examples"])
         statuses[row["status"]] += 1
         old_example, = [e for e in old["canonical_examples"] if e["protein_id"] == pid]
@@ -270,9 +286,12 @@ def audit(args):
         check(current.count(inserted) == 1 and current.replace(inserted, b"", 1) == base,
               f"{trait}: affected bytes beyond the three identity fields")
     linked = {r["protein_id"] for r in rows if r["status"] == "eligible"}
-    return {"traits": len(rows), "proteins_with_verified_links": len(linked), "all_original_examples": total_examples,
-            "dispositions": dict(statuses), "cohort_sha256": digest(manifest_bytes), "source_sha256": HASHES,
-            "dry_run_sha256": digest(receipt_bytes), "baseline": base_commit}
+    result = {"traits": len(rows), "proteins_with_verified_links": len(linked), "all_original_examples": total_examples,
+              "dispositions": dict(statuses), "cohort_sha256": digest(manifest_bytes), "source_sha256": HASHES,
+              "dry_run_sha256": digest(receipt_bytes), "baseline": base_commit}
+    if args.include_historical_examples:
+        result["historical_examples"] = evidence
+    return result
 
 
 if __name__ == "__main__":
@@ -280,6 +299,8 @@ if __name__ == "__main__":
     for name in ("profiles", "dat", "fasta", "receipt"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--trait", help="verify one selected trait")
+    parser.add_argument("--include-historical-examples", action="store_true",
+                        help="also report the original example list, all registry matches and installation hashes")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--cohort-name", dest="cohort", choices=COHORTS, default="plant-carbon")
     selection.add_argument("--pfam", action="store_const", dest="cohort", const="plant-carbon-pfam",

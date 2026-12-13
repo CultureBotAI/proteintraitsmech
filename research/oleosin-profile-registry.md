@@ -6,7 +6,14 @@ M5 compared the full DAT sequence with the canonical FASTA and the registry. The
 
 ## Reproduce the checks
 
-Set `PROFILES` to the retained ten-organism profile matrix, `DAT` to the compressed Swiss-Prot 2026_03 DAT and `FASTA` to the release’s compressed canonical FASTA. Use the exact input hashes from the receipt and verifier. A fresh run on the installed record reports `already_linked`. To reproduce the pre-installation dry run and single write, use commit `5648ed2a25a61d3bfdccc73d2fbbe5a0ce06b954` in an isolated checkout. Run the first command there and compare its output to the public receipt, then append `--apply-eligible`. Repeating the writer reports zero further writes.
+Set `PROFILES` to the retained ten-organism profile matrix, `DAT` to the compressed Swiss-Prot 2026_03 DAT and `FASTA` to the release’s compressed canonical FASTA. Use the exact input hashes from the receipt and verifier. A fresh run on the installed record reports `already_linked`. To reproduce the initial dry run, make a disposable worktree at the revision containing this guide. In that worktree, restore only the original input record from main history. Keep the current reconciliation code and manifest.
+
+```sh
+git restore --source 0c385ecd239d018aa5ff4f04dbbfd985c055754f -- \
+  data/traits/sequence/family/pfam/oleosin-pf01277.yaml
+```
+
+Run the first command below in the disposable worktree and compare its output to the public dry-run receipt. Append `--apply-eligible` for the single write. Repeating the writer reports zero further writes.
 
 ```sh
 uv run python scripts/adhoc/reconcile_plant_registry_batch.py \
@@ -14,9 +21,9 @@ uv run python scripts/adhoc/reconcile_plant_registry_batch.py \
   --profiles "$PROFILES" --dat-gz "$DAT"
 
 uv run python scripts/adhoc/verify_plant_carbon_evidence.py \
-  --cohort-name oleosin-pfam \
+  --cohort-name oleosin-pfam --include-historical-examples \
   --receipt data/provenance/plant_profile_reconciliation/oleosin-pf01277.json \
   --profiles "$PROFILES" --dat "$DAT" --fasta "$FASTA"
 ```
 
-The second command checks the installed file against the source rows and all eight original examples. Removing the three inserted fields reproduces the original YAML byte for byte.
+The second command checks the installed file against the source rows and all eight original examples, and lists every historical accession found in the frozen registry. Compare its output with the [native verification receipt](../data/provenance/plant_profile_reconciliation/oleosin-pf01277-witness.json). Removing the three inserted fields reproduces the historical YAML byte for byte. The offline regression test also verifies all eight reviewed rows and permits new examples. Deliberate curation of an existing historical row needs an updated review of its evidence.

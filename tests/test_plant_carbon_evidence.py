@@ -34,7 +34,8 @@ def test_result_hashes_identify_parsed_snapshots_after_replacement(tmp_path, mon
     for reader in ("canonical_fasta", "dat_entries", "indexed_lines"):
         monkeypatch.setattr(qa, reader, lambda *args: {})
     args = SimpleNamespace(receipt=receipt, profiles=tmp_path / "profiles", dat=tmp_path / "dat",
-                           fasta=tmp_path / "fasta", trait=None, cohort="plant-carbon")
+                           fasta=tmp_path / "fasta", trait=None, cohort="plant-carbon",
+                           include_historical_examples=False)
     result = qa.audit(args)
     assert result["cohort_sha256"] == qa.digest(original_manifest)
     assert result["dry_run_sha256"] == qa.digest(original_receipt)
