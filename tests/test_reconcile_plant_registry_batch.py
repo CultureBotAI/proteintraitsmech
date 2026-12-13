@@ -79,7 +79,7 @@ def test_one_source_index_covers_other_canonical_examples(carrier, tmp_path, mon
 
     monkeypatch.setattr(batch, "load_sources", loader)
     monkeypatch.setattr(batch.pilot, "ROOT", tmp_path)
-    result = batch.reconcile([(trait, protein, selected_path)], "profiles", "dat", "cohort")
+    result = batch.assess_rows([(trait, protein, selected_path)], "profiles", "dat")
     assert calls == [({protein}, {protein, sibling})]
     assert result["rows"][0]["status"] == "eligible"
     assert result["summary"]["newly_sequence_backed_traits_if_linked"] == new_traits
@@ -117,8 +117,7 @@ def test_malformed_record_does_not_block_valid_neighbor(carrier, monkeypatch, tm
 
     monkeypatch.setattr(batch.pilot, "ROOT", tmp_path)
     monkeypatch.setattr(batch, "load_sources", loader)
-    report = batch.reconcile([(bad_trait, bad_protein, bad), (trait, protein, healthy)],
-                             "profiles", "dat", "cohort")
+    report = batch.assess_rows([(bad_trait, bad_protein, bad), (trait, protein, healthy)], "profiles", "dat")
     held, eligible = report["rows"]
     assert held["status"] == "held" and reason in held["reason"]
     assert held["record_sha256"] == hashlib.sha256(contents.encode()).hexdigest()
@@ -131,7 +130,7 @@ def test_malformed_record_does_not_block_valid_neighbor(carrier, monkeypatch, tm
 def test_incomplete_checkout_aborts_before_reporting_eligibility(carrier, tmp_path):
     trait, protein, path, _, _ = carrier
     with pytest.raises(FileNotFoundError):
-        batch.reconcile([(trait, protein, tmp_path / path.name)], "profiles", "dat", "cohort")
+        batch.assess_rows([(trait, protein, tmp_path / path.name)], "profiles", "dat")
 
 
 def test_only_pinned_cohort_members_can_be_selected(tmp_path, monkeypatch):
@@ -191,3 +190,18 @@ def test_named_cohort_cannot_be_combined_with_controls(monkeypatch, capsys):
         batch.main()
     assert error.value.code == 2
     assert "--cohort-name requires --cohort" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("case", ["omitted_name", "wrong_name", "mixed", "duplicate", "controls"])
+def test_reconcile_rejects_mislabeled_manifest_receipts(case):
+    old = batch.select_rows(None, False, None)[:1]
+    new = batch.select_rows(None, False, None, "plant-carbon")[:1]
+    selected, args = {
+        "omitted_name": (new, ["cohort"]),
+        "wrong_name": (old, ["cohort", "plant-carbon"]),
+        "mixed": (old + new, ["cohort", "plant-carbon"]),
+        "duplicate": (new + new, ["cohort", "plant-carbon"]),
+        "controls": (new, ["controls"]),
+    }[case]
+    with pytest.raises(ValueError, match="unique members"):
+        batch.reconcile(selected, None, None, *args)

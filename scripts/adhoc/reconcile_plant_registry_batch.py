@@ -118,7 +118,8 @@ def read_record(data):
     return record, proteins
 
 
-def reconcile(selected, profiles, dat_gz, mode, cohort_name=DEFAULT_COHORT):
+def assess_rows(selected, profiles, dat_gz):
+    """Check the requested records against source evidence, without assigning a manifest."""
     documents = {}
     siblings = set()
     for _, _, path in selected:
@@ -136,9 +137,24 @@ def reconcile(selected, profiles, dat_gz, mode, cohort_name=DEFAULT_COHORT):
                for status in ("eligible", "already_linked", "held")}
     summary.update(selected_pairs=len(rows), selected_traits=len({r["trait_id"] for r in rows}),
                    newly_sequence_backed_traits_if_linked=len(new))
+    return {"summary": summary, "rows": rows}
+
+
+def reconcile(selected, profiles, dat_gz, mode, cohort_name=DEFAULT_COHORT):
+    """Issue a receipt only for rows in the declared control set or verified manifest."""
+    if mode not in ("cohort", "controls") or cohort_name not in COHORTS:
+        raise ValueError("unknown reconciliation mode or cohort")
+    if mode == "controls" and cohort_name != DEFAULT_COHORT:
+        raise ValueError("a named cohort cannot identify historical controls")
+    allowed = set(select_rows(None, mode == "controls", None, cohort_name))
+    selected = tuple(selected)
+    members = set(selected)
+    if not members or len(members) != len(selected) or not members <= allowed:
+        raise ValueError("selected rows must be unique members of the declared cohort or controls")
+    assessment = assess_rows(selected, profiles, dat_gz)
     return {"mode": mode, "cohort_sha256": COHORTS[cohort_name][1] if mode == "cohort" else None,
             "release": "2026_03", "registry_sha256": REGISTRY_HASH, "dat_gz_sha256": pilot.DAT_HASH,
-            "profile_matrix_sha256": pilot.PROFILE_HASH, "summary": summary, "rows": rows}
+            "profile_matrix_sha256": pilot.PROFILE_HASH, **assessment}
 
 
 def main():
