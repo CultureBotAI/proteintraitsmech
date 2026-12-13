@@ -9,6 +9,7 @@ import argparse
 from collections import Counter
 from contextlib import contextmanager
 import csv
+from dataclasses import dataclass
 from datetime import date, datetime
 import gzip
 import hashlib
@@ -29,6 +30,24 @@ PFAM_BASE = "987baf8d79042eeb4003b4665769bf2dbef0c329"
 PFAM_MANIFEST = ROOT / "data/methods/plant-carbon-pfam-registry-cohort.tsv"
 PFAM_MANIFEST_SHA256 = "988630a07b17237dfd90de0edaa954d8ecb855c723848aebb2a151fbbc66fc35"
 PFAM_HOLD = ("Pfam:PF08472", "UniProtKB:Q93WU4")
+
+
+@dataclass(frozen=True)
+class Cohort:
+    base: str
+    manifest: Path
+    sha256: str
+    holds: frozenset = frozenset()
+
+
+COHORTS = {
+    "plant-carbon": Cohort(BASE, MANIFEST, MANIFEST_SHA256),
+    "plant-carbon-pfam": Cohort(PFAM_BASE, PFAM_MANIFEST, PFAM_MANIFEST_SHA256, frozenset({PFAM_HOLD})),
+    "oleosin-pfam": Cohort("064d351ad36043dea736b1d767a3a20c93ffd4a7",
+                           ROOT / "data/methods/oleosin-pfam-registry-cohort.tsv",
+                           "1fc435b50f3fd6c4cfb93fc3a3f02948837b97034dde4b19054d0542b29a70a7"),
+}
+
 RELEASE = "2026_03"
 HASHES = {
     "registry": "beca7bd5768ef4727a42bb0e33eeb288dfc835feb00a44041bb2196a96f3d4db",
@@ -177,9 +196,9 @@ def check_source(row, source, ref, profile, fasta, example):
     return changed, pins
 
 
-def checked_rows(report, manifest, manifest_hash, trait, pfam=False):
-    expected_hash = PFAM_MANIFEST_SHA256 if pfam else MANIFEST_SHA256
-    check(manifest_hash == expected_hash, "unexpected frozen manifest SHA-256")
+def checked_rows(report, manifest, manifest_hash, trait, cohort="plant-carbon"):
+    specification = COHORTS[cohort]
+    check(manifest_hash == specification.sha256, "unexpected frozen manifest SHA-256")
     rows = report["rows"]
     wanted = [item for item in manifest if not trait or item["trait_id"] == trait]
     check(wanted and len({i["trait_id"] for i in manifest}) == len(manifest), "empty or duplicate manifest")
@@ -187,12 +206,11 @@ def checked_rows(report, manifest, manifest_hash, trait, pfam=False):
     fields = ("trait_id", "protein_id", "record_path")
     check([tuple(r[k] for k in fields) for r in rows] == [tuple(r[k] for k in fields) for r in selection],
           "dry-run and manifest rows differ")
-    expected_holds = {PFAM_HOLD} if pfam else set()
-    dispositions = ["held" if (r["trait_id"], r["protein_id"]) in expected_holds else "eligible" for r in rows]
+    dispositions = ["held" if (r["trait_id"], r["protein_id"]) in specification.holds else "eligible" for r in rows]
     check([r["status"] for r in rows] == dispositions, "unexpected cohort disposition")
     n = len(selection)
     held = dispositions.count("held")
-    header = {"mode": "cohort", "release": RELEASE, "cohort_sha256": expected_hash,
+    header = {"mode": "cohort", "release": RELEASE, "cohort_sha256": specification.sha256,
               "registry_sha256": HASHES["registry"], "dat_gz_sha256": HASHES["dat"],
               "profile_matrix_sha256": HASHES["profiles"], "summary": {"eligible": n - held, "held": held,
                   "already_linked": 0, "selected_pairs": n, "selected_traits": n,
@@ -207,10 +225,10 @@ def audit(args):
              "registry": ROOT / "data/grounding/protein_registry.jsonl"}
     receipt_bytes = args.receipt.read_bytes()
     report = json.loads(receipt_bytes)
-    base_commit = PFAM_BASE if args.pfam else BASE
-    manifest_bytes = (PFAM_MANIFEST if args.pfam else MANIFEST).read_bytes()
+    base_commit = COHORTS[args.cohort].base
+    manifest_bytes = COHORTS[args.cohort].manifest.read_bytes()
     manifest = list(csv.DictReader(manifest_bytes.decode("utf-8").splitlines(), delimiter="\t"))
-    rows = checked_rows(report, manifest, digest(manifest_bytes), args.trait, args.pfam)
+    rows = checked_rows(report, manifest, digest(manifest_bytes), args.trait, args.cohort)
     ids = {r["protein_id"] for r in rows}
     registry = indexed_lines(files["registry"], "protein_id", ids, HASHES["registry"])
     profiles = indexed_lines(files["profiles"], "accession", ids, HASHES["profiles"])
@@ -262,5 +280,8 @@ if __name__ == "__main__":
     for name in ("profiles", "dat", "fasta", "receipt"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--trait", help="verify one selected trait")
-    parser.add_argument("--pfam", action="store_true", help="verify the frozen Pfam cohort and its historical hold")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--cohort-name", dest="cohort", choices=COHORTS, default="plant-carbon")
+    selection.add_argument("--pfam", action="store_const", dest="cohort", const="plant-carbon-pfam",
+                           help="verify the original plant-carbon Pfam cohort and its historical hold")
     print(json.dumps(audit(parser.parse_args()), indent=2, sort_keys=True))
