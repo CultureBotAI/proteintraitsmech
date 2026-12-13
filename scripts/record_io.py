@@ -41,6 +41,7 @@ import tempfile
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from threading import get_ident
 from uuid import uuid4
 
 import yaml
@@ -740,15 +741,20 @@ def decode_record_snapshot(data: bytes, *, errors: str = "strict") -> str:
 _locked_directories = ContextVar("locked_record_directories", default=frozenset())
 
 
-@contextmanager
 def ncbifam_writer_lock(directory: Path):
     """Serialize normal NCBIfam writers with multi-record attribution repairs."""
-    if directory.name != "ncbifam":
+    return _record_writer_lock(directory, families=("ncbifam",))
+
+
+@contextmanager
+def _record_writer_lock(directory: Path, *, families=("ncbifam", "pfam")):
+    """Hold one directory-inode lock across the preimage check and publication."""
+    if directory.name not in families:
         yield
         return
     import fcntl
 
-    key = (os.getpid(), directory.resolve())
+    key = (os.getpid(), get_ident(), directory.resolve())
     held = _locked_directories.get()
     if key in held:
         yield
@@ -798,7 +804,7 @@ def write_validated_record(
     try:
         candidate.write_text(text, encoding=encoding)
         validate_record_candidate(path, candidate)
-        with ncbifam_writer_lock(path.parent):
+        with _record_writer_lock(path.parent):
             mode = (path.stat().st_mode & 0o777) if path.exists() else 0o644
             candidate.chmod(mode)
             if expected_bytes is not None and (not path.is_file() or path.read_bytes() != expected_bytes):
@@ -881,7 +887,7 @@ def write_record(
     path = Path(path)
     if validate:
         path.parent.mkdir(parents=True, exist_ok=True)
-    with ncbifam_writer_lock(path.parent):
+    with _record_writer_lock(path.parent):
         if merge and path.exists():
             text = merge_on_reseed(path.read_text(encoding=encoding), text)
         if validate:
