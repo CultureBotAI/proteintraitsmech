@@ -78,6 +78,8 @@ def assess(trait, protein, relative_path, record, record_hash, source, reference
     row = {"trait_id": trait, "protein_id": protein, "record_path": relative_path,
            "record_sha256": record_hash}
     try:
+        if isinstance(record, str):
+            raise ValueError(record)
         pilot.require(record["identifier"] == trait, "record identifier differs from selected trait")
         row["sequence_backed_before"] = sequence_backed(record, relative_path, references)
         if isinstance(source, str):
@@ -101,15 +103,39 @@ def assess(trait, protein, relative_path, record, record_hash, source, reference
     return row
 
 
+def read_record(data):
+    """Return a vetted record and its carrier IDs, or a record-specific hold reason."""
+    try:
+        record = yaml.safe_load(data)
+    except (yaml.YAMLError, ValueError, OverflowError) as err:
+        mark = getattr(err, "problem_mark", None)
+        location = f" on line {mark.line + 1}" if mark is not None else ""
+        return f"invalid YAML{location} ({type(err).__name__})", set()
+    if not isinstance(record, dict):
+        return "trait record must be a mapping", set()
+    examples = record.get("canonical_examples")
+    if not isinstance(examples, list):
+        return "canonical_examples must be a list", set()
+    proteins = set()
+    for index, example in enumerate(examples):
+        if not isinstance(example, dict):
+            return f"canonical_examples[{index}] must be a mapping", set()
+        protein = example.get("protein_id")
+        if not isinstance(protein, str) or not protein.strip():
+            return f"canonical_examples[{index}] requires a nonempty string protein_id", set()
+        proteins.add(protein)
+    return record, proteins
+
+
 def reconcile(selected, profiles, dat_gz, mode):
     documents = {}
     siblings = set()
     for _, _, path in selected:
         if path not in documents:
             data = path.read_bytes()
-            record = yaml.safe_load(data)
+            record, protein_ids = read_record(data)
             documents[path] = record, hashlib.sha256(data).hexdigest()
-            siblings.update(e["protein_id"] for e in record.get("canonical_examples") or [])
+            siblings.update(protein_ids)
     targets = {protein for _, protein, _ in selected}
     sources, references = load_sources(targets, profiles, dat_gz, pilot.REGISTRY, other_registry_ids=siblings)
     rows = [assess(trait, protein, str(path.relative_to(pilot.ROOT)), *documents[path],

@@ -92,6 +92,48 @@ def test_unverified_source_is_a_hold(carrier):
     assert row["status"] == "held" and row["reason"] == "original profile missing"
 
 
+@pytest.mark.parametrize(("contents", "reason"), [
+    ("canonical_examples: [", "invalid YAML"),
+    ("[one, two]", "trait record must be a mapping"),
+    ("canonical_examples: not-a-list", "canonical_examples must be a list"),
+    ("canonical_examples: [{protein_id: P1}, false]", "canonical_examples[1] must be a mapping"),
+    ("canonical_examples: [{protein_id: P1}, {}]", "canonical_examples[1] requires"),
+    ("canonical_examples: [{protein_id: []}]", "canonical_examples[0] requires"),
+])
+def test_malformed_record_does_not_block_valid_neighbor(carrier, monkeypatch, tmp_path, contents, reason):
+    trait, protein, path, record, src = carrier
+    for key in batch.PINS:
+        record["canonical_examples"][0].pop(key)
+    healthy = tmp_path / path.name
+    healthy.write_text(yaml.safe_dump(record))
+    bad_trait = "InterPro:IPR036099"
+    bad_protein, bad_path = batch.pilot.PILOTS[bad_trait]
+    bad = tmp_path / bad_path.name
+    bad.write_text(contents)
+
+    def loader(targets, profiles, dat, registry, *, other_registry_ids):
+        assert other_registry_ids == {protein}
+        return {protein: src, bad_protein: "unavailable"}, {protein: src.reference}
+
+    monkeypatch.setattr(batch.pilot, "ROOT", tmp_path)
+    monkeypatch.setattr(batch, "load_sources", loader)
+    report = batch.reconcile([(bad_trait, bad_protein, bad), (trait, protein, healthy)],
+                             "profiles", "dat", "cohort")
+    held, eligible = report["rows"]
+    assert held["status"] == "held" and reason in held["reason"]
+    assert held["record_sha256"] == hashlib.sha256(contents.encode()).hexdigest()
+    assert held["record_path"] == bad.name and held["protein_id"] == bad_protein
+    assert "pins" not in held
+    assert eligible["status"] == "eligible" and eligible["trait_id"] == trait
+    assert report["summary"]["held"] == report["summary"]["newly_sequence_backed_traits_if_linked"] == 1
+
+
+def test_incomplete_checkout_aborts_before_reporting_eligibility(carrier, tmp_path):
+    trait, protein, path, _, _ = carrier
+    with pytest.raises(FileNotFoundError):
+        batch.reconcile([(trait, protein, tmp_path / path.name)], "profiles", "dat", "cohort")
+
+
 def test_only_pinned_cohort_members_can_be_selected(tmp_path, monkeypatch):
     rows = batch.select_rows(None, False, None)
     assert rows and batch.select_rows(None, False, rows[0][0]) == [r for r in rows if r[0] == rows[0][0]]
