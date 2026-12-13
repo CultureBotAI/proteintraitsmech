@@ -26,6 +26,40 @@ def git(root, *args):
     ])
 
 
+def test_installed_cp12_example_cites_its_dated_public_receipt():
+    record = yaml.safe_load((ROOT / cli.RECORD_PATH).read_bytes())
+    assert record["identifier"] == "Pfam:PF02672"
+    example, = [row for row in record["canonical_examples"] if row["protein_id"] == "UniProtKB:O22914"]
+    public = ROOT / RECEIPT_PATH
+    raw = public.read_bytes()
+    assert sha256(raw).hexdigest() == RECEIPT_SHA
+    receipt = json.loads(raw)
+    ref = receipt["registry_reference"]
+    source = receipt["source"]
+    history = receipt["historical_example"]
+    observation = receipt["observation"]
+
+    blob_id = git(ROOT, "hash-object", str(public)).decode().strip()
+    assert example["reference"] == f"https://api.github.com/repos/CultureBotAI/proteintraitsmech/git/blobs/{blob_id}"
+    assert record["identifier"] == history["trait_id"] == observation["trait_id"]
+    assert example["protein_id"] == history["protein_id"] == observation["protein_id"] == ref["protein_id"]
+    assert example["source"] == history["source"] == "UNIPROTKB_API"
+    assert example["fetched_at"] == history["fetched_at"] == "2026-07-03"
+    assert history["historical_response_verified"] is False
+    assert source["retrieved_at"] == "2026-12-13T08:50:31Z" and source["uniprot_release"] == "2026_04"
+    assert observation["scope"] == "protein_family_membership"
+    xref = observation["cross_reference"]
+    assert f"{xref['database']}:{xref['id']}" == record["identifier"]
+    assert example["taxon_id"] == observation["taxon_id"] == ref["taxon_id"]
+
+    with (ROOT / "data/grounding/protein_registry.jsonl").open("rb") as stream:
+        registered, = [row for line in stream if (row := json.loads(line))["protein_id"] == example["protein_id"]]
+    assert sha256(registered["sequence"].encode("ascii")).hexdigest() == SEQUENCE_SHA
+    assert example["uniprot_release"] == ref["uniprot_release"] == registered["uniprot_release"] == "2026_03"
+    assert example["sequence_version"] == ref["sequence_version"] == registered["sequence_version"] == 1
+    assert example["sequence_sha256"] == ref["sequence_sha256"] == registered["sequence_sha256"] == SEQUENCE_SHA
+
+
 @pytest.fixture
 def checkout(tmp_path):
     root = tmp_path.resolve()
