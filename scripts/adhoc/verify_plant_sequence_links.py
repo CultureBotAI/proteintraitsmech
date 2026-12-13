@@ -19,6 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from seed_uniprot import parse_flatfile  # noqa: E402
+from plant_registry_link_apply import PIN_FIELDS, render_link  # noqa: E402
 from record_io import write_validated_record  # noqa: E402
 from validate_uniprot_grounding import validate_protein_reference  # noqa: E402
 
@@ -116,14 +117,7 @@ def process(path, args, reference, profile, entry, version_date):
     receipt = verify(record, path, args.expect, reference, profile, entry, version_date)
     if args.link:
         protein = reference["protein_id"]
-        example = next(e for e in record["canonical_examples"] if e["protein_id"] == protein)
-        fields = {key: reference[key] for key in ("uniprot_release", "sequence_version", "sequence_sha256")}
-        example.update(fields)
-        marker = f"  - protein_id: {protein}\n"
-        original = before.decode("utf-8")
-        require(original.count(marker) == 1, "ambiguous YAML location")
-        changed = original.replace(marker, marker + "".join(f"    {k}: {json.dumps(v)}\n" for k, v in fields.items()))
-        require(yaml.safe_load(changed) == record, "edit differs from the verified sequence-link fields")
+        changed = render_link(before, record["identifier"], protein, {k: reference[k] for k in PIN_FIELDS})
         write_validated_record(path, changed, expected_bytes=before)
         receipt = verify(yaml.safe_load(path.read_bytes()), path, "linked", reference, profile, entry, version_date)
     return receipt
