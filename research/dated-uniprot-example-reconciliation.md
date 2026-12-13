@@ -45,3 +45,16 @@ uv run python scripts/adhoc/reconcile_cp12_api_example.py \
 The [reviewed manifest](../data/provenance/dated_uniprot_pfam_manifest.json) names each captured primary accession once. Its capture row records the actual acquisition time, HTTP Date, entry and sequence versions, length and SHA-256 digests of the residues, response body and original headers. Each target row names its capture and pins the historical trait file by repository path, commit, Git blob and SHA-256. One capture can support several targets when the provider reports each family.
 
 Add the capture and target to the manifest after verifying the original files. Run the command above with the corresponding trait and source files. Use `--emit-receipt` to produce the receipt and commit it at `data/provenance/sequence_observations/<receipt-sha256>.json`. Dry-run the installed command, apply the single link, check the citation and confirm a second application reports zero writes before processing another target.
+
+Record the independently checked receipt SHA-256 in [the offline test fixtures](../tests/fixtures/dated_pfam_receipts.json). CI checks the installed citation, its committed Git blob, and the corresponding registry row for every manifest target.
+
+## Two Arabidopsis photosynthesis examples
+
+The first run with the manifest reproduced the CP12 and both starch synthase receipts from the saved HTTP responses. M5 then processed the chlorophyll a-b binding protein as a single-record canary, verified the installed citation and replay, and repeated the procedure for HCF136.
+
+| Existing Pfam example | December 13 UniProt 2026_04 capture | Sequence matched to PTM 2026_03 | Dated family observation |
+| --- | --- | --- | --- |
+| PF00504, P0CJ48, chlorophyll a-b binding protein 2 | Entry 92, sequence version 1 | 267 of 267 residues | [Chloroa_b-bind](../data/provenance/sequence_observations/b07e9e5cd0a6d6070d4c79649086aef0cff1d30cb9e2a8db7919277daf6afe30.json) |
+| PF14870, O82660, HCF136 | Entry 163, sequence version 1 | 403 of 403 residues | [PSII_BNR](../data/provenance/sequence_observations/c8d43aef1c17f350b4fb418a23dbaf4dcb3dde876a96adbf3afd918d9f10d442.json) |
+
+Each receipt records the provider's family cross-reference. Both original July 3 API examples retain their legacy qualification. The captures supply no residue interval for these Pfam assignments. Each installation added three registry fields and its receipt citation to one example. The other two examples in each record kept their original contents.
