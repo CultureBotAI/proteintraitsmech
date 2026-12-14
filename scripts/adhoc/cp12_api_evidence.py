@@ -5,70 +5,17 @@ The public receipt identifies the native response, existing example and referenc
 sequence without copying the complete provider entry.
 """
 
-from dataclasses import dataclass
 from email.parser import BytesHeaderParser
 import json
 from pathlib import Path
 
+from dated_pfam_manifest import load_manifest
 from verify_plant_carbon_evidence import check, digest, equal_json, indexed_lines
 
 
-BASE = "052b53558a0208ebdf4ccb12d3af3b2c64eb6b0b"
-RECORD_PATH = "data/traits/sequence/family/pfam/cp12-pf02672.yaml"
-BASE_RECORD_SHA256 = "0da6851b8d4e25740e6089cacfe9d9e4c6a060c58ecef78439bc89ecc9923f8f"
-TRAIT_ID = "Pfam:PF02672"
-PROTEIN_ID = "UniProtKB:O22914"
-BODY_SHA256 = "d406531f5690a2dd007aad58922f492d3c1a9e1d7703647fd791d20e18f0eb21"
-HEADERS_SHA256 = "f21c13328a5996530e60a29ab87488796fac2deabf263ea1b06d1f5fab180e2c"
+TRAIT_ID = "Pfam:PF02672"  # Preserve the original CLI and API default.
 REGISTRY_SHA256 = "beca7bd5768ef4727a42bb0e33eeb288dfc835feb00a44041bb2196a96f3d4db"
-SEQUENCE_SHA256 = "cb2395b2914b1f523645f4c0d3c7c24e3d9d52a98c8fcc26860f62503cf53533"
-# Acquisition time recorded with the original HTTP transfer, independently of the HTTP Date.
-RETRIEVED_AT = "2026-12-13T08:50:31Z"
-
-
-@dataclass(frozen=True)
-class Capture:
-    accession: str
-    retrieved_at: str
-    http_date: str
-    entry_version: int
-    length: int
-    sequence_sha256: str
-    body_sha256: str
-    headers_sha256: str
-
-    @property
-    def protein_id(self):
-        return f"UniProtKB:{self.accession}"
-
-
-@dataclass(frozen=True)
-class Target:
-    accession: str
-    base: str
-    path: str
-    blob: str
-    sha256: str
-
-
-STARCH_BASE = "d258b44acc4b26a80d39151c0c722a8fd0133b13"
-TARGETS = {
-    TRAIT_ID: Target("O22914", BASE, RECORD_PATH, "56ab30db44f177aaade96a37f71b0c5f273563b2", BASE_RECORD_SHA256),
-    "Pfam:PF13692": Target("F4IAG2", STARCH_BASE, "data/traits/sequence/domain/pfam/glyco-trans-1-4-pf13692.yaml",
-                           "a5755b38e2813d589655409c3941255668c38c9a",
-                           "b480e61f71ac52d8275b84ab87be0794fa58de4675d004e5338c3ef9a2495ae5"),
-    "Pfam:PF16760": Target("F4IAG2", STARCH_BASE, "data/traits/sequence/family/pfam/cbm53-pf16760.yaml",
-                           "f30d4137b690bde3ccf3b57b6e142c9aa4ce0529",
-                           "fff360a9267532f4cf09e5a6b3fcc0b617a604bff221d7c2e781a77b66361b08"),
-}
-CAPTURES = {
-    "O22914": Capture("O22914", RETRIEVED_AT, "Sun, 13 Dec 2026 08:50:31 GMT", 130, 124,
-                      SEQUENCE_SHA256, BODY_SHA256, HEADERS_SHA256),
-    "F4IAG2": Capture("F4IAG2", "2026-12-13T09:56:15Z", "Sun, 13 Dec 2026 09:56:15 GMT", 87, 1042,
-                      "8a315b15d837278175345940a5433d4f4c4ca452e87fb50104e3675401fe11e9",
-                      "51ec71fbea0a4ba67877eed339b8aef2963bae945a0710622ce68ba4d5e92e12",
-                      "6c20a137f2c7014569f4dc569e8d894c2d2ea049be79f3f0b1a08ae28d41cd2c"),
-}
+CAPTURES, TARGETS = load_manifest()
 
 
 def receipt_bytes(receipt: dict) -> bytes:
@@ -100,7 +47,8 @@ def build_receipt(body: bytes, headers: bytes, registry_path: Path, trait: str =
     organism, audit, sequence = entry["organism"], entry["entryAudit"], entry["sequence"]
     check(equal_json(organism["taxonId"], 3702) and organism["scientificName"] == "Arabidopsis thaliana",
           "unexpected source organism")
-    check(equal_json(audit["entryVersion"], capture.entry_version) and equal_json(audit["sequenceVersion"], 1),
+    check(equal_json(audit["entryVersion"], capture.entry_version)
+          and equal_json(audit["sequenceVersion"], capture.sequence_version),
           "unexpected source entry or sequence version")
     residues = sequence["value"]
     check(isinstance(residues, str) and equal_json(sequence["length"], capture.length) and len(residues) == capture.length
