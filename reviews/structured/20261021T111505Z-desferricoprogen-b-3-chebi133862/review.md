@@ -147,7 +147,7 @@ Update build() in scripts/seed_chebi_cofactor.py to remove CHEBI:133862 from tra
 | ferric-complex | https://www.ebi.ac.uk/chebi/backend/api/public/compound/133863/; Actual name, definition, names, chemical_data, default_structure and ontology_relations as applicable | supports | The separate ferric complex has the exact target ligand as a part and source representation [Fe+3] plus the ligand−3, overall charge 0. A has-part relation does not make ligand and complex equivalent. |
 | hydroxamate-parent | https://www.ebi.ac.uk/chebi/backend/api/public/compound/24648/; Actual name, definition, names, chemical_data, default_structure and ontology_relations as applicable | supports | The structural parent defines an anion formed by removing a hydroxamic hydroxy proton. It is chemical taxonomy, not an activity-relative protein role. |
 | occurrence-primary | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:2950205%20AND%20SRC:MED&amp;format=json&amp;resultType=core; PMID2950205; DOI10.1016/0162-0134(86)80027-7; complete indexed abstract | supports | The complete primary abstract reports minor amounts of deferri coprogen B and coprogen from Gliocladium virens ATCC 24290. Its detailed pH, stoichiometry and coordination experiments concern fusarinines and dimerum acid, not these coprogen ligands; those results are not transferred here. |
-| aniger-primary | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:25062661%20AND%20SRC:MED&amp;format=json&amp;resultType=core; PMID25062661; DOI10.1093/bfgp/elu026; complete indexed abstract | supports | The complete primary abstract reports HPLC detection of coprogen B and ferrichrome as major secreted siderophores of A. niger and experiments on iron regulation. This supports organism/production context, not free −3 state prevalence or a specific protein requiring that state. |
+| aniger-primary | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:25062661%20AND%20SRC:MED&amp;format=json&amp;resultType=core; PMID25062661; DOI10.1093/bfgp/elu026; complete indexed abstract | supports | The abstract identifies coprogen B and ferrichrome as siderophores. It does not establish that free coprogen B occurs in the −3 charge state or that a specific protein requires that state. |
 | source-review | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:20376388%20AND%20SRC:MED&amp;format=json&amp;resultType=core; PMID20376388; DOI10.1039/b906679a; publication type and complete indexed abstract | supports | The source-linked citation is explicitly a review of siderophore chemistry/biology. Its complete abstract gives general iron-scavenging context; the uninspected structural appendix is not treated as primary exact-state qualification. |
 | acetylation-comparison | https://www.ebi.ac.uk/chebi/backend/api/public/compound/83125/; Actual name, definition, names, chemical_data, default_structure and ontology_relations as applicable | supports | The alternate coprogen neutral structure was inspected: desferricoprogen contains N2 acetylation, whereas the B form has a free terminal amino group. This is an external chemical comparison, not an uncaptured local sibling. |
 | validation-1 | just validate data/traits/function/cofactor_requirement/chebi/desferricoprogen-b-3-chebi133862.yaml; Executed 2026-10-21T11:10:54Z through 2026-10-21T11:10:55Z; exit 0 | supports | === validate-strict summary ===<br>  files scanned:      1<br>  files with ERROR:   0<br>  total ERROR rows:   0<br>  TSV:                reports/instance_validation_failures.tsv |
@@ -543,10 +543,9 @@ evidence:
   snapshot_sha256: b319544a067225574309d3f57a8362c5f4d11957bb469a7b95f408492945aa4e
   support: supports
   locator: PMID25062661; DOI10.1093/bfgp/elu026; complete indexed abstract
-  summary: The complete primary abstract reports HPLC detection of coprogen B and
-    ferrichrome as major secreted siderophores of A. niger and experiments on iron
-    regulation. This supports organism/production context, not free −3 state prevalence
-    or a specific protein requiring that state.
+  summary: The abstract identifies coprogen B and ferrichrome as siderophores. It
+    does not establish that free coprogen B occurs in the −3 charge state or that
+    a specific protein requires that state.
 - evidence_id: source-review
   kind: database
   reference: https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:20376388%20AND%20SRC:MED&format=json&resultType=core

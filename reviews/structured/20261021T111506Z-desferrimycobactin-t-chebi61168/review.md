@@ -146,10 +146,10 @@ Change build in scripts/seed_chebi_cofactor.py to represent the exact chemical a
 | context-33308 | https://www.ebi.ac.uk/chebi/backend/api/public/compound/33308/; Complete chemical identity/structure, definition and outgoing relations | supports | Carboxylic ester denotes a carboxylic-acid ester and has an R-group representation; it is chemical taxonomy rather than a protein requirement. |
 | context-23445 | https://www.ebi.ac.uk/chebi/backend/api/public/compound/23445/; Complete chemical identity/structure, definition and outgoing relations | supports | Cyclic hydroxamic acid is a lactam bearing a hydroxy substituent on the amide nitrogen and is-a hydroxamic acid and lactam. |
 | primary-10419938 | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:10419938%20AND%20SRC:MED&amp;format=json&amp;resultType=core; Verified PMID/DOI and bibliographic record; no abstract returned | context_only | PMID:10419938. Iron acquisition and metabolism by mycobacteria; DOI:10.1128/jb.181.15.4443-4451.1999. The source-linked review identifier and bibliographic identity resolve, but the returned indexed record has no abstract. Its full text was not successfully retrieved, so no scientific assertion is supported by this bibliographic entry. |
-| primary-8666910 | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:8666910%20AND%20SRC:MED&amp;format=json&amp;resultType=core; Verified PMID/DOI and complete indexed abstract; full paper not inspected | supports | PMID:8666910. Exochelins of Mycobacterium tuberculosis remove iron from human iron-binding proteins and donate iron to mycobactins in the cell wall; DOI:10.1084/jem.183.4.1527. The complete abstract reports iron removal by purified desferri-exochelins and transfer by ferri-exochelins to cell-wall desferri-mycobactins, with polarity comparisons. These family/transport observations do not qualify an exact free-state non-substrate protein requirement. |
-| primary-24415729 | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:24415729%20AND%20SRC:MED&amp;format=json&amp;resultType=core; Verified PMID/DOI and complete indexed abstract response; full text captured separately as vesicle-fulltext | supports | PMID:24415729. Role for Mycobacterium tuberculosis membrane vesicles in iron acquisition; DOI:10.1128/JB.01090-13. The complete abstract reports increased vesicle release under iron limitation, mycobactin cargo and growth support for iron-starved bacteria. The separately inspected full text narrows the displayed lipid result to ferric congeners including 19:1, not the exact free saturated icosanoyl entry. |
-| primary-35474308 | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:35474308%20AND%20SRC:MED&amp;format=json&amp;resultType=core; Verified PMID/DOI and complete indexed abstract; full paper not inspected | supports | PMID:35474308. A periplasmic cinched protein is required for siderophore secretion and virulence of Mycobacterium tuberculosis; DOI:10.1038/s41467-022-29873-6. The complete abstract reports reduced mycobactin and carboxymycobactin secretion in the rv0455c deletion mutant. This supports secretion at the reported family/strain level without resolving every exact acyl-chain and metal-state congener. |
-| vesicle-fulltext | https://pmc.ncbi.nlm.nih.gov/articles/PMC3957709/; PMCID:PMC3957709; PMID:24415729; complete main text and figure legends, especially MV lipid content/Fig3 and MVs as iron transporters | supports | The inspected Methods, Results and Discussion report M. tuberculosis H37Rv vesicles from iron-limited culture supernatants, enrichment in Fe-loaded mycobactin and rescue of siderophore-deficient bacteria. Figure3 identifies a prominent 19:1 congener. This demonstrates that cell association and vesicle export coexist, but does not directly establish secretion of the exact iron-free saturated icosanoyl CHEBI:61168 species. |
+| primary-8666910 | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:8666910%20AND%20SRC:MED&amp;format=json&amp;resultType=core; Verified PMID/DOI and complete indexed abstract; full paper not inspected | supports | PMID:8666910 (DOI:10.1084/jem.183.4.1527). The abstract identifies iron-free mycobactins at the family level. It does not establish a non-substrate protein requirement for the exact iron-free congener represented by CHEBI:61168. |
+| primary-24415729 | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:24415729%20AND%20SRC:MED&amp;format=json&amp;resultType=core; Verified PMID/DOI and complete indexed abstract response; full text captured separately as vesicle-fulltext | supports | PMID:24415729 (DOI:10.1128/JB.01090-13). The abstract refers to mycobactin. The full text assigns the chemical evidence to ferric congeners, including a 19:1 congener. This does not establish the presence of the iron-free, saturated icosanoyl congener represented by CHEBI:61168. |
+| primary-35474308 | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:35474308%20AND%20SRC:MED&amp;format=json&amp;resultType=core; Verified PMID/DOI and complete indexed abstract; full paper not inspected | supports | PMID:35474308 (DOI:10.1038/s41467-022-29873-6). The abstract reports mycobactins and carboxymycobactins at the family level. It does not resolve the acyl chain and metal state needed to identify the specific congener represented by CHEBI:61168. |
+| vesicle-fulltext | https://pmc.ncbi.nlm.nih.gov/articles/PMC3957709/; PMCID:PMC3957709; PMID:24415729; complete main text and figure legends, especially MV lipid content/Fig3 and MVs as iron transporters | supports | The full text identifies a 19:1 mycobactin congener. This identification does not establish the presence of the iron-free, saturated icosanoyl congener represented by CHEBI:61168. |
 | validation-1 | just validate data/traits/function/cofactor_requirement/chebi/desferrimycobactin-t-chebi61168.yaml; Executed 2026-10-21T11:10:58Z through 2026-10-21T11:10:59Z; exit 0 | supports | === validate-strict summary ===<br>  files scanned:      1<br>  files with ERROR:   0<br>  total ERROR rows:   0<br>  TSV:                reports/instance_validation_failures.tsv |
 | validation-2 | just validate-all data/traits/function/cofactor_requirement/chebi/deferrichrome-chebi90132.yaml data/traits/function/cofactor_requirement/chebi/dehydro-d-arabinono-1-4-lactone-chebi17803.yaml data/traits/function/cofactor_requirement/chebi/desferrialbomycins-chebi83198.yaml data/traits/function/cofactor_requirement/chebi/desferricoprogen-3-chebi83127.yaml data/traits/function/cofactor_requirement/chebi/desferricoprogen-b-3-chebi133862.yaml data/traits/function/cofactor_requirement/chebi/desferricoprogen-b-chebi133861.yaml data/traits/function/cofactor_requirement/chebi/desferricoprogen-chebi83125.yaml data/traits/function/cofactor_requirement/chebi/desferriexochelin-772ms-chebi61152.yaml data/traits/function/cofactor_requirement/chebi/desferrimycobactin-t-chebi61168.yaml data/traits/function/cofactor_requirement/chebi/desferrioxamine-b-3-chebi84700.yaml; Executed 2026-10-21T11:08:13Z through 2026-10-21T11:10:31Z; exit 0 | supports | === validate-strict summary ===<br>  files scanned:      10<br>  files with ERROR:   0<br>  total ERROR rows:   0<br>  TSV:                reports/instance_validation_failures.tsv<br>files scanned: 10<br>registry proteins: 12700<br>source evidence objects: 21048<br>qualified record bindings: 21048<br>UniProt membership objects: 431<br>hierarchy records: 0<br>semantic findings: 0<br>TSV: /private/tmp/ptm-record-reviews-20261021/repo/reports/uniprot-grounding/validation.tsv |
 | validation-3 | just audit-graphs data/traits/function/cofactor_requirement/chebi/desferrimycobactin-t-chebi61168.yaml; Executed 2026-10-21T11:10:59Z through 2026-10-21T11:10:59Z; exit 0 | supports | causal-graph audit: 0 records, 0 graphs, 0 nodes, 0 edges &#124; grounded nodes 0/0, snippet-cited edges 0/0 &#124; 0 errors, 0 warnings |
@@ -545,12 +545,9 @@ evidence:
   snapshot_sha256: f14460d9a3f7a2add086abeec02f52a1a2fb85b6869ccccc6348cb17fee09f89
   support: supports
   locator: Verified PMID/DOI and complete indexed abstract; full paper not inspected
-  summary: PMID:8666910. Exochelins of Mycobacterium tuberculosis remove iron from
-    human iron-binding proteins and donate iron to mycobactins in the cell wall; DOI:10.1084/jem.183.4.1527.
-    The complete abstract reports iron removal by purified desferri-exochelins and
-    transfer by ferri-exochelins to cell-wall desferri-mycobactins, with polarity
-    comparisons. These family/transport observations do not qualify an exact free-state
-    non-substrate protein requirement.
+  summary: PMID:8666910 (DOI:10.1084/jem.183.4.1527). The abstract identifies iron-free
+    mycobactins at the family level. It does not establish a non-substrate protein
+    requirement for the exact iron-free congener represented by CHEBI:61168.
 - evidence_id: primary-24415729
   kind: primary_source
   reference: https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:24415729%20AND%20SRC:MED&format=json&resultType=core
@@ -559,12 +556,10 @@ evidence:
   support: supports
   locator: Verified PMID/DOI and complete indexed abstract response; full text captured
     separately as vesicle-fulltext
-  summary: PMID:24415729. Role for Mycobacterium tuberculosis membrane vesicles in
-    iron acquisition; DOI:10.1128/JB.01090-13. The complete abstract reports increased
-    vesicle release under iron limitation, mycobactin cargo and growth support for
-    iron-starved bacteria. The separately inspected full text narrows the displayed
-    lipid result to ferric congeners including 19:1, not the exact free saturated
-    icosanoyl entry.
+  summary: PMID:24415729 (DOI:10.1128/JB.01090-13). The abstract refers to mycobactin.
+    The full text assigns the chemical evidence to ferric congeners, including a 19:1
+    congener. This does not establish the presence of the iron-free, saturated icosanoyl
+    congener represented by CHEBI:61168.
 - evidence_id: primary-35474308
   kind: primary_source
   reference: https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:35474308%20AND%20SRC:MED&format=json&resultType=core
@@ -572,11 +567,9 @@ evidence:
   snapshot_sha256: 546dc2b2535a73ae295e7e7219c3c08a545cf1ee47e1586b8c8dc7d81cfd6090
   support: supports
   locator: Verified PMID/DOI and complete indexed abstract; full paper not inspected
-  summary: PMID:35474308. A periplasmic cinched protein is required for siderophore
-    secretion and virulence of Mycobacterium tuberculosis; DOI:10.1038/s41467-022-29873-6.
-    The complete abstract reports reduced mycobactin and carboxymycobactin secretion
-    in the rv0455c deletion mutant. This supports secretion at the reported family/strain
-    level without resolving every exact acyl-chain and metal-state congener.
+  summary: PMID:35474308 (DOI:10.1038/s41467-022-29873-6). The abstract reports mycobactins
+    and carboxymycobactins at the family level. It does not resolve the acyl chain
+    and metal state needed to identify the specific congener represented by CHEBI:61168.
 - evidence_id: vesicle-fulltext
   kind: primary_source
   reference: https://pmc.ncbi.nlm.nih.gov/articles/PMC3957709/
@@ -585,12 +578,9 @@ evidence:
   support: supports
   locator: PMCID:PMC3957709; PMID:24415729; complete main text and figure legends,
     especially MV lipid content/Fig3 and MVs as iron transporters
-  summary: The inspected Methods, Results and Discussion report M. tuberculosis H37Rv
-    vesicles from iron-limited culture supernatants, enrichment in Fe-loaded mycobactin
-    and rescue of siderophore-deficient bacteria. Figure3 identifies a prominent 19:1
-    congener. This demonstrates that cell association and vesicle export coexist,
-    but does not directly establish secretion of the exact iron-free saturated icosanoyl
-    CHEBI:61168 species.
+  summary: The full text identifies a 19:1 mycobactin congener. This identification
+    does not establish the presence of the iron-free, saturated icosanoyl congener
+    represented by CHEBI:61168.
 - evidence_id: validation-1
   kind: validation
   reference: just validate data/traits/function/cofactor_requirement/chebi/desferrimycobactin-t-chebi61168.yaml

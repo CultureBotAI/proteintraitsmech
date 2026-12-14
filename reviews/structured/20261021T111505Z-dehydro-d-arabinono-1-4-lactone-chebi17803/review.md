@@ -146,7 +146,7 @@ Update build() in scripts/seed_chebi_cofactor.py to remove CHEBI:17803 from trai
 | antioxidant-role | https://www.ebi.ac.uk/chebi/backend/api/public/compound/22586/; Actual name, definition, names, chemical_data, default_structure and ontology_relations as applicable | supports | The antioxidant role concerns opposing oxidation; it is not by itself protein cofactor qualification. |
 | fungal-role | https://www.ebi.ac.uk/chebi/backend/api/public/compound/76946/; Actual name, definition, names, chemical_data, default_structure and ontology_relations as applicable | supports | The fungal-metabolite role concerns production during fungal metabolism, not exact-state protein dependence. |
 | nomenclature-authority | https://iubmb.qmul.ac.uk/enzyme/EC1/1/3/37.html; EC1.1.3.37 reaction, glossary, comments and reference | supports | The complete official EC entry identifies the C5 (5R) enediol product with the same systematic structure as17803. It warns that the historical D-erythroascorbate name/C6 CAS usage was erroneous. It classifies ALO as an FAD flavoprotein; that does not identify its product as its cofactor. |
-| alo-primary | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID%3A7957197%20AND%20SRC%3AMED&amp;format=json&amp;resultType=core; PMID7957197; DOI10.1111/j.1432-1033.1994.1073b.x; complete indexed abstract | supports | The complete primary abstract describes C. albicans ATCC 10231 D-arabinono-lactone oxidase purification and product biosynthesis, under the historical erythroascorbic name. The flavin evidence concerns the enzyme; the lactone product is not thereby an exact neutral cofactor required by that enzyme. |
+| alo-primary | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID%3A7957197%20AND%20SRC%3AMED&amp;format=json&amp;resultType=core; PMID7957197; DOI10.1111/j.1432-1033.1994.1073b.x; complete indexed abstract | supports | The abstract describes a lactone product under the historical erythroascorbic name. The cofactor evidence concerns the enzyme and does not establish that the neutral lactone product is its cofactor. |
 | origin-primary | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID%3A7612007%20AND%20SRC%3AMED&amp;format=json&amp;resultType=core; PMID7612007; DOI10.1006/bbrc.1995.1956; complete indexed abstract | supports | The complete primary abstract explicitly identifies a D-glycero-pentenono-lactone under the trivial D-erythroascorbic name in S. sclerotiorum and examines isotope-labelled biosynthesis and possible oxalic-acid precursor context. It does not establish exact-neutral protein dependence. |
 | antioxidant-primary | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID%3A10094636%20AND%20SRC%3AMED&amp;format=json&amp;resultType=core; PMID10094636; DOI10.1046/j.1365-2958.1998.01133.x; complete indexed abstract | supports | The complete primary abstract reports ALO1-dependent production and altered oxidative-stress sensitivity in S. cerevisiae. This supports bounded antioxidant/biosynthetic context, not a direct non-substrate requirement for neutral 17803 by every protein affected. |
 | validation-1 | just validate data/traits/function/cofactor_requirement/chebi/dehydro-d-arabinono-1-4-lactone-chebi17803.yaml; Executed 2026-10-21T11:10:51Z through 2026-10-21T11:10:52Z; exit 0 | supports | === validate-strict summary ===<br>  files scanned:      1<br>  files with ERROR:   0<br>  total ERROR rows:   0<br>  TSV:                reports/instance_validation_failures.tsv |
@@ -525,10 +525,9 @@ evidence:
   snapshot_sha256: c3c1f410c9e9bac5898fc74a98934ccff68491fceac93c4e75173c3dbc770a86
   support: supports
   locator: PMID7957197; DOI10.1111/j.1432-1033.1994.1073b.x; complete indexed abstract
-  summary: The complete primary abstract describes C. albicans ATCC 10231 D-arabinono-lactone
-    oxidase purification and product biosynthesis, under the historical erythroascorbic
-    name. The flavin evidence concerns the enzyme; the lactone product is not thereby
-    an exact neutral cofactor required by that enzyme.
+  summary: The abstract describes a lactone product under the historical erythroascorbic
+    name. The cofactor evidence concerns the enzyme and does not establish that the
+    neutral lactone product is its cofactor.
 - evidence_id: origin-primary
   kind: primary_source
   reference: https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID%3A7612007%20AND%20SRC%3AMED&format=json&resultType=core
