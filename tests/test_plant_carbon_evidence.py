@@ -1,6 +1,7 @@
 """Strict file-reading checks for the independent #1603 plant-carbon verifier."""
 
 import gzip
+from dataclasses import replace
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ def test_result_hashes_identify_parsed_snapshots_after_replacement(tmp_path, mon
     original_receipt = b'{"original":true}\n'
     manifest.write_bytes(original_manifest)
     receipt.write_bytes(original_receipt)
-    monkeypatch.setattr(qa, "MANIFEST", manifest)
+    monkeypatch.setitem(qa.COHORTS, "plant-carbon", replace(qa.COHORTS["plant-carbon"], manifest=manifest))
 
     def replace_after_parse(report, members, manifest_hash, trait, pfam):
         assert report == {"original": True}
@@ -33,7 +34,8 @@ def test_result_hashes_identify_parsed_snapshots_after_replacement(tmp_path, mon
     for reader in ("canonical_fasta", "dat_entries", "indexed_lines"):
         monkeypatch.setattr(qa, reader, lambda *args: {})
     args = SimpleNamespace(receipt=receipt, profiles=tmp_path / "profiles", dat=tmp_path / "dat",
-                           fasta=tmp_path / "fasta", trait=None, pfam=False)
+                           fasta=tmp_path / "fasta", trait=None, cohort="plant-carbon",
+                           include_historical_examples=False)
     result = qa.audit(args)
     assert result["cohort_sha256"] == qa.digest(original_manifest)
     assert result["dry_run_sha256"] == qa.digest(original_receipt)
