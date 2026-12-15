@@ -11,7 +11,7 @@
 
 ## Summary
 
-The mixed cobalamin-cofactor, binding and transport identity, parent, synonym and GO association are supported. Two minor findings qualify ancillary anemia and axial-coordination background.
+The mixed cobalamin-cofactor, binding and transport identity, parent and synonym are supported. UniProt associates the keyword with GO:0031419. Exact equivalence remains provisional for the transport branch. Two minor findings qualify ancillary anemia and axial-coordination background.
 
 ## Scope And Provenance
 
@@ -76,9 +76,9 @@ The class explicitly includes cobalamin-dependent enzymes and nonenzymatic binde
 
 ### Grounding
 
-grounding: supported. Targets: UniProtKB-KW:KW-0846.
+grounding: unknown. Targets: UniProtKB-KW:KW-0846.
 
-GO:0031419 is source-direct and resolves to cobalamin binding. It supports the protein-level ligand interaction without reducing the class to an enzyme-only category.
+UniProt associates KW-0846 with GO:0031419, which describes direct cobalamin binding. The keyword also includes transporters. Exact equivalence remains provisional until the membership rules are checked in both directions, including whether every qualifying transporter must bind cobalamin directly.
 
 ### Consistency
 
@@ -125,7 +125,7 @@ The chemical background states intramolecular dimethylbenzimidazole axial ligati
 Correct the background through a maintained definition correction consumed by scripts/seed_uniprot_keywords.py. Describe B12-deficiency anemia generally and identify pernicious anemia as a specific intrinsic-factor-related cause, or omit the unnecessary disease detail while preserving source provenance.
 
 - Regenerated text does not equate dietary deficiency or generic malabsorption with pernicious anemia.
-- The enzyme, binder and transporter branches, Cobalt parent and direct GO mapping remain intact.
+- Retain the enzyme, binder and transporter branches, the Cobalt parent and the GO association attributed to UniProt. Exact equivalence remains provisional.
 - Run strict validation and review the corrected source-supported wording.
 
 ### A2
@@ -135,6 +135,7 @@ Qualify DMB ligation as the usual free/base-on coordination context and acknowle
 - The corrected prose does not require every protein-bound cobalamin to retain intramolecular DMB axial ligation.
 - The named methylmalonyl-CoA mutase example remains compatible with its supported base-off/histidine-ligated cofactor.
 - No enzyme-only category, geometry detector, protein example or mechanism graph is introduced without separate support; run strict validation.
+- Verify the scope of the cobalt(III) wording independently of axial ligation. Retain a class-wide oxidation-state statement only if the evidence supports it. Otherwise qualify or omit that wording while preserving the keyword’s protein classes.
 
 ## Category Boundaries
 
@@ -150,7 +151,7 @@ Qualify DMB ligation as the usual free/base-on coordination context and acknowle
 | local-parent-1 | data/traits/function/binding_capacity/uniprot_keywords/cobalt-kw-0170.yaml; Entire local parent YAML | supports | Complete local parent record inspected for identifier, class, definition and broader-parent chain. |
 | keyword | https://rest.uniprot.org/keywords/KW-0846.json; Complete keyword JSON and X-UniProt-Release response header | supports | UniProt 2026_03 resolves Cobalamin KW-0846 and reproduces the complete local definition. It explicitly includes cofactor-containing enzymes, cobalamin binders and transporters; it supplies the Vitamin B12 synonym, Cobalt parent and GO:0031419 association. |
 | parent | https://rest.uniprot.org/keywords/KW-0170.json; Inspected source response captured at the recorded UTC time | supports | Cobalt KW-0170 resolves and covers cobalt-binding or cobalt-dependent proteins; it explicitly lists Cobalamin as a child. |
-| go | https://www.ebi.ac.uk/QuickGO/services/ontology/go/terms/GO:0031419; Inspected source response captured at the recorded UTC time | supports | GO:0031419 is nonobsolete cobalamin binding, identifies a cobalt-containing corrin nucleus and has vitamin B12 binding as an exact synonym. This supports the intended protein-binding function. |
+| go | https://www.ebi.ac.uk/QuickGO/services/ontology/go/terms/GO:0031419; Inspected source response captured at the recorded UTC time | supports | GO:0031419 is nonobsolete cobalamin binding, identifies a cobalt-containing corrin nucleus and has vitamin B12 binding as an exact synonym. This supports the direct-binding branch of the keyword. |
 | anemia | https://www.nhlbi.nih.gov/health/anemia/vitamin-b12-deficiency-anemia; What is vitamin B12-deficiency anemia; What causes vitamin B12-deficiency anemia; page last updated March 24, 2022 | supports | The NIH NHLBI page distinguishes general vitamin B12 deficiency from pernicious anemia. Its causes section links pernicious anemia specifically to absent intrinsic factor, while dietary insufficiency and several other absorption problems can cause B12 deficiency. |
 | coordination | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID%3A10563814+AND+SRC%3AMED&amp;format=json&amp;resultType=core; Complete Europe PMC indexed primary abstract, especially the solution versus enzyme-active-site contrast | supports | Chowdhury and Banerjee (1999), PMID:10563814, DOI:10.1021/bi9914762, explicitly distinguish solution alkylcobalamin base-on coordination from protein-bound base-off/histidine-ligated cofactor in methylmalonyl-CoA mutase and methionine synthase. The complete indexed abstract was inspected; full paper access was not claimed. |
 | validation-1 | just validate data/traits/function/binding_capacity/uniprot_keywords/cobalamin-kw-0846.yaml; Executed 2026-10-21T07:23:27Z through 2026-10-21T07:23:28Z; exit 0 | supports | === validate-strict summary ===<br>  files scanned:      1<br>  files with ERROR:   0<br>  total ERROR rows:   0<br>  TSV:                reports/instance_validation_failures.tsv |
@@ -189,9 +190,10 @@ skill: .claude/skills/review-yaml-record/SKILL.md
 completion: completed
 verdict: pass_with_limitations
 scientific_review: true
-summary: The mixed cobalamin-cofactor, binding and transport identity, parent, synonym
-  and GO association are supported. Two minor findings qualify ancillary anemia and
-  axial-coordination background.
+summary: The mixed cobalamin-cofactor, binding and transport identity, parent and
+  synonym are supported. UniProt associates the keyword with GO:0031419. Exact equivalence
+  remains provisional for the transport branch. Two minor findings qualify ancillary
+  anemia and axial-coordination background.
 source:
   git_revision: 6cbcac34bb17f44ea7516dd3308d890367014e2b
   state: working_tree
@@ -419,7 +421,7 @@ evidence:
   locator: Inspected source response captured at the recorded UTC time
   summary: GO:0031419 is nonobsolete cobalamin binding, identifies a cobalt-containing
     corrin nucleus and has vitamin B12 binding as an exact synonym. This supports
-    the intended protein-binding function.
+    the direct-binding branch of the keyword.
 - evidence_id: anemia
   kind: authority
   reference: https://www.nhlbi.nih.gov/health/anemia/vitamin-b12-deficiency-anemia
@@ -551,10 +553,11 @@ assessments:
   assessment_id: assessment-6
   topic: Identity
 - area: grounding
-  outcome: supported
-  summary: GO:0031419 is source-direct and resolves to cobalamin binding. It supports
-    the protein-level ligand interaction without reducing the class to an enzyme-only
-    category.
+  outcome: unknown
+  summary: UniProt associates KW-0846 with GO:0031419, which describes direct cobalamin
+    binding. The keyword also includes transporters. Exact equivalence remains provisional
+    until the membership rules are checked in both directions, including whether every
+    qualifying transporter must bind cobalamin directly.
   evidence_ids:
   - record
   - keyword
@@ -686,8 +689,8 @@ actions:
   acceptance_checks:
   - Regenerated text does not equate dietary deficiency or generic malabsorption with
     pernicious anemia.
-  - The enzyme, binder and transporter branches, Cobalt parent and direct GO mapping
-    remain intact.
+  - Retain the enzyme, binder and transporter branches, the Cobalt parent and the
+    GO association attributed to UniProt. Exact equivalence remains provisional.
   - Run strict validation and review the corrected source-supported wording.
 - action_id: A2
   description: Qualify DMB ligation as the usual free/base-on coordination context
@@ -709,6 +712,9 @@ actions:
     base-off/histidine-ligated cofactor.
   - No enzyme-only category, geometry detector, protein example or mechanism graph
     is introduced without separate support; run strict validation.
+  - Verify the scope of the cobalt(III) wording independently of axial ligation. Retain
+    a class-wide oxidation-state statement only if the evidence supports it. Otherwise
+    qualify or omit that wording while preserving the keyword’s protein classes.
 limitations:
 - The original keywlist release used in the July seed is not recoverable from this
   record. Current API release 2026_03 is a comparison snapshot, not an asserted historical

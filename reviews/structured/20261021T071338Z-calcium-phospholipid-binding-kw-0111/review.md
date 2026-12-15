@@ -11,7 +11,7 @@
 
 ## Summary
 
-The calcium-dependent phospholipid-binding class, direct GO association, Calcium parent and synonym are supported. No actionable finding is established within the inspected source scope.
+The calcium-dependent phospholipid-binding class, Calcium parent and synonym are supported. UniProt associates the keyword with GO:0005544. Exact equivalence remains provisional because the shared-site criterion is unresolved.
 
 ## Scope And Provenance
 
@@ -76,9 +76,9 @@ The identifier and label denote a protein-level calcium/phospholipid-binding cap
 
 ### Grounding
 
-grounding: supported. Targets: UniProtKB-KW:KW-0111.
+grounding: unknown. Targets: UniProtKB-KW:KW-0111.
 
-GO:0005544 is a source-direct association that matches the intended binding scope expressed by the source synonym; calcium dependence is retained in interpreting the class.
+UniProt associates KW-0111 with GO:0005544. The keyword specifies a site for both calcium and phospholipid. The GO definition specifies phospholipid binding in the presence of calcium. Exact equivalence remains provisional pending verification that the two membership rules imply one another, including whether calcium dependence entails a shared site.
 
 ### Consistency
 
@@ -90,7 +90,7 @@ Calcium is a valid broader parent locally and upstream. The current source asser
 
 nomenclature: supported. Targets: UniProtKB-KW:KW-0111.
 
-The sole exact alias is the source calcium-dependent phospholipid-binding name and agrees with the GO functional scope.
+The sole exact alias is the source calcium-dependent phospholipid-binding name. Its calcium-dependence wording agrees with the GO definition.
 
 ### Representation
 
@@ -124,7 +124,7 @@ No findings recorded within this review's declared scope.
 | local-parent-1 | data/traits/function/binding_capacity/uniprot_keywords/calcium-kw-0106.yaml; Entire local parent YAML | supports | Complete local parent record inspected for identifier, class, definition and broader-parent chain. |
 | keyword | https://rest.uniprot.org/keywords/KW-0111.json; Complete keyword JSON and X-UniProt-Release response header | supports | UniProt 2026_03 resolves Calcium/phospholipid-binding KW-0111. The complete definition, calcium-dependent synonym, Calcium parent and GO:0005544 mapping match the target. Annexin repeats and some C2 proteins are examples rather than a universal family-membership rule. |
 | parent | https://rest.uniprot.org/keywords/KW-0106.json; Inspected source response captured at the recorded UTC time | supports | Calcium KW-0106 resolves as a broader protein class covering calcium binding or calcium-dependent function; it lists this target as a child. |
-| go | https://www.ebi.ac.uk/QuickGO/services/ontology/go/terms/GO%3A0005544; Inspected source response captured at the recorded UTC time | supports | GO:0005544 is a nonobsolete molecular function for phospholipid binding in the presence of calcium. Together with the source synonym it supports the intended calcium-dependent binding scope. |
+| go | https://www.ebi.ac.uk/QuickGO/services/ontology/go/terms/GO%3A0005544; Inspected source response captured at the recorded UTC time | supports | GO:0005544 is a nonobsolete molecular function for phospholipid binding in the presence of calcium. The GO definition and the keyword synonym support the calcium-dependence wording. Whether this entails the shared site specified by the keyword remains open. |
 | validation-1 | just validate data/traits/function/binding_capacity/uniprot_keywords/calcium-phospholipid-binding-kw-0111.yaml; Executed 2026-10-21T07:13:19Z through 2026-10-21T07:13:20Z; exit 0 | supports | === validate-strict summary ===<br>  files scanned:      1<br>  files with ERROR:   0<br>  total ERROR rows:   0<br>  TSV:                reports/instance_validation_failures.tsv |
 | validation-2 | just validate-all data/traits/function/binding_capacity/uniprot_keywords/calcium-phospholipid-binding-kw-0111.yaml data/traits/function/binding_capacity/uniprot_keywords/camp-binding-kw-0116.yaml data/traits/function/binding_capacity/uniprot_keywords/camp-kw-0114.yaml data/traits/function/binding_capacity/uniprot_keywords/cgmp-binding-kw-0142.yaml data/traits/function/binding_capacity/uniprot_keywords/cgmp-kw-0140.yaml data/traits/function/binding_capacity/uniprot_keywords/chitin-binding-kw-0147.yaml data/traits/function/binding_capacity/uniprot_keywords/chloride-kw-0868.yaml data/traits/function/binding_capacity/uniprot_keywords/chlorophyll-kw-0148.yaml data/traits/function/binding_capacity/uniprot_keywords/chromophore-kw-0157.yaml data/traits/function/binding_capacity/uniprot_keywords/cobalamin-kw-0846.yaml; Executed 2026-10-21T07:11:35Z through 2026-10-21T07:13:12Z; exit 0 | supports | === validate-strict summary ===<br>  files scanned:      10<br>  files with ERROR:   0<br>  total ERROR rows:   0<br>  TSV:                reports/instance_validation_failures.tsv<br>files scanned: 10<br>registry proteins: 12700<br>source evidence objects: 21048<br>qualified record bindings: 21048<br>UniProt membership objects: 431<br>hierarchy records: 0<br>semantic findings: 0<br>TSV: /private/tmp/ptm-record-reviews-20261021/repo/reports/uniprot-grounding/validation.tsv |
 | validation-3 | just audit-graphs data/traits/function/binding_capacity/uniprot_keywords/calcium-phospholipid-binding-kw-0111.yaml; Executed 2026-10-21T07:13:20Z through 2026-10-21T07:13:20Z; exit 0 | supports | causal-graph audit: 0 records, 0 graphs, 0 nodes, 0 edges &#124; grounded nodes 0/0, snippet-cited edges 0/0 &#124; 0 errors, 0 warnings |
@@ -160,9 +160,9 @@ skill: .claude/skills/review-yaml-record/SKILL.md
 completion: completed
 verdict: pass_with_limitations
 scientific_review: true
-summary: The calcium-dependent phospholipid-binding class, direct GO association,
-  Calcium parent and synonym are supported. No actionable finding is established within
-  the inspected source scope.
+summary: The calcium-dependent phospholipid-binding class, Calcium parent and synonym
+  are supported. UniProt associates the keyword with GO:0005544. Exact equivalence
+  remains provisional because the shared-site criterion is unresolved.
 source:
   git_revision: 6cbcac34bb17f44ea7516dd3308d890367014e2b
   state: working_tree
@@ -387,8 +387,9 @@ evidence:
   support: supports
   locator: Inspected source response captured at the recorded UTC time
   summary: GO:0005544 is a nonobsolete molecular function for phospholipid binding
-    in the presence of calcium. Together with the source synonym it supports the intended
-    calcium-dependent binding scope.
+    in the presence of calcium. The GO definition and the keyword synonym support
+    the calcium-dependence wording. Whether this entails the shared site specified
+    by the keyword remains open.
 - evidence_id: validation-1
   kind: validation
   reference: just validate data/traits/function/binding_capacity/uniprot_keywords/calcium-phospholipid-binding-kw-0111.yaml
@@ -498,10 +499,12 @@ assessments:
   assessment_id: assessment-6
   topic: Identity
 - area: grounding
-  outcome: supported
-  summary: GO:0005544 is a source-direct association that matches the intended binding
-    scope expressed by the source synonym; calcium dependence is retained in interpreting
-    the class.
+  outcome: unknown
+  summary: UniProt associates KW-0111 with GO:0005544. The keyword specifies a site
+    for both calcium and phospholipid. The GO definition specifies phospholipid binding
+    in the presence of calcium. Exact equivalence remains provisional pending verification
+    that the two membership rules imply one another, including whether calcium dependence
+    entails a shared site.
   evidence_ids:
   - record
   - keyword
@@ -526,7 +529,7 @@ assessments:
 - area: nomenclature
   outcome: supported
   summary: The sole exact alias is the source calcium-dependent phospholipid-binding
-    name and agrees with the GO functional scope.
+    name. Its calcium-dependence wording agrees with the GO definition.
   evidence_ids:
   - record
   - keyword
