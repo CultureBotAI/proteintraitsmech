@@ -37,6 +37,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def historical_trait_bytes(repo, revision, path):
+    return subprocess.check_output(["git", "--no-replace-objects", "cat-file", "blob",
+                                    f"{revision}:{path}"], cwd=repo)
+
+
 def reaction_evidence(block, reaction_id):
     """Read only the direct reaction's Xref and Evidence fields from its own block."""
     block = re.sub(r"(?<=-)\n\s*", "", block)
@@ -75,7 +80,7 @@ def stage(reaction, accession, slug, dat, fasta, registry):
     protein = f"UniProtKB:{accession}"
     trait = f"RHEA:{reaction}"
     path = f"{DIR}/{slug}-rhea{reaction}.yaml"
-    raw_trait = subprocess.check_output(["git", "show", f"{BASE}:{path}"], cwd=ROOT)
+    raw_trait = historical_trait_bytes(ROOT, BASE, path)
     record = yaml.safe_load(raw_trait)
     check(record["identifier"] == trait and record["definition_source"] == "Rhea",
           f"{path}: wrong source or trait")

@@ -1,12 +1,13 @@
 """Keep reaction evidence bound to the exact Arabidopsis activity during DAT discovery."""
 
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "adhoc"))
-from stage_calvin_rhea_examples import reaction_evidence  # noqa: E402
+from stage_calvin_rhea_examples import historical_trait_bytes, reaction_evidence  # noqa: E402
 
 
 REACTION = "RHEA:23124"
@@ -53,3 +54,21 @@ def test_automated_only_evidence_is_held():
 def test_ambiguous_fields_do_not_fall_back_to_evidence_free(tail):
     with pytest.raises(ValueError):
         reaction_evidence(DIRECT + tail, REACTION)
+
+
+def test_historical_trait_bytes_ignore_git_replace(tmp_path):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path)
+
+    git("init", "--quiet")
+    record = tmp_path / "control.yaml"
+    commits = []
+    for text in ("original", "replacement"):
+        record.write_text(text)
+        git("add", record.name)
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", text)
+        commits.append(git("rev-parse", "HEAD").decode().strip())
+    git("replace", commits[0], commits[1])
+    assert git("show", f"{commits[0]}:{record.name}") == b"replacement"
+    assert historical_trait_bytes(tmp_path, commits[0], record.name) == b"original"
