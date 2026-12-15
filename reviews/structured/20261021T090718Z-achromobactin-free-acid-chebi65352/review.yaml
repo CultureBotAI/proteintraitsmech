@@ -348,11 +348,9 @@ evidence:
   snapshot_sha256: 681b72a9df118c2925dcb01fd4d318fe21f4b6a4c24b544fad806d7ea4dcc593
   support: supports
   locator: Title, identifiers and complete indexed abstract; full paper not inspected
-  summary: PMID:19482931; DOI:10.1128/jb.00457-09. The complete indexed primary abstract
-    reports genetic/biochemical evidence for achromobactin production in Pseudomonas
-    syringae pv. syringae B728a and in-vitro reconstitution from citrate, ethanolamine,
-    2,4-diaminobutyrate and alpha-ketoglutarate. This supports the bounded biosynthesis
-    claim, not exact free-acid/tetraanion selection by a protein.
+  summary: PMID:19482931 (DOI:10.1128/jb.00457-09). The abstract identifies achromobactin as the
+    biosynthetic product. It does not establish whether a protein selects the free acid or the
+    tetraanion.
 - evidence_id: validation-1
   kind: validation
   reference: just validate data/traits/function/cofactor_requirement/chebi/achromobactin-free-acid-chebi65352.yaml
@@ -560,12 +558,12 @@ findings:
   native_severity: major
 actions:
 - action_id: A1
-  description: Change build in scripts/seed_chebi_cofactor.py to encode CHEBI:65352
-    as a chemical_participants entry with role COFACTOR while retaining the local
-    requirement-class identifier, exact chemical scope, source-specific siderophore
-    context and attribution. Do not recast the trait as a chemical instance or merely
-    relocate the association to mapped_xrefs. State the generator-derived requirement
-    framing explicitly.
+  description: Change build in scripts/seed_chebi_cofactor.py to remove CHEBI:65352 from
+    trait-equivalence xrefs. Add CHEBI:65352 to chemical_participants with role COFACTOR only when
+    independent evidence supports its cofactor role in the activity and its exact chemical state.
+    Retain the local requirement-class identifier, exact chemical scope, source-specific siderophore
+    context and attribution. Do not recast the trait as a chemical instance or merely relocate the
+    association to mapped_xrefs. State the generator-derived requirement framing explicitly.
   finding_ids:
   - F1
   target_ids:
@@ -576,14 +574,17 @@ actions:
     role: Maintained ChEBI role parser, requirement-class synthesis, hierarchy selection
       and YAML emitter
   acceptance_checks:
-  - Retain the chemical CURIE as a typed cofactor participant, preserving its exact
-    charge and stereochemical scope without equivalent-trait semantics.
+  - Retain CHEBI:65352, its charge and stereochemical scope, and the source's
+    attribution of its chemical role without asserting equivalent-trait semantics.
+    Require a COFACTOR participant only when independent evidence supports both its
+    role in the activity and its exact chemical state. Otherwise defer the participant
+    and retain the unqualified candidate with its source attribution.
   - Retain the proposed requirement class and supported role-parent context; do not
     merge conjugates, infer protein members or turn chemical functional-parent/is-a
     relations into protein-trait subclass links.
-  - A maintained source-transform fixture verifies typed participant output without
-    the equivalent chemical xref; regenerate through the seeder, validate and save
-    a new scoped review against changed bytes.
+  - A maintained source-transform fixture verifies that the equivalent chemical xref
+    is removed and the output meets the role and state evidence check. Regenerate
+    through the seeder, validate and save a new scoped review against changed bytes.
 limitations:
 - The reviewed record does not identify the exact ChEBI source release used for the
   seed. Current official responses are comparison snapshots, not proof of the original

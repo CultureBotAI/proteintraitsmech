@@ -116,9 +116,9 @@ The local class denotes the functional requirement for 6-hydroxy-FAD, while CHEB
 
 ### A1
 
-Update build() in scripts/seed_chebi_cofactor.py to preserve CHEBI:40260 as chemical_participants with role COFACTOR and remove it from trait-equivalence xrefs. Preserve the local requirement identifier, exact charge/stereochemical identity and source-role provenance. Do not substitute a conjugate, move the chemical to parent_traits, or treat this own-source association as an external mapped_xrefs product.
+Update build() in scripts/seed_chebi_cofactor.py to remove CHEBI:40260 from trait-equivalence xrefs. Add CHEBI:40260 to chemical_participants with role COFACTOR only when independent evidence supports its cofactor role in the activity and its exact chemical state. Preserve the local requirement identifier, exact charge/stereochemical identity and source-role provenance. Do not substitute a conjugate, move the chemical to parent_traits, or treat this own-source association as an external mapped_xrefs product.
 
-- The regenerated target preserves its requirement-class identity and CHEBI:40260 as the exact chemical participant with role COFACTOR.
+- The regenerated target retains its requirement-class identity, CHEBI:40260 and the source's attribution of the chemical role. Require a COFACTOR participant only when independent evidence supports both its role in the activity and its exact chemical state. Otherwise defer the participant and retain the unqualified candidate with its source attribution.
 - No chemical entity is asserted equivalent to the protein requirement class; charge, stereochemistry and conjugate distinctions remain traceable.
 - Protein qualification and obligatory physiological requirement remain separate evidence questions; test the maintained writer and regenerate/validate through the audited route before a fresh review.
 
@@ -716,12 +716,13 @@ findings:
   native_severity: major
 actions:
 - action_id: A1
-  description: Update build() in scripts/seed_chebi_cofactor.py to preserve CHEBI:40260
-    as chemical_participants with role COFACTOR and remove it from trait-equivalence
-    xrefs. Preserve the local requirement identifier, exact charge/stereochemical
-    identity and source-role provenance. Do not substitute a conjugate, move the chemical
-    to parent_traits, or treat this own-source association as an external mapped_xrefs
-    product.
+  description: Update build() in scripts/seed_chebi_cofactor.py to remove CHEBI:40260
+    from trait-equivalence xrefs. Add CHEBI:40260 to chemical_participants with role
+    COFACTOR only when independent evidence supports its cofactor role in the activity
+    and its exact chemical state. Preserve the local requirement identifier, exact
+    charge/stereochemical identity and source-role provenance. Do not substitute a
+    conjugate, move the chemical to parent_traits, or treat this own-source association
+    as an external mapped_xrefs product.
   finding_ids:
   - F1
   target_ids:
@@ -732,8 +733,11 @@ actions:
     role: Maintained ChEBI role parser, requirement-class synthesis, hierarchy selection
       and YAML emitter
   acceptance_checks:
-  - The regenerated target preserves its requirement-class identity and CHEBI:40260
-    as the exact chemical participant with role COFACTOR.
+  - The regenerated target retains its requirement-class identity, CHEBI:40260 and
+    the source's attribution of the chemical role. Require a COFACTOR participant
+    only when independent evidence supports both its role in the activity and its
+    exact chemical state. Otherwise defer the participant and retain the unqualified
+    candidate with its source attribution.
   - No chemical entity is asserted equivalent to the protein requirement class; charge,
     stereochemistry and conjugate distinctions remain traceable.
   - Protein qualification and obligatory physiological requirement remain separate

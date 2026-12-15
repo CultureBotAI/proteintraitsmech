@@ -547,12 +547,12 @@ findings:
   native_severity: major
 actions:
 - action_id: A1
-  description: Change build in scripts/seed_chebi_cofactor.py to encode CHEBI:15351
-    as a chemical_participants entry with role COFACTOR while retaining the local
-    requirement-class identifier, exact chemical scope, source-specific coenzyme context
-    and attribution. Do not recast the trait as a chemical instance or merely relocate
-    the association to mapped_xrefs. State the generator-derived requirement framing
-    explicitly.
+  description: Change build in scripts/seed_chebi_cofactor.py to remove CHEBI:15351 from
+    trait-equivalence xrefs. Add CHEBI:15351 to chemical_participants with role COFACTOR only when
+    independent evidence supports its cofactor role in the activity and its exact chemical state.
+    Retain the local requirement-class identifier, exact chemical scope, source-specific coenzyme
+    context and attribution. Do not recast the trait as a chemical instance or merely relocate the
+    association to mapped_xrefs. State the generator-derived requirement framing explicitly.
   finding_ids:
   - F1
   target_ids:
@@ -563,14 +563,17 @@ actions:
     role: Maintained ChEBI role parser, requirement-class synthesis, hierarchy selection
       and YAML emitter
   acceptance_checks:
-  - Retain the chemical CURIE as a typed cofactor participant, preserving its exact
-    charge and stereochemical scope without equivalent-trait semantics.
+  - Retain CHEBI:15351, its charge and stereochemical scope, and the source's
+    attribution of its chemical role without asserting equivalent-trait semantics.
+    Require a COFACTOR participant only when independent evidence supports both its
+    role in the activity and its exact chemical state. Otherwise defer the participant
+    and retain the unqualified candidate with its source attribution.
   - Retain the proposed requirement class and supported role-parent context; do not
     merge conjugates, infer protein members or turn chemical functional-parent/is-a
     relations into protein-trait subclass links.
-  - A maintained source-transform fixture verifies typed participant output without
-    the equivalent chemical xref; regenerate through the seeder, validate and save
-    a new scoped review against changed bytes.
+  - A maintained source-transform fixture verifies that the equivalent chemical xref
+    is removed and the output meets the role and state evidence check. Regenerate
+    through the seeder, validate and save a new scoped review against changed bytes.
 limitations:
 - The reviewed record does not identify the exact ChEBI source release used for the
   seed. Current official responses are comparison snapshots, not proof of the original
