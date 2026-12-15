@@ -33,3 +33,31 @@ python scripts/adhoc/replay_interpro110_algal_pfam.py --source /path/to/ranges -
 ```
 
 The program verifies each required input digest, checks the manifest release and shard, derives the unique matching group from its footer, then reads that group from a temporary sparse file. For every selected reviewed accession it verifies taxon and length against the frozen FASTA, and reports full-sequence and interval SHA-256 values. This Parquet distribution does not include a protein sequence checksum or source score. Agreement with the independent native search on the full frozen sequence provides a second check on the coordinates. The producing programs use the same model family, so this agreement measures reproducibility.
+
+## Reproduce the three native controls
+
+The [input extractor](../scripts/adhoc/prepare_algal_pfam_native_inputs.py) verifies both complete compressed sources and the selected FASTA and model records. Supply the [Pfam 38.2 library](https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/Pfam-A.hmm.gz) with SHA-256 `2d82087b6c5c60d762cc767f98e8260b273134c215ab7efccf7440614a4e5dab` and the frozen Swiss-Prot 2026_03 canonical FASTA gzip with SHA-256 `a9c3496aa727e61d25d9e1291c9ba28d2c2ad19c0e26569dc083d53ec4169536`.
+
+Use Python with PyYAML and HMMER 3.4 (Aug 2023) with `hmmfetch` and `hmmsearch` on PATH. The extractor passes each original archive record to `hmmfetch - ACCESSION` on standard input and saves the serialized model that HMMER searched. Both stages have separate SHA-256 checks. The M5 hmmsearch binary SHA-256 was `7feb5e85de675ba5db6d9abf6e0edeb13b173f8d944de484b157e825b37cce98`.
+
+| Model | Archive record SHA-256 (`.archive.hmm`) | hmmfetch output SHA-256 (`.hmm`) | Sequence / domain GA (bits) |
+|---|---|---|---|
+| PF06596.17 | `c130b2990623ba1e817324b6b2aa3f658918e552437e8f99b68b7ed8d5cb258d` | `b335c296a6ce2e2cf2616387384c4b26eb926abff68e10a298d1308e8af0ee36` | 25.00 / 25.00 |
+| PF08041.17 | `dedad630ad796f8dd811b9aae83dc94277084828f0215f7ff94a61c80222ac7f` | `451efc6cb010543b2ea6bcef5a14dedbe1dfb2491a1ad810e0532f9af62218d1` | 25.10 / 25.10 |
+
+```sh
+python scripts/adhoc/prepare_algal_pfam_native_inputs.py --pfam "$PFAM_LIBRARY" --fasta "$SWISSPROT_FASTA" --output native-controls
+cd native-controls
+hmmsearch --domtblout P51197.tbl --noali --cut_ga PF06596.17.hmm P51197.fasta > P51197.out
+# Check the PsbX control against the first row before running PetM.
+hmmsearch --domtblout P51275.tbl --noali --cut_ga PF08041.17.hmm P51275.fasta > P51275.out
+hmmsearch --domtblout Q42496.tbl --noali --cut_ga PF08041.17.hmm Q42496.fasta > Q42496.out
+```
+
+All three native searches reported one domain. HMM alignment, target alignment and target envelope refer to one-based inclusive coordinates. The score column is the individual domain score. The published hashes below identify whole original FASTA records including their headers, line wrapping and trailing newlines.
+
+| Accession | FASTA file SHA-256 | HMM alignment | Target alignment | Target envelope | Domain bits |
+|---|---|---:|---:|---:|---:|
+| P51197 | `0e40735ed076e8653151a8236414af36c211910ea4336ca518ad87bffb2f5c6d` | 1–39 | 1–39 | 1–39 | 65.9 |
+| P51275 | `b057bebad54ec7875daa589b790330f0e1efa92e1e59b670f2090cdd649487c5` | 2–30 | 4–32 | 3–32 | 52.5 |
+| Q42496 | `6947b8fab3b5c803a7891b89689509d12bb4279bcc419fe314adc966e0cd2c41` | 2–28 | 64–91 | 61–92 | 30.3 |
