@@ -6,6 +6,7 @@ the #1628 baseline; write a JSON discovery receipt to stdout for the scale pilot
 
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -15,7 +16,7 @@ import sys
 import yaml
 
 from verify_plant_carbon_evidence import (
-    HASHES, RELEASE, canonical_fasta, check, dat_entries, indexed_lines,
+    HASHES, RELEASE, canonical_fasta, check, dat_entries, index_jsonl_stream,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,18 +38,31 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def historical_trait_bytes(repo, revision, path):
+def original_blob(repo, revision, path):
     return subprocess.check_output(["git", "--no-replace-objects", "cat-file", "blob",
                                     f"{revision}:{path}"], cwd=repo)
+
+
+# The separately dated selector imports this name for the pinned trait YAML.
+historical_trait_bytes = original_blob
+
+
+def historical_registry(repo, revision, proteins, expected):
+    path = "data/grounding/protein_registry.jsonl"
+    raw = original_blob(repo, revision, path)
+    check(digest(raw) == expected, f"{path}: input hash differs")
+    return index_jsonl_stream(io.BytesIO(raw), "protein_id", proteins, path)
 
 
 def reaction_evidence(block, reaction_id):
     """Read only the direct reaction's Xref and Evidence fields from its own block."""
     block = re.sub(r"(?<=-)\n\s*", "", block)
     fields = {}
-    for field in " ".join(block.split()).split(";"):
+    for field in " ".join(block.split()).removesuffix(";").split(";"):
         key, sep, value = field.strip().partition("=")
-        if not key or key in {"PhysiologicalDirection", "Note"}:
+        check(key, "empty field in catalytic-activity clause")
+        if key in {"PhysiologicalDirection", "Note"}:
+            check(sep and value.strip(), "malformed scoped catalytic-activity field")
             break
         if not fields and key != "Reaction":
             return None  # No unscoped primary reaction (e.g. an isoform clause).
@@ -134,8 +148,7 @@ def main():
     dat = dat_entries(args.dat, proteins, HASHES["dat"])
     fasta = canonical_fasta(args.fasta, proteins, HASHES["fasta"])
     check(set(dat) == set(fasta) == proteins, "incomplete primary accession coverage")
-    registry = indexed_lines(ROOT / "data/grounding/protein_registry.jsonl", "protein_id", proteins,
-                             HASHES["registry"])
+    registry = historical_registry(ROOT, BASE, proteins, HASHES["registry"])
     rows = [stage(reaction, accession, slug, dat, fasta, registry)
             for reaction, (accession, slug) in reactions.items()]
     print(json.dumps({

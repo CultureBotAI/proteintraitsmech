@@ -26,7 +26,7 @@ route. The panel is too small and too selective to estimate acceptance across Rh
 
 Use the project's Python environment, Git objects for the pinned PTM commit,
 and the DAT and canonical FASTA from the [Swiss-Prot 2026_03 distribution](https://ftp.uniprot.org/pub/databases/uniprot/previous_releases/release-2026_03/knowledgebase/uniprot_sprot-only2026_03.tar.gz).
-The program verifies the input digests and reads the original trait YAML directly
+The program verifies the input digests and reads the original trait YAML and protein registry directly
 from the pinned Git commit. The single-protein run expects SHA-256
 `50cddd5077849ea3a536e9031d6da19808ca24dcf457811cd06f872e48d6dbb7`.
 
