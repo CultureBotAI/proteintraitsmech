@@ -17,7 +17,7 @@ These are candidates for ISA curation. The study installed zero examples. The Pa
 
 ## Reproduce the searches
 
-Use the manifest, shard footer and group 171 from the [InterPro 110.0 acquisition](interpro110-algal-pfam.md), the complete Swiss-Prot 2026_03 reviewed canonical FASTA gzip and the PF08041.17 model from Pfam-A 38.2. The helper verifies these input hashes and the unique shard and row group for the signature. The model has sequence and domain gathering thresholds of 25.10 bits each. M5 used Python 3.14 with PyArrow 26.0.1, PyYAML 6.0.3 and HMMER 3.4.
+Use the manifest, shard footer and group 171 from the [InterPro 110.0 acquisition](interpro110-algal-pfam.md) and the complete Swiss-Prot 2026_03 reviewed canonical FASTA gzip. Prepare the Pfam 38.2 query with the [native control input extractor](interpro110-algal-pfam.md#reproduce-the-three-native-controls), then set `PETM_HMM` to its HMMER-serialized output `native-controls/PF08041.17.hmm`. The original archive record has SHA-256 `dedad630ad796f8dd811b9aae83dc94277084828f0215f7ff94a61c80222ac7f`. The table below identifies the exact query bytes used for this cohort. The helper verifies the query, sequence and provider input hashes and the unique shard and row group. The sequence and domain gathering thresholds are 25.10 bits each. M5 used Python 3.14 with PyArrow 26.0.1, PyYAML 6.0.3 and HMMER 3.4.
 
 ```sh
 python scripts/adhoc/verify_reviewed_petm_cohort.py --mode canary --source "$RANGES" --fasta "$FASTA" --hmm "$PETM_HMM" --hmmsearch "$HMMSEARCH" --output canary
@@ -29,7 +29,7 @@ Run with new output directories. M5 receipts use SHA-256. The comparison digest 
 
 | Artifact | SHA-256 |
 |---|---|
-| PF08041.17 model | `451efc6cb010543b2ea6bcef5a14dedbe1dfb2491a1ad810e0532f9af62218d1` |
+| PF08041.17 hmmfetch query | `451efc6cb010543b2ea6bcef5a14dedbe1dfb2491a1ad810e0532f9af62218d1` |
 | M5 hmmsearch | `7feb5e85de675ba5db6d9abf6e0edeb13b173f8d944de484b157e825b37cce98` |
 | Canary comparison | `de31073bb63f546c7a7ac141ef279e2231aa4fc7301292380dfe015dea8f0d89` |
 | Reviewed target FASTA | `80ce7c44246dbf09a9f6a20c28c51e1a35930a37734d10aa52faef06209206b1` |
