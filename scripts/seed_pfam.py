@@ -56,6 +56,16 @@ XML_GZ = RAW / "interpro" / "interpro.xml.gz"
 TRAITS_DIR = REPO_ROOT / "data" / "traits"
 LICENSE = "public domain (Pfam / InterPro)"
 
+# IPR012595's abstract calls PetM subunit IV (#1778). In PDB 1Q90,
+# polymer entity 8 is PetM/Q42496; subunit IV is entity 4, PetD/P23230.
+# Use the Pfam family identity in both the seed and abstract enrichment.
+DEFINITION_CORRECTIONS = {
+    "PF08041": (
+        "Members of the PetM family are subunit 7 of the cytochrome b6f complex.",
+        "PTM synthesis from Pfam 38.2 PF08041.17 and PDB 1Q90 entity 8 (PetM, UniProtKB Q42496)",
+    ),
+}
+
 TYPE_MAP: dict[str, tuple[str, str, str]] = {
     "Domain":      ("SEQUENCE",           "SEQ_DOMAIN",        "sequence/domain/pfam"),
     "Family":      ("SEQUENCE",           "SEQ_FAMILY",        "sequence/family/pfam"),
@@ -123,12 +133,14 @@ def load_pfam2ipr() -> dict[str, str]:
 
 def build_yaml(pf, pid, desc, clan, typ, axis, category, go, ipr) -> str:
     label = desc or pid
-    definition = f"{desc or pid}. Pfam {typ.lower()} family {pid} (Pfam:{pf})."
+    definition, source = DEFINITION_CORRECTIONS.get(
+        pf, (f"{desc or pid}. Pfam {typ.lower()} family {pid} (Pfam:{pf}).", "Pfam")
+    )
     lines = [f"identifier: Pfam:{pf}", f"label: {yaml_escape(label)}"]
     f = folded(definition)
     lines.append(f"definition: {f[0]}")
     lines.extend(f[1:])
-    lines.append("definition_source: Pfam")
+    lines.append(f"definition_source: {yaml_escape(source)}")
     lines.append(f"trait_axis: {axis}")
     lines.append(f"trait_category: {category}")
     lines.append("term_kind: CLASS")
