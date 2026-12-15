@@ -96,15 +96,19 @@ def verified_stream(path, expected):
             check(stream.read(1) == b"" and reader.hasher.hexdigest() == expected, f"{path.name}: input hash differs")
 
 
-def indexed_lines(file, key, ids, expected):
+def index_jsonl_stream(stream, key, ids, source):
     rows = {}
-    with verified_stream(file, expected) as stream:
-        for number, raw in enumerate(stream, 1):
-            row = json.loads(raw)
-            if row[key] in ids:
-                check(row[key] not in rows, f"duplicate {key} in {file}")
-                rows[row[key]] = (row, number, digest(raw))
+    for number, raw in enumerate(stream, 1):
+        row = json.loads(raw)
+        if row[key] in ids:
+            check(row[key] not in rows, f"duplicate {key} in {source}")
+            rows[row[key]] = (row, number, digest(raw))
     return rows
+
+
+def indexed_lines(file, key, ids, expected):
+    with verified_stream(file, expected) as stream:
+        return index_jsonl_stream(stream, key, ids, file)
 
 
 def canonical_fasta(path, ids, expected):
