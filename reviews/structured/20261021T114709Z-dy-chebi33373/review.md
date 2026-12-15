@@ -11,7 +11,7 @@
 
 ## Summary
 
-The resolved local target has a confirmed elemental identity collision: Dy/dysprosium is mapped to promethium CHEBI:33373. One blocker requires maintained alignment reconciliation. A separate confirmed major chemical-to-protein-trait equivalence defect has a dependent identity-first repair; no automatic replacement or wrong-Pm participant is justified.
+The resolved local target has a confirmed elemental identity collision: Dy/dysprosium is mapped to promethium CHEBI:33373. One blocker requires maintained alignment reconciliation. A separate confirmed major chemical-to-protein-trait equivalence defect has a dependent identity-first repair; no automatic replacement or wrong-Pm participant is justified. The alignment category "metals" appears as a synonym, a minor nomenclature defect.
 
 ## Scope And Provenance
 
@@ -34,7 +34,7 @@ Working-tree hashes do not imply those bytes were committed.
 | Closed schema and applicable source semantics | passed | True | proteintraitsmech:COFACTOR_REQ_CHEBI_33373 | One shared invocation scanned all ten listed batch targets; target SHA256 matches before and after execution. Source-specific checks apply where implemented; this gate does not qualify a protein requirement or prove semantic equivalence. |
 | Causal graph integrity | passed | True | proteintraitsmech:COFACTOR_REQ_CHEBI_33373 | No graphs in target; no molecular-mechanism coverage is inferred. |
 | Curation history validity | passed | True | proteintraitsmech:COFACTOR_REQ_CHEBI_33373 | Full curation-history gate; this review adds no history event. |
-| Source reference inspection | passed | True | proteintraitsmech:COFACTOR_REQ_CHEBI_33373 | Source reference inspection succeeded and exposed the collision:33373 is nonobsolete promethium atom, not Dy. Official33377 and RSC element61/66 comparisons distinguish the elements. The captured exact alignment row and both maintained owner/dependency scripts were read. This is not a successful Dy identity match. |
+| Source reference inspection | passed | True | proteintraitsmech:COFACTOR_REQ_CHEBI_33373 | Source reference inspection found that CHEBI:33373 is nonobsolete promethium atom, not Dy. The comparison with CHEBI:33377 and RSC entries for elements 61 and 66 distinguishes the two elements. The captured exact alignment row and both maintained owner/dependency scripts were read. This is not a successful Dy identity match. |
 
 ## Scientific And Domain Assessments
 
@@ -72,19 +72,19 @@ CHEBI:33373 resolves to neutral promethium atom (Pm), whereas the local label/de
 
 provenance: supported. Targets: proteintraitsmech:COFACTOR_REQ_CHEBI_33373.
 
-The captured alignment crosswalk row138 persists CHEBI:33373, Dy, dysprosium and metals. build_aligned trusts the upstream display name/category, emits the supplied chemical ID and imports ChEBI helper utilities. This supports the source of the local collision, not independent verification of the upstream release or a correctly grounded Dy cofactor.
+The captured alignment crosswalk row 138 persists CHEBI:33373, Dy, dysprosium and metals. build_aligned trusts the upstream display name/category, emits the supplied chemical ID and imports ChEBI helper utilities. This supports the source of the local collision, not independent verification of the upstream release or a correctly grounded Dy cofactor.
 
 ### Related labels and broad category provenance
 
 nomenclature: concern. Targets: proteintraitsmech:COFACTOR_REQ_CHEBI_33373.
 
-Dy and dysprosium agree with each other but disagree with the encoded Pm identity. The broad metals value is explicitly RELATED_SYNONYM copied from a curation category, not an exact equivalence claim. It is provenance context to revisit after identity repair; no separate duplicate category-synonym finding is forced.
+Dy and dysprosium agree with each other but disagree with the encoded Pm identity. The alignment emitter copies the category "metals" into RELATED_SYNONYM. This use of grouping metadata as an alternate label persists independently of the elemental identity collision.
 
 ### Alignment parent versus source structural taxonomy
 
 consistency: unknown. Targets: proteintraitsmech:COFACTOR_REQ_CHEBI_33373.
 
-The local cofactor-requirement parent is supplied by the alignment emitter, not selected from a direct cofactor role of33373. Current33373 has only lanthanoid/f-block structural parents and no direct role in the inspected outgoing array. This does not itself disprove a candidate role; the wrong-element collision prevents coherent role adjudication.
+The local cofactor-requirement parent is supplied by the alignment emitter, not selected from a direct cofactor role of CHEBI:33373. The entry for CHEBI:33373 has only lanthanoid/f-block structural parents and no direct role in the inspected outgoing array. This does not itself disprove a candidate role; the wrong-element collision prevents coherent role adjudication.
 
 ### Intended elemental state and protein-role scope
 
@@ -112,11 +112,17 @@ major / open / confirmed; issue key: chebi.cofactor-requirement.CHEBI-33373.chem
 
 The alignment emitter places a chemical identifier in xrefs, whose schema meaning is true own-source trait equivalence. A chemical entity and a protein functional requirement have different denotations. This semantic defect is independently repairable from the wrong-element collision: a corrected Dy identifier would still not be equal to a protein-requirement class. Its repair is dependent on resolving the identity blocker first.
 
+### F3: Alignment category "metals" is emitted as a trait synonym
+
+minor / open / confirmed; issue key: chebi.cofactor-requirement.CHEBI-33373.category-token-synonym.
+
+The alignment crosswalk records "metals" as a grouping category. The emitter copies it into synonyms with RELATED_SYNONYM scope, where it reads as an alternate name for the requirement.
+
 ## Recommended Actions And Acceptance Checks
 
 ### A1
 
-Reconcile the intended element and exact chemical state in the maintained alignment input/transform before repairing the emitted record. Trace the source row/release or introduce an audited provenance-bearing correction, then add an identity-consistency guard to load_mg_cofactors/build_aligned. Decide explicitly whether the existing name or chemical ID is wrong; do not automatically rename to promethium or replace33373 with neutral33377. Preserve the disposition of the existing target and crosswalk. Do not conceal the identity collision by moving the wrong Pm ID into a Dy participant. The separate semantic-equivalence repair must follow identity adjudication.
+Reconcile the intended element and exact chemical state in the maintained alignment input/transform before repairing the emitted record. Trace the source row/release or introduce an audited provenance-bearing correction, then add an identity-consistency guard to load_mg_cofactors/build_aligned. Decide explicitly whether the existing name or chemical ID is wrong; do not automatically rename to promethium or replace the recorded CHEBI:33373 with neutral dysprosium (CHEBI:33377). Preserve the disposition of the existing target and crosswalk. Do not conceal the identity collision by moving the wrong Pm ID into a Dy participant. The separate semantic-equivalence repair must follow identity adjudication.
 
 - The regenerated target and maintained crosswalk agree on one curator-adjudicated element and chemical state, with external source release/correction provenance. No mixed Dy/Pm identity remains.
 - A focused writer fixture rejects conflicting element names/IDs. An audited existing-target route is used: main selects only missing IDs before --force, so an ordinary rerun or --force alone will not select this already existing target.
@@ -133,6 +139,12 @@ After resolving the identity blocker and explicitly adjudicating the intended el
 - After repair run just validate data/traits/function/cofactor_requirement/chebi/dy-chebi33373.yaml; just validate-all data/traits/function/cofactor_requirement/chebi/dy-chebi33373.yaml; and just audit-graphs data/traits/function/cofactor_requirement/chebi/dy-chebi33373.yaml. If identity resolution requires an audited replacement path, validate that exact replacement and the retained/deprecated target disposition too.
 - For maintained writer changes add focused pytest coverage, run just audit-writers, just lint and just test. Regenerate the scoped existing target through an audited route. Run full just validate-all before merging record changes and save a fresh structured review of changed bytes.
 
+### A3
+
+Update build_aligned to preserve the source category "metals" as alignment provenance and omit it from the emitted synonyms.
+
+- A focused alignment fixture verifies that the regenerated requirement omits "metals" from synonyms and retains the category in its alignment provenance.
+
 ## Category Boundaries
 
 
@@ -145,19 +157,19 @@ After resolving the identity blocker and explicitly adjudicating the intended el
 | registry | download.yaml; ChEBI source entry | supports | ChEBI is declared CC-BY 4.0 with seed_chebi_cofactor.py, enrichment status/role and chemistry as a typed per-trait attribute. This identifies maintained source provenance; it does not establish a particular protein requirement. |
 | owner | scripts/seed_cofactor_alignment.py; load_mg_cofactors, build_aligned, main | supports | load_mg_cofactors reads sibling reference-table metadata; build_aligned synthesizes the protein requirement, attaches the broad cofactor parent, emits the chemical xref, and copies cofactor_id/category as RELATED_SYNONYM. main selects only missing chemical IDs before considering force, so an existing-record repair requires an audited scoped route. This local review does not access the sibling checkout. |
 | chebi-dependency | scripts/seed_chebi_cofactor.py; load_names, rid, clean, LICENSE and imported helpers | supports | The alignment emitter imports ChEBI chemical-name/definition loading, identifiers, formatting, output location and ChEBI licensing from this module. This dependency does not itself establish a role for an alignment-selected chemical. |
-| alignment-crosswalk | data/mappings/cofactor_crosswalk.tsv; Exact target CHEBI identifier row and header | supports | The exact chemical-ID row records the locally persisted alignment name, cofactor identifier and category. It is curation provenance, not an independently verified protein requirement or a release-pinned external source table. |
+| alignment-crosswalk | data/mappings/cofactor_crosswalk.tsv; Header and row 138 for CHEBI:33373 | supports | The exact chemical-ID row records the locally persisted alignment name, cofactor identifier and category. It is curation provenance, not an independently verified protein requirement or a release-pinned external source table. |
 | local-parent-1 | data/traits/function/cofactor_requirement/chebi/cofactor-chebi23357.yaml; Entire local parent YAML | supports | Entire local parent YAML inspected: local requirement identifier, definition, category, hierarchy, source chemical-role xref and SEEDED status. Parent resolution does not establish that its own xrefs have equivalent-class semantics. |
 | licence | https://www.ebi.ac.uk/chebi/about/; Introduction and Licensing | supports | The official ChEBI Introduction and Licensing sections describe chemical entities/classes and CC BY4.0. This supports chemical-source attribution, not a synthesized protein requirement. |
 | release | https://www.ebi.ac.uk/ols4/api/ontologies/chebi; Inspected source response captured at the recorded UTC time | supports | Verified reused OLS metadata reports ChEBI version256 loaded2026-10-16, with original actual access timestamp retained. It does not assign a release to live backend responses or the original seed. |
 | chemical | https://www.ebi.ac.uk/ols4/api/ontologies/chebi/terms?obo_id=CHEBI:33373; Inspected source response captured at the recorded UTC time | supports | OLS resolves CHEBI:33373 to its nonobsolete chemical term. The actual term is promethium atom, contradicting the local Dy/dysprosium name. |
 | chemical-role | https://www.ebi.ac.uk/chebi/backend/api/public/compound/33373/; Actual identifier/name/definition field, names, formula/charge, structure and ontology relations | supports | The complete official response was inspected: exact chemical identity, formula, charge, structure, aliases, outgoing/incoming relations and null definition field. |
 | cofactor-role | https://www.ebi.ac.uk/chebi/backend/api/public/compound/23357/; Actual identifier/name/definition field, names, formula/charge, structure and ontology relations | supports | Cofactor is a biochemical role for an organic molecule or ion required by an enzyme, with biochemical-role parent. It is not a protein-requirement class. |
-| dy-comparison | https://www.ebi.ac.uk/chebi/backend/api/public/compound/33377/; Actual identifier/name/definition field, names, formula/charge, structure and ontology relations | supports | The independently inspected comparison identifies dysprosium atom: Dy, charge0, [Dy], InChI=1S/Dy, with Dy/dysprosium aliases. This establishes a different element from33373Pm; it is not an automatic replacement for an unresolved physiological requirement. |
-| dy-ontology | https://www.ebi.ac.uk/ols4/api/ontologies/chebi/terms?obo_id=CHEBI:33377; Inspected source response captured at the recorded UTC time | supports | OLS independently resolves the comparison33377 to nonobsolete dysprosium atom with formulaDy and charge0. |
+| dy-comparison | https://www.ebi.ac.uk/chebi/backend/api/public/compound/33377/; Actual identifier/name/definition field, names, formula/charge, structure and ontology relations | supports | The independently inspected comparison identifies dysprosium atom: Dy, charge 0, [Dy], InChI=1S/Dy, with Dy/dysprosium aliases. This establishes a different element from the recorded promethium atom (CHEBI:33373, Pm); it is not an automatic replacement for an unresolved physiological requirement. |
+| dy-ontology | https://www.ebi.ac.uk/ols4/api/ontologies/chebi/terms?obo_id=CHEBI:33377; Inspected source response captured at the recorded UTC time | supports | OLS independently resolves the comparison identifier CHEBI:33377 to nonobsolete dysprosium atom with formula Dy and charge 0. |
 | lanthanoid-parent | https://www.ebi.ac.uk/chebi/backend/api/public/compound/33319/; Actual identifier/name/definition field, names, formula/charge, structure and ontology relations | supports | The source lanthanoid-atom class has null definition/structure and a rare-earth-metal-atom parent. Shared classification does not make different elements equivalent. |
 | fblock-parent | https://www.ebi.ac.uk/chebi/backend/api/public/compound/33562/; Actual identifier/name/definition field, names, formula/charge, structure and ontology relations | supports | The source f-block-element-atom class has null definition/structure and a transition-element-atom parent. It is structural taxonomy, not cofactor evidence. |
-| pm-authority | https://periodic-table.rsc.org/element/61/Promethium; Page title, element identity and Fact box | supports | The inspected RSC element identity/fact box identifies promethium as Pm, atomic number61 and CAS7440-12-2. Only elemental identity is used; broad biological statements are not treated as universal role-exclusion evidence. |
-| dy-authority | https://periodic-table.rsc.org/element/66/Dysprosium; Page title, element identity and Fact box | supports | The inspected RSC element identity/fact box identifies dysprosium as Dy, atomic number66 and CAS7429-91-6. This independently establishes that Dy and Pm are different elements, not alternative ionic states of one element. |
+| pm-authority | https://periodic-table.rsc.org/element/61/Promethium; Page title, element identity and Fact box | supports | The inspected RSC element identity/fact box identifies promethium as Pm, atomic number 61 and CAS 7440-12-2. Only elemental identity is used; broad biological statements are not treated as universal role-exclusion evidence. |
+| dy-authority | https://periodic-table.rsc.org/element/66/Dysprosium; Page title, element identity and Fact box | supports | The inspected RSC element identity/fact box identifies dysprosium as Dy, atomic number 66 and CAS 7429-91-6. This independently establishes that Dy and Pm are different elements, not alternative ionic states of one element. |
 | validation-1 | just validate data/traits/function/cofactor_requirement/chebi/dy-chebi33373.yaml; Executed 2026-10-21T11:36:22Z through 2026-10-21T11:36:26Z; exit 0 | supports | === validate-strict summary ===<br>  files scanned:      1<br>  files with ERROR:   0<br>  total ERROR rows:   0<br>  TSV:                reports/instance_validation_failures.tsv |
 | validation-2 | just validate-all data/traits/function/cofactor_requirement/chebi/divinyl-chlorophyll-b-chebi73115.yaml data/traits/function/cofactor_requirement/chebi/dy-chebi33373.yaml data/traits/function/cofactor_requirement/chebi/echinenone-chebi4746.yaml data/traits/function/cofactor_requirement/chebi/enterobactin-1-chebi77805.yaml data/traits/function/cofactor_requirement/chebi/enterobactin-6-chebi38150.yaml data/traits/function/cofactor_requirement/chebi/enterobactin-chebi28855.yaml data/traits/function/cofactor_requirement/chebi/er-chebi33379.yaml data/traits/function/cofactor_requirement/chebi/eu-chebi33375.yaml data/traits/function/cofactor_requirement/chebi/f420-chebi28343.yaml data/traits/function/cofactor_requirement/chebi/fad-3-chebi57692.yaml; Executed 2026-10-21T11:36:19Z through 2026-10-21T11:38:17Z; exit 0 | supports | === validate-strict summary ===<br>  files scanned:      10<br>  files with ERROR:   0<br>  total ERROR rows:   0<br>  TSV:                reports/instance_validation_failures.tsv<br>files scanned: 10<br>registry proteins: 12700<br>source evidence objects: 21048<br>qualified record bindings: 21048<br>UniProt membership objects: 431<br>hierarchy records: 0<br>semantic findings: 0<br>TSV: /private/tmp/ptm-record-reviews-20261021/repo/reports/uniprot-grounding/validation.tsv |
 | validation-3 | just audit-graphs data/traits/function/cofactor_requirement/chebi/dy-chebi33373.yaml; Executed 2026-10-21T11:36:26Z through 2026-10-21T11:36:27Z; exit 0 | supports | causal-graph audit: 0 records, 0 graphs, 0 nodes, 0 edges &#124; grounded nodes 0/0, snippet-cited edges 0/0 &#124; 0 errors, 0 warnings |
@@ -198,7 +210,8 @@ summary: 'The resolved local target has a confirmed elemental identity collision
   Dy/dysprosium is mapped to promethium CHEBI:33373. One blocker requires maintained
   alignment reconciliation. A separate confirmed major chemical-to-protein-trait equivalence
   defect has a dependent identity-first repair; no automatic replacement or wrong-Pm
-  participant is justified.'
+  participant is justified. The alignment category "metals" appears as a synonym,
+  a minor nomenclature defect.'
 source:
   git_revision: 6cbcac34bb17f44ea7516dd3308d890367014e2b
   state: working_tree
@@ -353,10 +366,11 @@ checks:
   name: Source reference inspection
   status: passed
   required: true
-  summary: Source reference inspection succeeded and exposed the collision:33373 is
-    nonobsolete promethium atom, not Dy. Official33377 and RSC element61/66 comparisons
-    distinguish the elements. The captured exact alignment row and both maintained
-    owner/dependency scripts were read. This is not a successful Dy identity match.
+  summary: Source reference inspection found that CHEBI:33373 is nonobsolete promethium
+    atom, not Dy. The comparison with CHEBI:33377 and RSC entries for elements 61
+    and 66 distinguishes the two elements. The captured exact alignment row and both
+    maintained owner/dependency scripts were read. This is not a successful Dy identity
+    match.
   target_ids:
   - proteintraitsmech:COFACTOR_REQ_CHEBI_33373
   evidence_ids:
@@ -434,7 +448,7 @@ evidence:
 - evidence_id: alignment-crosswalk
   kind: record_content
   reference: data/mappings/cofactor_crosswalk.tsv
-  locator: Exact target CHEBI identifier row and header
+  locator: Header and row 138 for CHEBI:33373
   accessed_at: '2026-10-21T11:35:23Z'
   snapshot_sha256: a1ebb2af5d9e39ae072efb1a0d6a4774272d6e0e881b3c792faae53b4fc748ba
   support: supports
@@ -510,9 +524,9 @@ evidence:
   locator: Actual identifier/name/definition field, names, formula/charge, structure
     and ontology relations
   summary: 'The independently inspected comparison identifies dysprosium atom: Dy,
-    charge0, [Dy], InChI=1S/Dy, with Dy/dysprosium aliases. This establishes a different
-    element from33373Pm; it is not an automatic replacement for an unresolved physiological
-    requirement.'
+    charge 0, [Dy], InChI=1S/Dy, with Dy/dysprosium aliases. This establishes a different
+    element from the recorded promethium atom (CHEBI:33373, Pm); it is not an automatic
+    replacement for an unresolved physiological requirement.'
 - evidence_id: dy-ontology
   kind: database
   reference: https://www.ebi.ac.uk/ols4/api/ontologies/chebi/terms?obo_id=CHEBI:33377
@@ -520,8 +534,8 @@ evidence:
   snapshot_sha256: e10303bf0ee1013488ba509778ba75bdd1de5cbf0f9906e151c2d1cedea19f6c
   support: supports
   locator: Inspected source response captured at the recorded UTC time
-  summary: OLS independently resolves the comparison33377 to nonobsolete dysprosium
-    atom with formulaDy and charge0.
+  summary: OLS independently resolves the comparison identifier CHEBI:33377 to nonobsolete
+    dysprosium atom with formula Dy and charge 0.
 - evidence_id: lanthanoid-parent
   kind: database
   reference: https://www.ebi.ac.uk/chebi/backend/api/public/compound/33319/
@@ -550,7 +564,7 @@ evidence:
   support: supports
   locator: Page title, element identity and Fact box
   summary: The inspected RSC element identity/fact box identifies promethium as Pm,
-    atomic number61 and CAS7440-12-2. Only elemental identity is used; broad biological
+    atomic number 61 and CAS 7440-12-2. Only elemental identity is used; broad biological
     statements are not treated as universal role-exclusion evidence.
 - evidence_id: dy-authority
   kind: authority
@@ -560,8 +574,8 @@ evidence:
   support: supports
   locator: Page title, element identity and Fact box
   summary: The inspected RSC element identity/fact box identifies dysprosium as Dy,
-    atomic number66 and CAS7429-91-6. This independently establishes that Dy and Pm
-    are different elements, not alternative ionic states of one element.
+    atomic number 66 and CAS 7429-91-6. This independently establishes that Dy and
+    Pm are different elements, not alternative ionic states of one element.
 - evidence_id: validation-1
   kind: validation
   reference: just validate data/traits/function/cofactor_requirement/chebi/dy-chebi33373.yaml
@@ -671,7 +685,7 @@ assessments:
   assessment_id: assessment-5
 - area: provenance
   outcome: supported
-  summary: The captured alignment crosswalk row138 persists CHEBI:33373, Dy, dysprosium
+  summary: The captured alignment crosswalk row 138 persists CHEBI:33373, Dy, dysprosium
     and metals. build_aligned trusts the upstream display name/category, emits the
     supplied chemical ID and imports ChEBI helper utilities. This supports the source
     of the local collision, not independent verification of the upstream release or
@@ -691,9 +705,9 @@ assessments:
 - area: nomenclature
   outcome: concern
   summary: Dy and dysprosium agree with each other but disagree with the encoded Pm
-    identity. The broad metals value is explicitly RELATED_SYNONYM copied from a curation
-    category, not an exact equivalence claim. It is provenance context to revisit
-    after identity repair; no separate duplicate category-synonym finding is forced.
+    identity. The alignment emitter copies the category "metals" into RELATED_SYNONYM.
+    This use of grouping metadata as an alternate label persists independently of
+    the elemental identity collision.
   evidence_ids:
   - record
   - owner
@@ -707,10 +721,10 @@ assessments:
 - area: consistency
   outcome: unknown
   summary: The local cofactor-requirement parent is supplied by the alignment emitter,
-    not selected from a direct cofactor role of33373. Current33373 has only lanthanoid/f-block
-    structural parents and no direct role in the inspected outgoing array. This does
-    not itself disprove a candidate role; the wrong-element collision prevents coherent
-    role adjudication.
+    not selected from a direct cofactor role of CHEBI:33373. The entry for CHEBI:33373
+    has only lanthanoid/f-block structural parents and no direct role in the inspected
+    outgoing array. This does not itself disprove a candidate role; the wrong-element
+    collision prevents coherent role adjudication.
   evidence_ids:
   - record
   - owner
@@ -839,6 +853,34 @@ findings:
     role: Imported ChEBI chemical-name/definition and formatting dependency
   rule_id: ProteinTraitRecord field checklist
   native_severity: major
+- issue_key: chebi.cofactor-requirement.CHEBI-33373.category-token-synonym
+  category: nomenclature
+  severity: minor
+  title: Alignment category "metals" is emitted as a trait synonym
+  description: The alignment crosswalk records "metals" as a grouping category. The
+    emitter copies it into synonyms with RELATED_SYNONYM scope, where it reads as
+    an alternate name for the requirement.
+  evidence_ids:
+  - record
+  - schema
+  - owner
+  - alignment-crosswalk
+  certainty: confirmed
+  field_paths:
+  - synonyms
+  normalization_reason: The category label belongs to the alignment provenance. Its
+    use as a synonym is a bounded naming defect independent of the chemical identity
+    and equivalence findings.
+  finding_id: F3
+  status: open
+  target_ids:
+  - proteintraitsmech:COFACTOR_REQ_CHEBI_33373
+  owner_paths:
+  - path: scripts/seed_cofactor_alignment.py
+    repository: CultureBotAI/proteintraitsmech
+    role: Maintained alignment table reader and build_aligned requirement-class emitter
+  rule_id: ProteinTraitRecord field checklist
+  native_severity: minor
 actions:
 - action_id: A1
   description: Reconcile the intended element and exact chemical state in the maintained
@@ -846,10 +888,10 @@ actions:
     row/release or introduce an audited provenance-bearing correction, then add an
     identity-consistency guard to load_mg_cofactors/build_aligned. Decide explicitly
     whether the existing name or chemical ID is wrong; do not automatically rename
-    to promethium or replace33373 with neutral33377. Preserve the disposition of the
-    existing target and crosswalk. Do not conceal the identity collision by moving
-    the wrong Pm ID into a Dy participant. The separate semantic-equivalence repair
-    must follow identity adjudication.
+    to promethium or replace the recorded CHEBI:33373 with neutral dysprosium (CHEBI:33377).
+    Preserve the disposition of the existing target and crosswalk. Do not conceal
+    the identity collision by moving the wrong Pm ID into a Dy participant. The separate
+    semantic-equivalence repair must follow identity adjudication.
   finding_ids:
   - F1
   target_ids:
@@ -918,6 +960,20 @@ actions:
     just lint and just test. Regenerate the scoped existing target through an audited
     route. Run full just validate-all before merging record changes and save a fresh
     structured review of changed bytes.
+- action_id: A3
+  description: Update build_aligned to preserve the source category "metals" as alignment
+    provenance and omit it from the emitted synonyms.
+  finding_ids:
+  - F3
+  target_ids:
+  - proteintraitsmech:COFACTOR_REQ_CHEBI_33373
+  owner_paths:
+  - path: scripts/seed_cofactor_alignment.py
+    repository: CultureBotAI/proteintraitsmech
+    role: Maintained alignment table reader and build_aligned requirement-class emitter
+  acceptance_checks:
+  - A focused alignment fixture verifies that the regenerated requirement omits "metals"
+    from synonyms and retains the category in its alignment provenance.
 limitations:
 - The reviewed record does not identify the exact ChEBI source release used for the
   seed. Current official responses are comparison snapshots, not proof of the original

@@ -11,7 +11,7 @@
 
 ## Summary
 
-The F420-labelled requirement points to a macrolide glycoside, a confirmed identity blocker. A separate confirmed major chemical-to-protein-trait equivalence defect requires identity repair first. Exact F420 comparison chemistry and biosynthetic context do not automatically choose the intended chain length, charge or redox state.
+The F420-labelled requirement points to a macrolide glycoside, a confirmed identity blocker. A separate confirmed major chemical-to-protein-trait equivalence defect requires identity repair first. Exact F420 comparison chemistry and biosynthetic context do not automatically choose the intended chain length, charge or redox state. The alignment category "other" appears as a synonym, a minor nomenclature defect.
 
 ## Scope And Provenance
 
@@ -112,14 +112,20 @@ major / open / confirmed; issue key: chebi.cofactor-requirement.CHEBI-28343.chem
 
 The source chemical in xrefs and the local requirement class have different denotations. Source roles, alignment metadata and bounded biological activity do not satisfy true own-source equivalence. This is distinct from the wrong-identity blocker and its repair depends on resolving that blocker first.
 
+### F3: Alignment category "other" is emitted as a trait synonym
+
+minor / open / confirmed; issue key: chebi.cofactor-requirement.CHEBI-28343.category-token-synonym.
+
+The alignment crosswalk records "other" as a grouping category. The emitter copies it into synonyms with RELATED_SYNONYM scope, where it reads as an alternate name for the requirement.
+
 ## Recommended Actions And Acceptance Checks
 
 ### A1
 
-Audit and correct the maintained alignment input or registered override and build_aligned identity checks before regeneration. Adjudicate the intended chemical scope, including generic versus exact F420 chain length, stereochemistry, charge and redox state, and reconcile the existing identifier/path lifecycle and collisions through an audited route. Do not relabel the currently identified chemical, automatically select a comparison entry, transfer its biological evidence, or move the wrong ID into chemical_participants. Remove the copied broad category token from alternate-label output while preserving its provenance. The original upstream table must be inspected through an authorized source route before claiming it is fixed.
+Audit and correct the maintained alignment input or registered override and build_aligned identity checks before regeneration. Adjudicate the intended chemical scope, including generic versus exact F420 chain length, stereochemistry, charge and redox state, and reconcile the existing identifier/path lifecycle and collisions through an audited route. Do not relabel the currently identified chemical, automatically select a comparison entry, transfer its biological evidence, or move the wrong ID into chemical_participants. The original upstream table must be inspected through an authorized source route before claiming it is fixed.
 
 - Positive chemical identity agrees across the regenerated label, identifier, definition and scientific aliases. The selected scope is explicitly adjudicated; a participant rewrite cannot hide the wrong identity.
-- A focused alignment fixture rejects incompatible identifiers/names and grouping tokens. Existing targets are explicitly selected and reconciled; main selects missing IDs before --force, so force alone is not an existing-record repair. No implicit identity reassignment or protein/status promotion occurs.
+- A focused alignment fixture rejects incompatible identifiers/names. Existing targets are explicitly selected and reconciled; main selects missing IDs before --force, so force alone is not an existing-record repair. No implicit identity reassignment or protein/status promotion occurs.
 - For maintained writer changes run just audit-writers, just lint and just test with focused coverage. Run just validate data/traits/function/cofactor_requirement/chebi/f420-chebi28343.yaml, just validate-all data/traits/function/cofactor_requirement/chebi/f420-chebi28343.yaml and just audit-graphs data/traits/function/cofactor_requirement/chebi/f420-chebi28343.yaml. Run full just validate-all before merging record changes; capture changed inputs and save a fresh validated review rather than overwriting this observation.
 
 ### A2
@@ -129,6 +135,12 @@ After the identity collision is resolved and the intended chemical scope is expl
 - The chemical association no longer asserts equality to the protein requirement. Exact identity and candidate provenance remain auditable; any participant has a curator-adjudicated activity-relative role or uncertainty remains explicit.
 - Use an audited route selecting the existing target and a focused source-transform fixture. The alignment main missing-only selection is not bypassed by --force alone. No native status, protein example or obligatory physiological requirement is promoted.
 - For maintained writer changes run just audit-writers, just lint and just test with focused coverage. Run just validate data/traits/function/cofactor_requirement/chebi/f420-chebi28343.yaml, just validate-all data/traits/function/cofactor_requirement/chebi/f420-chebi28343.yaml and just audit-graphs data/traits/function/cofactor_requirement/chebi/f420-chebi28343.yaml. Run full just validate-all before merging record changes; capture changed inputs and save a fresh validated review rather than overwriting this observation.
+
+### A3
+
+Update build_aligned to preserve the source category "other" as alignment provenance and omit it from the emitted synonyms.
+
+- A focused alignment fixture verifies that the regenerated requirement omits "other" from synonyms and retains the category in its alignment provenance.
 
 ## Category Boundaries
 
@@ -195,6 +207,7 @@ summary: The F420-labelled requirement points to a macrolide glycoside, a confir
   identity blocker. A separate confirmed major chemical-to-protein-trait equivalence
   defect requires identity repair first. Exact F420 comparison chemistry and biosynthetic
   context do not automatically choose the intended chain length, charge or redox state.
+  The alignment category "other" appears as a synonym, a minor nomenclature defect.
 source:
   git_revision: 6cbcac34bb17f44ea7516dd3308d890367014e2b
   state: working_tree
@@ -832,6 +845,34 @@ findings:
     role: Imported ChEBI chemical-name/definition and formatting dependency
   rule_id: ProteinTraitRecord field checklist
   native_severity: major
+- issue_key: chebi.cofactor-requirement.CHEBI-28343.category-token-synonym
+  category: nomenclature
+  severity: minor
+  title: Alignment category "other" is emitted as a trait synonym
+  description: The alignment crosswalk records "other" as a grouping category. The
+    emitter copies it into synonyms with RELATED_SYNONYM scope, where it reads as
+    an alternate name for the requirement.
+  evidence_ids:
+  - record
+  - schema
+  - owner
+  - alignment-crosswalk
+  certainty: confirmed
+  field_paths:
+  - synonyms
+  normalization_reason: The category label belongs to the alignment provenance. Its
+    use as a synonym is a bounded naming defect independent of the chemical identity
+    and equivalence findings.
+  finding_id: F3
+  status: open
+  target_ids:
+  - proteintraitsmech:COFACTOR_REQ_CHEBI_28343
+  owner_paths:
+  - path: scripts/seed_cofactor_alignment.py
+    repository: CultureBotAI/proteintraitsmech
+    role: Maintained alignment table reader and build_aligned requirement-class emitter
+  rule_id: ProteinTraitRecord field checklist
+  native_severity: minor
 actions:
 - action_id: A1
   description: Audit and correct the maintained alignment input or registered override
@@ -840,10 +881,8 @@ actions:
     charge and redox state, and reconcile the existing identifier/path lifecycle and
     collisions through an audited route. Do not relabel the currently identified chemical,
     automatically select a comparison entry, transfer its biological evidence, or
-    move the wrong ID into chemical_participants. Remove the copied broad category
-    token from alternate-label output while preserving its provenance. The original
-    upstream table must be inspected through an authorized source route before claiming
-    it is fixed.
+    move the wrong ID into chemical_participants. The original upstream table must
+    be inspected through an authorized source route before claiming it is fixed.
   finding_ids:
   - F1
   target_ids:
@@ -859,10 +898,10 @@ actions:
   - Positive chemical identity agrees across the regenerated label, identifier, definition
     and scientific aliases. The selected scope is explicitly adjudicated; a participant
     rewrite cannot hide the wrong identity.
-  - A focused alignment fixture rejects incompatible identifiers/names and grouping
-    tokens. Existing targets are explicitly selected and reconciled; main selects
-    missing IDs before --force, so force alone is not an existing-record repair. No
-    implicit identity reassignment or protein/status promotion occurs.
+  - A focused alignment fixture rejects incompatible identifiers/names. Existing targets
+    are explicitly selected and reconciled; main selects missing IDs before --force,
+    so force alone is not an existing-record repair. No implicit identity reassignment
+    or protein/status promotion occurs.
   - For maintained writer changes run just audit-writers, just lint and just test
     with focused coverage. Run just validate data/traits/function/cofactor_requirement/chebi/f420-chebi28343.yaml,
     just validate-all data/traits/function/cofactor_requirement/chebi/f420-chebi28343.yaml
@@ -905,6 +944,20 @@ actions:
     and just audit-graphs data/traits/function/cofactor_requirement/chebi/f420-chebi28343.yaml.
     Run full just validate-all before merging record changes; capture changed inputs
     and save a fresh validated review rather than overwriting this observation.
+- action_id: A3
+  description: Update build_aligned to preserve the source category "other" as alignment
+    provenance and omit it from the emitted synonyms.
+  finding_ids:
+  - F3
+  target_ids:
+  - proteintraitsmech:COFACTOR_REQ_CHEBI_28343
+  owner_paths:
+  - path: scripts/seed_cofactor_alignment.py
+    repository: CultureBotAI/proteintraitsmech
+    role: Maintained alignment table reader and build_aligned requirement-class emitter
+  acceptance_checks:
+  - A focused alignment fixture verifies that the regenerated requirement omits "other"
+    from synonyms and retains the category in its alignment provenance.
 limitations:
 - The reviewed record does not identify the exact ChEBI source release used for the
   seed. Current official responses are comparison snapshots, not proof of the original
