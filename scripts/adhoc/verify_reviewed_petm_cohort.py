@@ -11,19 +11,16 @@ import json
 from pathlib import Path
 import subprocess
 
-import pyarrow.compute as pc
-
-from replay_interpro110_algal_pfam import (
-    FOOTER_SHA256, HASHES, MANIFEST_SHA256, PILOTS, SHARD, archived_group,
-    check, digest, pinned_bytes, reviewed_sequences,
-)
-from run_enolase_specificity_panel import profile_header, search_args, validate_search_output
+from verify_plant_carbon_evidence import HASHES, check, digest
 
 MODEL = {"accession": "PF08041.17", "threshold": "GA"}
 MODEL_SHA256 = "451efc6cb010543b2ea6bcef5a14dedbe1dfb2491a1ad810e0532f9af62218d1"
 
 
 def source_targets(source, fasta, mode):
+    import pyarrow.compute as pc
+    from replay_interpro110_algal_pfam import archived_group, reviewed_sequences
+
     group, first, end = archived_group(source, "petm")
     rows = group.filter(pc.equal(group["match_accession"], "PF08041")).to_pylist()
     by_accession = defaultdict(list)
@@ -90,6 +87,9 @@ def compare(targets, hits):
 
 
 def run(args):
+    from replay_interpro110_algal_pfam import FOOTER_SHA256, MANIFEST_SHA256, PILOTS, SHARD, pinned_bytes
+    from run_enolase_specificity_panel import profile_header, search_args, validate_search_output
+
     profile = pinned_bytes(args.hmm, MODEL_SHA256)
     targets, fasta_bytes, span = source_targets(args.source, args.fasta, args.mode)
     executable = args.hmmsearch.resolve(strict=True)

@@ -4,9 +4,6 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 
-import pytest
-
-pytest.importorskip("pyarrow", reason="the PetM research replayer reads frozen Parquet")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "adhoc"))
 from verify_reviewed_petm_cohort import compare  # noqa: E402
 
