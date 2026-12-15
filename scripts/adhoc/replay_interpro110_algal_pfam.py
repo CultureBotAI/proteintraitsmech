@@ -63,8 +63,8 @@ def matching_groups(parquet, signature):
     return matches
 
 
-def observations(source, pilot, fasta):
-    signature, accessions, group_no, group_sha256 = PILOTS[pilot]
+def archived_group(source, pilot):
+    signature, _, group_no, group_sha256 = PILOTS[pilot]
     manifest = pq.read_table(io.BytesIO(pinned_bytes(source / MANIFEST, MANIFEST_SHA256)))
     shards = [
         item for item in manifest.to_pylist()
@@ -95,6 +95,12 @@ def observations(source, pilot, fasta):
         view.write(data)
         view.flush()
         group_rows = parquet.read_row_group(group_no)
+    return group_rows, first, last
+
+
+def observations(source, pilot, fasta):
+    signature, accessions, group_no, group_sha256 = PILOTS[pilot]
+    group_rows, first, last = archived_group(source, pilot)
     selected = group_rows.filter(
         pc.and_(pc.equal(group_rows["match_accession"], signature),
                 pc.is_in(group_rows["protein_accession"], value_set=pa.array(sorted(accessions))))
