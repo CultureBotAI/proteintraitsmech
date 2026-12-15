@@ -8,12 +8,20 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "adhoc"))
+from check_calvin_rhea_reference_merge import checked_registry  # noqa: E402
 import select_calvin_rhea_candidates as pilot  # noqa: E402
 
 
 def test_arbitrary_frozen_receipt_is_rejected():
     with pytest.raises(ValueError, match="unexpected frozen"):
         pilot.select(b'{"rows":[]}')
+
+
+@pytest.mark.parametrize(("selected", "registry"), [([], []), (["A"], ["A", "A"]),
+                                                   (["A", "A"], ["A"]), (["A"], ["B"])])
+def test_registry_preflight_requires_one_nonempty_row_per_protein(selected, registry):
+    with pytest.raises(ValueError, match="one nonempty"):
+        checked_registry([{"protein_id": x} for x in selected], [{"protein_id": x} for x in registry])
 
 
 @pytest.fixture

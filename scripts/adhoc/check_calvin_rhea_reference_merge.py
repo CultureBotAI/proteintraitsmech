@@ -63,6 +63,14 @@ def compatibility(selected, reference):
             "occurrence_dependencies": dependencies}
 
 
+def checked_registry(rows, references):
+    proteins = [r["protein_id"] for r in rows]
+    registry = {r["protein_id"]: r for r in references}
+    check(bool(proteins) and len(proteins) == len(set(proteins)) and len(references) == len(registry)
+          and set(proteins) == set(registry), "expected one nonempty resolution and reference per protein")
+    return registry
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("resolved", type=Path)
@@ -70,9 +78,8 @@ def main():
     args = ap.parse_args()
     check(git("cat-file", "blob", f"{MAIN}:scripts/ground_uniprot_examples.py") ==
           (ROOT / "scripts/ground_uniprot_examples.py").read_bytes(), "native merge implementation differs")
-    refs = {r["protein_id"]: r for r in json_lines(args.registry.read_bytes())}
     rows = json_lines(args.resolved.read_bytes())
-    check(len(rows) == len(refs) and set(refs) == {r["protein_id"] for r in rows}, "registry coverage differs")
+    refs = checked_registry(rows, json_lines(args.registry.read_bytes()))
     print(json.dumps({"registry_revision": MAIN, "rows": [compatibility(r, refs[r["protein_id"]]) for r in rows]},
                      sort_keys=True, indent=2))
 
