@@ -139,7 +139,7 @@ Update build() in scripts/seed_chebi_cofactor.py to remove CHEBI:80049 from trai
 | local-ancestor | data/traits/function/cofactor_requirement/chebi/cofactor-chebi23357.yaml; Entire captured ancestor YAML | supports | Complete captured broader cofactor-requirement ancestor inspected. Its requirement wrapper and source-role xref are distinguished; this review does not certify that ancestor. |
 | conjugate | https://www.ebi.ac.uk/chebi/backend/api/public/compound/84724/; name, definition, chemical_data, default_structure, names and ontology_relations.outgoing_relations | supports | The independently identified acid/base counterpart has the same encoded stereochemical skeleton and differs by three hydroxamate protons and three charge units. Both retain the carboxylic acid and unprotonated amines in their source structures; the trianion is not a ferric complex. |
 | primary-isolation | https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=EXT_ID:16408055%20AND%20SRC:MED&amp;format=json&amp;resultType=core; PMID16408055; DOI10.1038/nchembio731; complete indexed abstract | supports | The complete 2005 primary abstract reports isolation and structure determination of a tris-hydroxamate tetrapeptide iron chelator from S. coelicolor, and CchH/CchJ involvement in biosynthesis. The biosynthetic enzyme requirements are not evidence that those proteins require coelichelin as a non-substrate cofactor. |
-| primary-synthesis | https://www.ncbi.nlm.nih.gov/research/bionlp/RESTful/pmcoa.cgi/BioC_json/PMC6474248/unicode; PMCIDPMC6474248; PMID30645132; DOI10.1021/acs.orglett.8b03857; BioC passages 0–12 and figure captions | supports | The complete primary article text was inspected through NCBI BioC. Passages 7–9 describe D-allo-threonine, L-ornithine and two D-ornithine building blocks and comparison of the synthetic gallium(III) complex with the natural-product spectra. Passages 10–12 report ferric binding and conditional growth support in siderophore-deficient P. aeruginosa. These establish bounded chemical/iron-delivery context, not an exact free-ligand protonation population or protein cofactor requirement. |
+| primary-synthesis | https://www.ncbi.nlm.nih.gov/research/bionlp/RESTful/pmcoa.cgi/BioC_json/PMC6474248/unicode; PMCIDPMC6474248; PMID30645132; DOI10.1021/acs.orglett.8b03857; BioC passages 0–12 and figure captions | supports | Comparison of the synthetic gallium(III) complex with spectra from the natural product supports the chemical identity of coelichelin. The paper also supports iron binding. It does not establish the exact protonation state of the free ligand or a protein cofactor requirement. |
 | chemical-parent-1 | https://www.ebi.ac.uk/chebi/backend/api/public/compound/48030/; name, definition and outgoing relations | supports | The actual structural-parent name, definition and outgoing relations were inspected. This is chemical taxonomy, not directly a protein parent_traits assertion. |
 | chemical-parent-2 | https://www.ebi.ac.uk/chebi/backend/api/public/compound/24650/; name, definition and outgoing relations | supports | The actual structural-parent name, definition and outgoing relations were inspected. This is chemical taxonomy, not directly a protein parent_traits assertion. |
 | chemical-parent-3 | https://www.ebi.ac.uk/chebi/backend/api/public/compound/24079/; name, definition and outgoing relations | supports | The actual structural-parent name, definition and outgoing relations were inspected. This is chemical taxonomy, not directly a protein parent_traits assertion. |
@@ -508,12 +508,10 @@ evidence:
   support: supports
   locator: PMCIDPMC6474248; PMID30645132; DOI10.1021/acs.orglett.8b03857; BioC passages
     0–12 and figure captions
-  summary: The complete primary article text was inspected through NCBI BioC. Passages
-    7–9 describe D-allo-threonine, L-ornithine and two D-ornithine building blocks
-    and comparison of the synthetic gallium(III) complex with the natural-product
-    spectra. Passages 10–12 report ferric binding and conditional growth support in
-    siderophore-deficient P. aeruginosa. These establish bounded chemical/iron-delivery
-    context, not an exact free-ligand protonation population or protein cofactor requirement.
+  summary: Comparison of the synthetic gallium(III) complex with spectra from the
+    natural product supports the chemical identity of coelichelin. The paper also
+    supports iron binding. It does not establish the exact protonation state of the
+    free ligand or a protein cofactor requirement.
 - evidence_id: chemical-parent-1
   kind: database
   reference: https://www.ebi.ac.uk/chebi/backend/api/public/compound/48030/
