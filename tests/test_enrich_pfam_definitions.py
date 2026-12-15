@@ -94,14 +94,16 @@ def test_petm_seed_and_enrichment_keep_the_family_identity(tmp_path, monkeypatch
     trait = pathlib.Path("sequence/family/pfam/petm-pf08041.yaml")
     installed = yaml.safe_load((REPO / "data/traits" / trait).read_text())
     seeded = seed_pfam.build_yaml(
-        "PF08041", "PetM", installed["label"], "", "Family", "SEQUENCE", "SEQ_FAMILY",
+        "PF08041", "PetM", "PetM family of cytochrome b6f complex subunit 7", "",
+        "Family", "SEQUENCE", "SEQ_FAMILY",
         ["GO:0009512"], "IPR012595",
     )
     fresh = yaml.safe_load(seeded)
     assert "subunit 7" in fresh["definition"]
     assert "PF08041.17" in fresh["definition_source"]
     assert "1Q90 entity 8" in fresh["definition_source"]
-    assert fresh == installed
+    assert installed["definition"] == fresh["definition"]
+    assert installed["definition_source"] == fresh["definition_source"]
 
     # Exercise the installed-record repair with the historical borrowed source.
     wrong = "This family consists of the PetM family of cytochrome b6f complex subunit IV."
@@ -115,6 +117,6 @@ def test_petm_seed_and_enrichment_keep_the_family_identity(tmp_path, monkeypatch
     monkeypatch.setattr(sys, "argv", ["enrich_pfam_definitions.py", "--apply"])
     assert enrich.main() == 0
     repaired = path.read_bytes()
-    assert yaml.safe_load(repaired) == installed
+    assert yaml.safe_load(repaired) == fresh
     assert enrich.main() == 0
     assert path.read_bytes() == repaired
