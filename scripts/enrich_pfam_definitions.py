@@ -32,6 +32,8 @@ MISSING = REPO_ROOT / "data" / "raw" / "interpro" / "missing_abstracts.json"
 ID_RE = re.compile(r"^identifier:\s*(Pfam:PF\d+)", re.M)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from record_io import is_curated, write_validated_record  # noqa: E402
+from seed_pfam import DEFINITION_CORRECTIONS  # noqa: E402
+from yaml_emit import yaml_escape  # noqa: E402
 from interpro_text import (  # noqa: E402
     clean_abstract_element, clean_api_description, load_member_integration)
 
@@ -334,7 +336,8 @@ def main() -> int:
     updated = relabelled = curated = reverted = stranded = 0
     for path, pf in records:
         ipr = pf2ipr.get(pf, "")
-        ab = abstracts.get(ipr)
+        correction = DEFINITION_CORRECTIONS.get(pf)
+        ab = correction[0] if correction else abstracts.get(ipr)
         text = path.read_text(encoding="utf-8", errors="replace")
         if not ab:
             # #344: `continue` here was right while the mapping could only be right or
@@ -375,7 +378,10 @@ def main() -> int:
         if not should_enrich(text):
             curated += 1
             continue
-        new = enrich_record(text, ipr, pf, ab, ipr in from_api)
+        if correction:
+            new = set_definition(text, ab, yaml_escape(correction[1]))
+        else:
+            new = enrich_record(text, ipr, pf, ab, ipr in from_api)
         if new != text:
             # A record whose definition was already ours and only the SOURCE
             # moves is the #173 backfill; one whose text changes too is the
@@ -390,7 +396,7 @@ def main() -> int:
                 break
 
     verb = "updated" if args.apply else "would update"
-    print(f"{verb} {updated:,} Pfam definitions from InterPro abstracts"
+    print(f"{verb} {updated:,} Pfam definitions"
           + ("" if args.apply else "  (dry-run; pass --apply)"))
     if relabelled:
         print(f"  {'relabelled' if args.apply else 'would relabel'} "
