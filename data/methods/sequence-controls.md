@@ -313,7 +313,7 @@ done
 
 ## Persist Pfam ISA occurrences
 
-`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. It accepts the exact Pfam 38.2 archive members PF00113.29, PF01559.22, PF03952.22, PF05295.17, PF05969.17, PF06514.18, PF06596.17, PF07465.19 and PF10285.15. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
+`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. It accepts the exact Pfam 38.2 archive members PF00113.29, PF01559.22, PF03952.22, PF05295.17, PF05969.17, PF06514.18, PF06596.17, PF07465.19, PF08041.17 and PF10285.15. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
 
 To replay the first control, use the pinned ENO1 registry projection from the SFLD instructions above and a verified Pfam 38.2 archive. In Bash:
 
@@ -384,7 +384,9 @@ Use one Pfam 38.2 archive and the reviewed Swiss-Prot 2026_03 collection for the
 | PF05969.17 PSII_Ycf12 | P31560, *Marchantia polymorpha* | 1–33 | 61.1 |
 | PF06514.18 PsbU | C0HJG3, *Pyropia yezoensis* | 74–151 | 87.5 |
 
-First run the single PsaM profile with `--protein-id UniProtKB:P31590` and complete the normal scanner `--apply` and `--verify` steps. Compare the published generation with `uv run python scripts/adhoc/verify_photosystem_isa_panel.py canary RESULT`. Then supply all three `--model` arguments to one scan of the complete reviewed cohort. After scanner replay, use the same comparison script with `full RESULT`. Each optional `--prior FILE` supplies a previous occurrence JSONL for cumulative coverage counts.
+First run the single PsaM profile with `--protein-id UniProtKB:P31590` and complete the normal scanner `--apply` and `--verify` steps. Compare the published generation with `uv run python scripts/adhoc/verify_photosystem_isa_panel.py canary RESULT`.
+
+For the full panel, omit `--protein-id` and supply all three `--model` arguments in one scan of the complete reviewed cohort. Include `--collection-manifest FILE --collection-manifest-sha256 HEX` when planning, applying and verifying the scan. Use the frozen Swiss-Prot 2026_03 selector manifest and its expected SHA-256. The full comparison requires this binding even when the target count matches. After scanner replay, run `uv run python scripts/adhoc/verify_photosystem_isa_panel.py full RESULT`. Each optional `--prior FILE` supplies a previous occurrence JSONL for cumulative coverage counts.
 
 ### PetM family
 

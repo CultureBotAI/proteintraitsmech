@@ -68,16 +68,23 @@ def test_full_panel_rejects_another_scan_input_with_copied_collection(full_plan,
 def canary(tmp_path):
     with panel.CONTROL_TABLE.open() as stream:
         control = next(r for r in csv.DictReader(stream, delimiter="\t") if r["model_accession"] == "PF07465.19")
+    return write_canary(tmp_path, control)
+
+
+def write_canary(tmp_path, control):
     protein = control["protein_id"]
     model = control["model_accession"]
     occurrence = make_occurrence(**(FIELDS | {
-        "trait_id": "Pfam:PF07465", "model_accession": model, "protein_id": protein,
+        "trait_id": "Pfam:" + model.split(".")[0], "model_accession": model, "protein_id": protein,
         "sequence_version": int(control["sequence_version"]), "sequence_length": int(control["sequence_length"]),
         "sequence_sha256": control["sequence_sha256"], "start": int(control["alignment_from"]),
         "end": int(control["alignment_to"]),
     }))
     target = {**control, "reviewed": True}
-    plan = {"targets": [target], "release": "2026_03", "models": [{"model_accession": model}]}
+    mapping = {k: occurrence[k] for k in ("model_accession", "model_sha256", "mapping_sha256")}
+    if model == "PF08041.17":
+        mapping["trait_sha256"] = panel.PETM_TRAIT_SHA256
+    plan = {"targets": [target], "release": "2026_03", "models": [mapping]}
     manifest = {"run_id": "synthetic-canary", "partitions": {model: {"occurrences": 1}}, "totals": {"occurrences": 1}}
     (tmp_path / "plan.json").write_text(json.dumps(plan))
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
@@ -88,6 +95,43 @@ def canary(tmp_path):
     for name, row in [(f"{model}/occurrences", occurrence), (f"{model}/evidence", evidence), ("index", index)]:
         (tmp_path / f"{name}.jsonl.gz").write_bytes(gzip.compress((json.dumps(row) + "\n").encode()))
     return tmp_path
+
+
+@pytest.mark.parametrize(("artifact", "field", "replacement", "error"), [
+    ("index", "line", 2, "occurrence/evidence/index mismatch"),
+    ("evidence", "occurrence_id", "ptm-isa:" + "0" * 64, "occurrence/evidence/index mismatch"),
+    ("evidence", "sequence_ga", 99.0, "independent sequence or HMMER control"),
+    ("evidence", "domain_ga", 99.0, "independent sequence or HMMER control"),
+    ("native", "domain_score_bits", "42.4", "independent sequence or HMMER control"),
+    ("native", "envelope_from", "3", "independent sequence or HMMER control"),
+])
+def test_canary_rejects_corrupt_index_or_evidence(canary, artifact, field, replacement, error):
+    path = canary / ("index.jsonl.gz" if artifact == "index" else "PF07465.19/evidence.jsonl.gz")
+    row, = panel.read_rows(path)
+    target = row["native"] if artifact == "native" else row
+    assert target[field] != replacement
+    target[field] = replacement
+    path.write_bytes(gzip.compress((json.dumps(row) + "\n").encode()))
+    with pytest.raises(ValueError, match=error):
+        panel.verify(canary, "canary", [])
+
+
+def test_petm_canary_compares_only_its_control_against_multi_target_reference(tmp_path, monkeypatch):
+    with panel.PETM_TABLE.open() as stream:
+        control, = csv.DictReader(stream, delimiter="\t")
+    result = write_canary(tmp_path, control)
+    reference = tmp_path / "comparison.json"
+    # Put a second, synthetic protein first so selecting the first target cannot pass.
+    reference.write_text(json.dumps({"targets": {
+        "P00001": {"provider_locations": [{"start": 2, "end": 9}]},
+        "Q42496": {"sequence_version": 1, "sequence_length": 99, "sequence_sha256": control["sequence_sha256"],
+                   "provider_locations": [{"start": 64, "end": 91}]},
+    }}))
+    monkeypatch.setattr(panel, "PETM_REFERENCE_SHA256", hashlib.sha256(reference.read_bytes()).hexdigest())
+    summary = panel.verify(result, "canary", [], petm_reference=reference)
+    assert summary["petm_comparison"] == {
+        "source_intervals": 1, "exact_intervals": 1, "missing_intervals": [], "additional_intervals": [],
+    }
 
 
 def test_canary_accepts_unbound_singleton_and_counts_plain_and_native_priors_once(canary):

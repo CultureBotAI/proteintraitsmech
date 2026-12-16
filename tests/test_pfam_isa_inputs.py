@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -16,6 +17,14 @@ import pfam_isa_inputs as inputs  # noqa: E402
 
 REVISION = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip()
 CONTROL = json.loads((ROOT / "data/methods/enolase-eno2-reference/protein_registry.jsonl").read_bytes())
+
+
+def test_documented_archive_members_match_scanner_allowlist():
+    guide = (ROOT / "data/methods/sequence-controls.md").read_text(encoding="utf-8")
+    section = guide.split("## Persist Pfam ISA occurrences\n", 1)[1].lstrip()
+    paragraph = section.split("\n\n", 1)[0]
+    members = re.findall(r"\bPF\d{5}\.\d+\b", paragraph)
+    assert sorted(members) == sorted(inputs.PILOT_MODELS)
 
 
 def registry(tmp_path, rows):
