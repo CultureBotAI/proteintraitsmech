@@ -13,7 +13,14 @@ function configureFixture() {
       {predicate: "is_a", target: "B", label: "Blue"},
       {predicate: "related_to", target: "ext:unknown"}
     ]},
-    B: {id: "B", label: "Blue", relations: [{predicate: "is_a", target: "A", label: "Amber"}]},
+    B: {id: "B", label: "Blue", relations: [
+      {predicate: "is_a", target: "A", label: "Amber", url: "https://example.org/amber", targetLocal: true},
+      {predicate: "references", target: "ext:sourced", label: "External label",
+        url: "https://example.org/source", targetLocal: false},
+      {predicate: "references", target: "ext:unresolved", targetLocal: false},
+      {predicate: "references", target: "ext:unsupported", label: "Archive entry",
+        url: "ftp://example.org/archive", targetLocal: false}
+    ]},
     C: {id: "C", label: "Clear", relations: []}
   };
   let fail = true;
@@ -44,14 +51,19 @@ async function run() {
   }
   const browser = await chromium.launch({executablePath: chromium.executablePath()});
   try {
-    const insecure = await browser.newPage();
-    await insecure.addInitScript(configureFixture);
-    await insecure.route("http://tree.test/**", route => {
+    function serveLocalPage(route) {
       const asset = new URL(route.request().url()).pathname.slice(1);
-      if (asset === "trait-tree-adapter.js") return route.fulfill({contentType: "text/javascript", body: ""});
+      if (asset === "data/facets.json") return route.fulfill({json: {shards: []}});
       if (!["trait-tree.html", "theme-toggle.js", "mech-tree.css", "mech-tree.js", "trait-tree-adapter.js"].includes(asset))
         return route.abort();
       return route.fulfill({path: path.join(__dirname, "../docs", asset)});
+    }
+    const insecure = await browser.newPage();
+    await insecure.addInitScript(configureFixture);
+    await insecure.route("http://tree.test/**", route => {
+      if (new URL(route.request().url()).pathname === "/trait-tree-adapter.js")
+        return route.fulfill({contentType: "text/javascript", body: ""});
+      return serveLocalPage(route);
     });
     await insecure.goto("http://tree.test/trait-tree.html");
     await insecure.getByRole("link", {name: "Tone 8 1"}).click();
@@ -61,11 +73,16 @@ async function run() {
       "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + new URL(insecure.url()).hash);
     await insecure.getByRole("link", {name: "Return to the local tree"}).click();
     await insecure.getByRole("link", {name: "Clear C"}).waitFor();
-    const original = "#group=STRUCTURE&category=STRUCT_METAL_SITE&record=example";
-    await insecure.goto("http://tree.test/trait-tree.html" + original);
-    assert.equal(await insecure.getByRole("link", {name: "Open this selection on GitHub Pages"}).getAttribute("href"),
-      "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + original);
     await insecure.close();
+    const cold = await browser.newPage();
+    await cold.route("http://tree.test/**", serveLocalPage);
+    const original = "#group=STRUCTURE&category=STRUCT_METAL_SITE&record=example";
+    await cold.goto("http://tree.test/trait-tree.html" + original);
+    assert.equal(await cold.getByRole("link", {name: "Open this selection on GitHub Pages"}).getAttribute("href"),
+      "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + original);
+    await cold.getByRole("link", {name: "Return to the local tree"}).click();
+    await cold.getByRole("navigation", {name: "Category tree"}).getByRole("link", {name: "ProteinTraitsMech"}).waitFor();
+    await cold.close();
     for (const width of [1280, 390]) {
       const page = await browser.newPage({viewport: {width, height: 840}});
       await page.addInitScript(configureFixture);
@@ -111,6 +128,16 @@ async function run() {
       assert.equal(await status.textContent(), "Optics · Page 2 of 2");
       await pane.getByRole("link", {name: "Blue B"}).click();
       await pane.getByRole("heading", {name: "Blue", exact: true}).waitFor();
+      const external = pane.getByRole("link", {name: "External label ext:sourced"});
+      assert.equal(await external.getAttribute("href"), "https://example.org/source");
+      assert.equal(await external.getAttribute("data-mt-route"), null);
+      assert.equal(await pane.getByRole("link", {name: "Source", exact: true}).getAttribute("href"),
+        "https://example.org/amber");
+      assert.equal(await pane.getByRole("link", {name: "ext:unresolved"}).count(), 0);
+      await pane.getByText("ext:unresolved", {exact: true}).waitFor();
+      const archive = pane.locator(".mt-edge").filter({hasText: "Archive entry"});
+      await archive.getByText("ext:unsupported", {exact: true}).waitFor();
+      assert.equal(await archive.getByRole("link").count(), 0);
       const deepLink = page.url();
       await pane.getByRole("link", {name: "Amber A"}).click();
       await pane.getByRole("link", {name: "Blue B"}).click();
@@ -119,8 +146,8 @@ async function run() {
       await pane.getByRole("link", {name: "ext:unknown"}).click();
       await pane.getByText("This identifier has no local record.").waitFor();
       const backBox = await pane.getByRole("button", {name: "Back"}).boundingBox();
-      const overviewBox = await pane.getByRole("link", {name: "Category overview"}).boundingBox();
-      assert.ok(overviewBox.x > backBox.x + backBox.width || overviewBox.y > backBox.y + backBox.height);
+      const categoryBox = await pane.getByRole("link", {name: "Return to category"}).boundingBox();
+      assert.ok(categoryBox.x > backBox.x + backBox.width || categoryBox.y > backBox.y + backBox.height);
       await page.goBack();
       await pane.getByRole("heading", {name: "Amber", exact: true}).waitFor();
       assert.equal(await pane.locator("code").allTextContents().then(values => values.join(",")), "is_a,related_to");
@@ -133,6 +160,13 @@ async function run() {
       await page.goto("https://tree.test/trait-tree.html?fresh=1#record=unknown");
       await pane.getByRole("link", {name: "Category overview"}).waitFor();
       assert.equal(await pane.getByRole("button", {name: "Back"}).count(), 0);
+      await page.goto("https://tree.test/trait-tree.html?cold=1#group=colour&category=optics&page=2&record=unknown");
+      const returnToCategory = pane.getByRole("link", {name: "Return to category"});
+      assert.equal(await returnToCategory.getAttribute("href"), "#group=colour&category=optics&page=2");
+      assert.equal(await pane.getByRole("button", {name: "Back"}).count(), 0);
+      await returnToCategory.click();
+      await pane.getByRole("button", {name: "Retry"}).click();
+      await pane.getByRole("heading", {name: "Optics · Page 2 of 2"}).waitFor();
       const note = "This tree shows classification. See the full record for links.";
       await page.goto("https://tree.test/trait-tree.html?note=" + encodeURIComponent(note) + "#record=C");
       await pane.getByText(note).waitFor();
