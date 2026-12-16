@@ -382,6 +382,7 @@ def test_reviewed_cohort_readonly(name, pin, scope, count, fragments, complete):
     ("PF06514.18", "PsbU", 93, 24.5, "psbu-pf06514"),
     ("PF06596.17", "PsbX", 39, 25.0, "psbx-pf06596"),
     ("PF07465.19", "PsaM", 29, 21.1, "psam-pf07465"),
+    ("PF08041.17", "PetM", 30, 25.1, "petm-pf08041"),
 ])
 def test_family_mapping_requires_the_pinned_category_path_and_model_name(tmp_path, monkeypatch, acc, name, length, ga, slug):
     raw = f"HMMER3/f [test]\nNAME  {name}\nACC   {acc}\nLENG  {length}\nALPH  amino\nGA    {ga} {ga};\n//\n".encode()
@@ -389,6 +390,12 @@ def test_family_mapping_requires_the_pinned_category_path_and_model_name(tmp_pat
     model.write_bytes(raw)
     assert inputs.PILOT_MODELS[acc][0] == slug
     monkeypatch.setitem(inputs.PILOT_MODELS, acc, (slug, hashlib.sha256(raw).hexdigest()))
+    if acc == "PF08041.17":
+        # Exercise the real family path, category and synonym even before #1780 lands.
+        # The separate two-revision test below exercises the production pin unchanged.
+        path = f"data/traits/sequence/family/pfam/{slug}.yaml"
+        current = inputs._git_blob(ROOT, REVISION, path)
+        monkeypatch.setattr(inputs, "PETM_TRAIT_SHA256", hashlib.sha256(current).hexdigest())
     (mapping, _), = inputs.load_models(ROOT, REVISION, [model])
     assert mapping["trait_id"] == "Pfam:" + acc.split(".")[0] and mapping["model_name"] == name
     assert mapping["trait_path"] == f"data/traits/sequence/family/pfam/{slug}.yaml"
@@ -419,16 +426,20 @@ def test_petm_production_pin_and_original_git_objects(tmp_path, monkeypatch):
     slug, _ = inputs.PILOT_MODELS["PF08041.17"]
     monkeypatch.setitem(inputs.PILOT_MODELS, "PF08041.17", (slug, hashlib.sha256(model.read_bytes()).hexdigest()))
     catalogue = inputs._git_blob(ROOT, REVISION, inputs.CATALOGUE)
-    for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-                     "GIT_OBJECT_DIRECTORY", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE"):
-        monkeypatch.delenv(variable, raising=False)
+    # Neither a parent repository's index nor local hooks should affect the fixture.
+    for variable in tuple(os.environ):
+        if variable.startswith("GIT_"):
+            monkeypatch.delenv(variable)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
 
     def git(*args):
-        return subprocess.check_output(["git", "-C", tmp_path, "-c", "user.name=ISA fixture",
-                                        "-c", "user.email=isa-test", "-c", "commit.gpgSign=false",
-                                        *args])
+        return subprocess.check_output([
+            "git", "-C", tmp_path, "-c", f"core.hooksPath={os.devnull}",
+            "-c", "user.name=ISA fixture", "-c", "user.email=isa-test", *args,
+        ])
 
-    git("init", "-q", "--object-format=sha1", "-b", "petm-fixture")
+    git("init", "-q", "--template=", "--object-format=sha1", "-b", "petm-fixture")
     method = tmp_path / inputs.CATALOGUE
     method.parent.mkdir(parents=True)
     method.write_bytes(catalogue)
