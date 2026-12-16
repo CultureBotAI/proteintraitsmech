@@ -27,20 +27,40 @@
       <p>Explore protein traits by axis and category. Follow declared parent and typed trait links, or open a full record for mappings and causal graphs.</p>
     </div>
     <div id="mech-tree" tabindex="-1"></div>
+    <section id="record-recovery" tabindex="-1" aria-label="Record lookup" hidden>
+      <p>Record lookup requires HTTPS or localhost.</p>
+      <p><a id="published-record">Open this selection on GitHub Pages</a></p>
+      <p><a id="local-category">Return to the local tree</a></p>
+    </section>
     <noscript>Enable JavaScript to explore the tree. <a href="index.html#axes">View the trait axes.</a></noscript>
   </main>
   <script src="mech-tree.js"></script>
   <script src="trait-tree-adapter.js"></script>
   <script>
     const tree = document.getElementById("mech-tree");
-    if (globalThis.crypto?.subtle) {
-      MechTree.mount(tree, ProteinTraitTree);
-    } else {
-      const published = document.createElement("a");
-      published.href = "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + location.hash;
-      published.textContent = "Open this selection on GitHub Pages";
-      tree.append("Record lookup requires a browser with Web Crypto on HTTPS or localhost. ", published, ".");
+    if (!globalThis.crypto?.subtle) {
+      const recovery = document.getElementById("record-recovery");
+      function updateRecordRecovery() {
+        const params = new URLSearchParams(location.hash.slice(1));
+        const needsLookup = Boolean(params.get("record"));
+        recovery.hidden = !needsLookup;
+        tree.hidden = needsLookup;
+        if (needsLookup) {
+          document.getElementById("published-record").href =
+            "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + location.hash;
+          params.delete("record");
+          document.getElementById("local-category").href = "#" + params;
+        }
+      }
+      ProteinTraitTree.record = () => {
+        updateRecordRecovery();
+        recovery.focus();
+        return null;
+      };
+      window.addEventListener("hashchange", updateRecordRecovery);
+      updateRecordRecovery();
     }
+    MechTree.mount(tree, ProteinTraitTree);
   </script>
 </body>
 </html>

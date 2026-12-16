@@ -45,13 +45,23 @@ async function run() {
   const browser = await chromium.launch({executablePath: chromium.executablePath()});
   try {
     const insecure = await browser.newPage();
+    await insecure.addInitScript(configureFixture);
     await insecure.route("http://tree.test/**", route => {
       const asset = new URL(route.request().url()).pathname.slice(1);
+      if (asset === "trait-tree-adapter.js") return route.fulfill({contentType: "text/javascript", body: ""});
       if (!["trait-tree.html", "theme-toggle.js", "mech-tree.css", "mech-tree.js", "trait-tree-adapter.js"].includes(asset))
         return route.abort();
       return route.fulfill({path: path.join(__dirname, "../docs", asset)});
     });
-    const original = "#group=STRUCTURE&category=STRUCT_METAL_SITE";
+    await insecure.goto("http://tree.test/trait-tree.html");
+    await insecure.getByRole("link", {name: "Tone 8 1"}).click();
+    await insecure.getByRole("link", {name: "Clear C"}).click();
+    const published = insecure.getByRole("link", {name: "Open this selection on GitHub Pages"});
+    assert.equal(await published.getAttribute("href"),
+      "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + new URL(insecure.url()).hash);
+    await insecure.getByRole("link", {name: "Return to the local tree"}).click();
+    await insecure.getByRole("link", {name: "Clear C"}).waitFor();
+    const original = "#group=STRUCTURE&category=STRUCT_METAL_SITE&record=example";
     await insecure.goto("http://tree.test/trait-tree.html" + original);
     assert.equal(await insecure.getByRole("link", {name: "Open this selection on GitHub Pages"}).getAttribute("href"),
       "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + original);
