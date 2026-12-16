@@ -47,6 +47,20 @@ def test_full_panel_rejects_unbound_cohort_of_original_size(full_plan):
         panel.check_full_collection(full_plan)
 
 
+def test_full_verifier_requires_manifest_even_with_expected_panel_size(tmp_path, full_plan):
+    with panel.CONTROL_TABLE.open() as stream:
+        accessions = [row["model_accession"] for row in csv.DictReader(stream, delimiter="\t")]
+    del full_plan["collection"]
+    # The collection must be checked before reading individual targets or partitions.
+    full_plan["targets"] = [None] * len(full_plan["targets"])
+    full_plan["models"] = [{"model_accession": acc} for acc in accessions]
+    manifest = {"partitions": {acc: {} for acc in accessions}}
+    (tmp_path / "plan.json").write_text(json.dumps(full_plan))
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="frozen Swiss-Prot 2026_03 collection manifest"):
+        panel.verify(tmp_path, "full", [])
+
+
 @pytest.mark.parametrize(("field", "value"), [
     ("manifest_sha256", "1" * 64), ("source_scope", "control"), ("complete_input", False),
     ("algorithm", "taxon-round-robin-sha256-v1"), ("input_sha256", "2" * 64),
