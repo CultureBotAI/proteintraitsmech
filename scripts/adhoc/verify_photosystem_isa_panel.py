@@ -18,13 +18,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from pfam_isa_inputs import _check_selection  # noqa: E402
+from pfam_isa_inputs import PETM_TRAIT_SHA256, _check_selection  # noqa: E402
 from pfam_isa_occurrence import validate_occurrence  # noqa: E402
 
 CONTROL_TABLE = ROOT / "data/methods/photosystem-isa-controls.tsv"
 PETM_TABLE = ROOT / "data/methods/petm-isa-control.tsv"
 PETM_REFERENCE_SHA256 = "1e38e35b88640a720f815ae2fa571a380e71e23993fb8173bf5126781406b6cd"
-PETM_TRAIT_SHA256 = "eac8a58dbae651c2914874c78349214c22a5a53ec626279e0d460a492160bd00"
 FULL_MANIFEST_SHA256 = "50609835d1e0487cb2e807d173d1b0b82816b33895e1d741fbfec1f9d164d1f5"
 NATIVE_FIELDS = (
     "full_sequence_score_bits", "domain_score_bits", "alignment_from", "alignment_to",

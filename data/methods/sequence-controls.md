@@ -392,6 +392,8 @@ The [PetM control](petm-isa-control.tsv) pins the reviewed *Chlamydomonas reinha
 
 Use the [corrected subunit 7 trait revision](https://github.com/CultureBotAI/proteintraitsmech/commit/1bbeec64caaaaec00079c28fa4f6a15ff1e7321e) for `--revision` and the exact Pfam 38.2 archive member obtained by `scripts/pfam_isa_inputs.py --model PF08041.17`. Its SHA-256 starts with `dedad630`. The independent [provider comparison](https://github.com/CultureBotAI/proteintraitsmech/pull/1782) used an HMMER serialization with different bytes. Run the scanner on `--protein-id UniProtKB:Q42496` first, then on the complete Swiss-Prot 2026_03 cohort with its collection manifest. Run `--verify` for each generation before comparing it.
 
+The scanner checks the corrected PetM record's SHA-256 before planning, applying or verifying. The earlier record had the same accession and synonym but a conflicting subunit definition. A future edit to that record requires review of the pin.
+
 For the frozen M5 comparison, supply the original 42-protein `comparison.json` from the provider replay. Its digest includes the HMMER executable. The comparison checks that specific artifact, uses the upstream locations and reports all additional or missing intervals. Scanner verification itself works independently of this artifact.
 
 ```sh

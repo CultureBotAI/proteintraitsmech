@@ -390,6 +390,15 @@ def test_family_mapping_requires_the_pinned_category_path_and_model_name(tmp_pat
     model.write_bytes(raw)
     assert inputs.PILOT_MODELS[acc][0] == slug
     monkeypatch.setitem(inputs.PILOT_MODELS, acc, (slug, hashlib.sha256(raw).hexdigest()))
+    if acc == "PF08041.17":
+        # The corrected record is on a separate branch. Exercise the byte pin even
+        # when this test is run on a checkout where the correction has since landed.
+        path = f"data/traits/sequence/family/pfam/{slug}.yaml"
+        local_digest = hashlib.sha256(inputs._git_blob(ROOT, REVISION, path)).hexdigest()
+        monkeypatch.setattr(inputs, "PETM_TRAIT_SHA256", "0" * 64)
+        with pytest.raises(ValueError, match="corrected PetM subunit 7"):
+            inputs.load_models(ROOT, REVISION, [model])
+        monkeypatch.setattr(inputs, "PETM_TRAIT_SHA256", local_digest)
     (mapping, _), = inputs.load_models(ROOT, REVISION, [model])
     assert mapping["trait_id"] == "Pfam:" + acc.split(".")[0] and mapping["model_name"] == name
     assert mapping["trait_path"] == f"data/traits/sequence/family/pfam/{slug}.yaml"

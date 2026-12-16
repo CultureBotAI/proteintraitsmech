@@ -51,6 +51,8 @@ PILOT_MODELS = {
     "PF10285.15": ("luciferase-cat-pf10285", "3da53f30d6c6d55b8127ebeba9fcf527b7b5f5556afa06f5bc11f3554b52564e"),
 }
 FAMILY_MODELS = frozenset({"PF01559.22", "PF05969.17", "PF06514.18", "PF06596.17", "PF07465.19", "PF08041.17"})
+# The older PetM record has the same identifier and exact synonym but describes subunit IV (#1810).
+PETM_TRAIT_SHA256 = "eac8a58dbae651c2914874c78349214c22a5a53ec626279e0d460a492160bd00"
 PFAM_URL = "https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/Pfam-A.hmm.gz"
 CATALOGUE = "data/methods/methods.yaml"
 CONTROLS = ("data/methods/enolase-specificity-controls.tsv",
@@ -172,12 +174,15 @@ def load_models(repo: Path, revision: str, model_paths: list[Path]) -> list[tupl
                 or not any(s.get("synonym_type") == "EXACT_SYNONYM" and s.get("synonym_text") == name
                            for s in trait.get("synonyms", []))):
             raise ValueError(f"trait does not map exactly to Pfam model {accession}")
+        trait_sha256 = _sha(trait_bytes)
+        if accession == "PF08041.17" and trait_sha256 != PETM_TRAIT_SHA256:
+            raise ValueError("expected the corrected PetM subunit 7 record from PR #1780")
         mapping = {
             "trait_id": trait_id, "model_accession": accession, "model_name": name,
             "model_length": length, "model_sha256": digest, "sequence_ga": float(ga[0]),
             "domain_ga": float(ga[1]), "pfam_release": "38.2", "source_url": PFAM_URL,
             "archive_sha256": PFAM_SHA256, "license": "CC0-1.0",
-            "trait_path": trait_path, "trait_sha256": _sha(trait_bytes),
+            "trait_path": trait_path, "trait_sha256": trait_sha256,
             "catalogue_path": CATALOGUE, "catalogue_sha256": _sha(catalogue_bytes),
             "method": eligible[0],
         }
