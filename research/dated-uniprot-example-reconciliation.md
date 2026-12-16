@@ -21,3 +21,42 @@ uv run python scripts/adhoc/reconcile_cp12_api_example.py \
 ```
 
 The default run verifies the evidence and reports the current link state. Supply `--emit-receipt` to reproduce the committed JSON. To repeat the installation in an isolated checkout, start at pre-link commit `57c8d9ee5c3` and append `--apply` to the command above. The observed first run returned `linked` with one write. A second invocation with the same inputs returned `already_linked` with zero writes. M5's patch added four fields to the CP12-1 example and preserved all prior bytes in the three-example record.
+
+## Two family observations from one starch synthase entry
+
+M5 retrieved reviewed Arabidopsis starch synthase 3 (F4IAG2) on December 13, 2026. UniProt release 2026_04, entry 87, sequence version 1 contained both PF13692 and PF16760. All 1,042 residues matched the 2026_03 registry. Each original July record contained three API examples. F4IAG2 was the first example on PF13692 and the second on PF16760.
+
+| Trait | Source cross-reference | Dated receipt |
+| --- | --- | --- |
+| PF13692 | Glyco_trans_1_4, MatchStatus `1` | [PF13692 observation](../data/provenance/sequence_observations/510fcd0cffabd43887645857df6627dec2621d4901967e222ea4b036f92698a8.json) |
+| PF16760 | CBM53, MatchStatus `3` | [PF16760 observation](../data/provenance/sequence_observations/9caafb7bf215b2f70930c59449c31703cbe137d0eb1c2b550d9fc5fef01b0d83.json) |
+
+The two receipts identify the same source bytes and protein sequence. Each binds one family to one original record. The provider supplies no residue intervals in either cross-reference. Its MatchStatus values are preserved verbatim.
+
+Set `STARCH_BODY` and `STARCH_HEADERS` to the original M5 response and headers. The body is registered as `source:uniprot:F4IAG2-json`. Run one target at a time, substituting `Pfam:PF16760` for the second check.
+
+```sh
+uv run python scripts/adhoc/reconcile_cp12_api_example.py \
+  --body "$STARCH_BODY" --headers "$STARCH_HEADERS" --trait Pfam:PF13692
+```
+
+## Add a dated Pfam observation
+
+The [reviewed manifest](../data/provenance/dated_uniprot_pfam_manifest.json) names each captured primary accession once. Its capture row records the actual acquisition time, HTTP Date, entry and sequence versions, length and SHA-256 digests of the residues, response body and original headers. Each target row names its capture and pins the historical trait file by repository path, commit, Git blob and SHA-256. One capture can support several targets when the provider reports each family.
+
+Add the capture and target to the manifest after verifying the original files. Run the command above with the corresponding trait and source files. Use `--emit-receipt` to produce the receipt and commit it at `data/provenance/sequence_observations/<receipt-sha256>.json`. Dry-run the installed command, apply the single link, check the citation and confirm a second application reports zero writes before processing another target.
+
+For a new receipt or first installation, use a checkout containing the original historical commit. The command verifies its path and both original file digests. A shallow checkout can replay a previously committed installation by checking its cited receipt and reconstructing the original bytes.
+
+Record the independently checked receipt SHA-256, original record's Git blob and response HTTP Date in [the offline test fixtures](../tests/fixtures/dated_pfam_receipts.json). CI checks these values along with the installed citation and frozen registry row for every manifest target.
+
+## Two Arabidopsis photosynthesis examples
+
+The first run with the manifest reproduced the CP12 and both starch synthase receipts from the saved HTTP responses. M5 then processed the chlorophyll a-b binding protein as a single-record canary, verified the installed citation and replay, and repeated the procedure for HCF136.
+
+| Existing Pfam example | December 13 UniProt 2026_04 capture | Sequence matched to PTM 2026_03 | Dated family observation |
+| --- | --- | --- | --- |
+| PF00504, P0CJ48, chlorophyll a-b binding protein 2 | Entry 92, sequence version 1 | 267 of 267 residues | [Chloroa_b-bind](../data/provenance/sequence_observations/b07e9e5cd0a6d6070d4c79649086aef0cff1d30cb9e2a8db7919277daf6afe30.json) |
+| PF14870, O82660, HCF136 | Entry 163, sequence version 1 | 403 of 403 residues | [PSII_BNR](../data/provenance/sequence_observations/c8d43aef1c17f350b4fb418a23dbaf4dcb3dde876a96adbf3afd918d9f10d442.json) |
+
+Each receipt records the provider's family cross-reference. Both original July 3 API examples retain their legacy qualification. The captures supply no residue interval for these Pfam assignments. Each installation added three registry fields and its receipt citation to one example. The other two examples in each record kept their original contents.
