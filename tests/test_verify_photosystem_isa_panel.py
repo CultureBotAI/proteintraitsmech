@@ -2,6 +2,7 @@
 
 import csv
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -118,3 +119,35 @@ def test_rejects_prior_with_spliced_occurrence_identity(canary):
     path.write_text(json.dumps(row) + "\n")
     with pytest.raises(ValueError, match="identity digest"):
         panel.verify(canary, "canary", [path])
+
+
+def test_petm_reference_compares_sequence_and_alignment_not_envelope(tmp_path, monkeypatch):
+    with panel.PETM_TABLE.open() as stream:
+        control, = csv.DictReader(stream, delimiter="\t")
+    fields = FIELDS | {
+        "trait_id": "Pfam:PF08041", "model_accession": control["model_accession"],
+        "protein_id": "UniProtKB:Q42496", "sequence_version": 1, "sequence_length": 99,
+        "sequence_sha256": control["sequence_sha256"], "start": 64, "end": 91,
+    }
+    source = {key: fields[key] for key in ("sequence_version", "sequence_length", "sequence_sha256")}
+    source["provider_locations"] = [{"start": 64, "end": 91}]
+    ref = tmp_path / "comparison.json"
+    ref.write_text(json.dumps({"targets": {"Q42496": source}}))
+    model = {"trait_sha256": panel.PETM_TRAIT_SHA256, "model_sha256": fields["model_sha256"],
+             "mapping_sha256": fields["mapping_sha256"]}
+    plan = {"models": [model], "release": "2026_03"}
+    hit = make_occurrence(**fields)
+    with pytest.raises(ValueError, match="frozen reviewed"):
+        panel.compare_petm(ref, "canary", plan, [hit])
+    monkeypatch.setattr(panel, "PETM_REFERENCE_SHA256", hashlib.sha256(ref.read_bytes()).hexdigest())
+    assert panel.compare_petm(ref, "canary", plan, [hit])["exact_intervals"] == 1
+    wider = make_occurrence(**(fields | {"start": 61, "end": 92}))
+    result = panel.compare_petm(ref, "full", plan, [wider])
+    assert result["missing_intervals"] == [("UniProtKB:Q42496", 64, 91)]
+    assert result["additional_intervals"] == [("UniProtKB:Q42496", 61, 92)]
+    other_sequence = make_occurrence(**(fields | {"sequence_version": 2}))
+    with pytest.raises(ValueError, match="source sequence"):
+        panel.compare_petm(ref, "full", plan, [other_sequence])
+    model["trait_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="corrected PetM"):
+        panel.compare_petm(ref, "full", plan, [hit])

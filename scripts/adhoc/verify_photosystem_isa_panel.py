@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Check the PsaM canary or the three-profile Swiss-Prot 2026_03 panel after scanner replay.
+"""Check the photosystem or PetM Swiss-Prot 2026_03 panel after scanner replay.
 
 Inputs are a verified scan directory, tracked native controls and optional plain or gzipped prior occurrence JSONL.
 Output is a private JSON receipt of control intervals, new hits and cumulative coverage.
 ProteinTraitsMech sequence example triage following PR #1594, 2026-12-12.
+PetM ISA comparison against PR #1782's archived provider locations, 2026-12-15.
 """
 
 import argparse
+from collections import Counter
 import csv
 import gzip
 import hashlib
@@ -16,10 +18,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from pfam_isa_inputs import _check_selection  # noqa: E402
+from pfam_isa_inputs import PETM_TRAIT_SHA256, _check_selection  # noqa: E402
 from pfam_isa_occurrence import validate_occurrence  # noqa: E402
 
 CONTROL_TABLE = ROOT / "data/methods/photosystem-isa-controls.tsv"
+PETM_TABLE = ROOT / "data/methods/petm-isa-control.tsv"
+PETM_REFERENCE_SHA256 = "1e38e35b88640a720f815ae2fa571a380e71e23993fb8173bf5126781406b6cd"
 FULL_MANIFEST_SHA256 = "50609835d1e0487cb2e807d173d1b0b82816b33895e1d741fbfec1f9d164d1f5"
 NATIVE_FIELDS = (
     "full_sequence_score_bits", "domain_score_bits", "alignment_from", "alignment_to",
@@ -59,10 +63,46 @@ def counts(rows):
     }
 
 
-def verify(result, mode, prior):
-    with CONTROL_TABLE.open() as stream:
-        controls = {r["model_accession"]: r for r in csv.DictReader(stream, delimiter="\t")}
+def compare_petm(reference_path, mode, plan, occurrences):
+    """Count aligned intervals against the original 42 provider matches, preserving multiplicity."""
+    raw = reference_path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != PETM_REFERENCE_SHA256:
+        raise ValueError("expected the frozen reviewed PetM comparison from PR #1782")
+    model, = plan["models"]
+    if model["trait_sha256"] != PETM_TRAIT_SHA256:
+        raise ValueError("expected the corrected PetM subunit 7 record from PR #1780")
+    reference = json.loads(raw)["targets"]
     if mode == "canary":
+        reference = {"Q42496": reference["Q42496"]}
+    expected = Counter()
+    for accession, source in reference.items():
+        for location in source["provider_locations"]:
+            expected[("UniProtKB:" + accession, location["start"], location["end"])] += 1
+    observed = Counter()
+    for row in occurrences:
+        validate_occurrence(row)
+        if (row["trait_id"] != "Pfam:PF08041" or row["uniprot_release"] != plan["release"]
+                or row["model_sha256"] != model["model_sha256"] or row["mapping_sha256"] != model["mapping_sha256"]):
+            raise ValueError("PetM occurrence differs from the verified mapping")
+        pid = row["protein_id"]
+        source = reference.get(pid.removeprefix("UniProtKB:"))
+        if source and any(row[k] != source[k] for k in ("sequence_version", "sequence_length", "sequence_sha256")):
+            raise ValueError(f"PetM source sequence differs for {pid}")
+        interval, = row["intervals"]
+        observed[(pid, interval["start"], interval["end"])] += 1
+    return {
+        "source_intervals": sum(expected.values()),
+        "exact_intervals": sum((observed & expected).values()),
+        "missing_intervals": sorted((expected - observed).elements()),
+        "additional_intervals": sorted((observed - expected).elements()),
+    }
+
+
+def verify(result, mode, prior, petm_reference=None):
+    table = PETM_TABLE if petm_reference is not None else CONTROL_TABLE
+    with table.open() as stream:
+        controls = {r["model_accession"]: r for r in csv.DictReader(stream, delimiter="\t")}
+    if mode == "canary" and petm_reference is None:
         controls = {"PF07465.19": controls["PF07465.19"]}
     with (result / "plan.json").open() as stream:
         plan = json.load(stream)
@@ -116,10 +156,15 @@ def verify(result, mode, prior):
             if row["uniprot_release"] != plan["release"]:
                 raise ValueError(f"{path}: prior occurrence release differs from {plan['release']}")
             prior_rows.append(row)
-    return {"run_id": manifest["run_id"], "mode": mode, "controls": checked, "partitions": manifest["partitions"],
-            "panel": counts(all_rows), "new_traits_vs_prior": sorted(
-                {r["trait_id"] for r in all_rows} - {r["trait_id"] for r in prior_rows}
-            ), "including_prior": counts(all_rows + prior_rows)}
+    summary = {
+        "run_id": manifest["run_id"], "mode": mode, "controls": checked, "partitions": manifest["partitions"],
+        "panel": counts(all_rows), "new_traits_vs_prior": sorted(
+            {r["trait_id"] for r in all_rows} - {r["trait_id"] for r in prior_rows}
+        ), "including_prior": counts(all_rows + prior_rows),
+    }
+    if petm_reference is not None:
+        summary["petm_comparison"] = compare_petm(petm_reference, mode, plan, all_rows)
+    return summary
 
 
 if __name__ == "__main__":
@@ -127,5 +172,6 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=["canary", "full"])
     parser.add_argument("result", type=Path)
     parser.add_argument("--prior", action="append", type=Path, default=[])
+    parser.add_argument("--petm-reference", type=Path, help="select PetM using the frozen reviewed comparison.json")
     args = parser.parse_args()
-    print(json.dumps(verify(args.result, args.mode, args.prior), sort_keys=True))
+    print(json.dumps(verify(args.result, args.mode, args.prior, args.petm_reference), sort_keys=True))
