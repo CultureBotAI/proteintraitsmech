@@ -313,7 +313,7 @@ done
 
 ## Persist Pfam ISA occurrences
 
-`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. It accepts the exact Pfam 38.2 archive members PF00113.29, PF01559.22, PF03952.22, PF05295.17, PF06596.17 and PF10285.15. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
+`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. It accepts the exact Pfam 38.2 archive members PF00113.29, PF01559.22, PF03952.22, PF05295.17, PF05969.17, PF06514.18, PF06596.17, PF07465.19, PF08041.17 and PF10285.15. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
 
 To replay the first control, use the pinned ENO1 registry projection from the SFLD instructions above and a verified Pfam 38.2 archive. In Bash:
 
@@ -373,3 +373,32 @@ After normal manifest verification, run `uv run python scripts/adhoc/verify_pfam
 The Pfam 38.2 family model PF06596.17 matches the exact PsbX synonym of the PTM trait. Its 39-position profile has sequence and domain gathering cutoffs of 25 bits. The unmodified archive member has SHA-256 `c130b2990623ba1e817324b6b2aa3f658918e552437e8f99b68b7ed8d5cb258d`. Extract it with `scripts/pfam_isa_inputs.py --model PF06596.17` using the release archive and a new output directory. The scanner checks the original HMM member bytes.
 
 Use `--protein-id UniProtKB:P51197` with the frozen Swiss-Prot 2026_03 registry for the single-target control. Native HMMER 3.4 places the alignment at residues 1–39 on the 39-residue *Porphyra purpurea* protein (sequence version 1), spanning model positions 1–39. The domain scores 65.9 bits. After the standard `--apply` and `--verify` steps, run `uv run python scripts/adhoc/verify_pfam_isa_control.py psbx RESULT` to compare the production result with these expectations. Retain the selected sequence identity, model mapping, and local coordinates in the ISA output. [Reviewed protein](https://www.uniprot.org/uniprotkb/P51197/entry) · [Pfam family](https://www.ebi.ac.uk/interpro/entry/pfam/PF06596/)
+
+### Three photosystem family controls
+
+Use one Pfam 38.2 archive and the reviewed Swiss-Prot 2026_03 collection for the three controls below. The tracked [native control table](photosystem-isa-controls.tsv) pins the sequence version, checksum, taxonomy, gathering cutoffs, both bit scores, and the target, HMM and envelope spans. The PsbU alignment covers residues 74–151 of its 152-residue target.
+
+| Model | Reviewed positive | Target interval | Domain bits |
+| --- | --- | --- | ---: |
+| PF07465.19 PsaM | P31590, *Marchantia polymorpha* | 4–32 | 42.3 |
+| PF05969.17 PSII_Ycf12 | P31560, *Marchantia polymorpha* | 1–33 | 61.1 |
+| PF06514.18 PsbU | C0HJG3, *Pyropia yezoensis* | 74–151 | 87.5 |
+
+First run the single PsaM profile with `--protein-id UniProtKB:P31590` and complete the normal scanner `--apply` and `--verify` steps. Compare the published generation with `uv run python scripts/adhoc/verify_photosystem_isa_panel.py canary RESULT`.
+
+For the full panel, omit `--protein-id` and supply all three `--model` arguments in one scan of the complete reviewed cohort. Include `--collection-manifest FILE --collection-manifest-sha256 HEX` when planning, applying and verifying the scan. Use the frozen Swiss-Prot 2026_03 selector manifest and its expected SHA-256. The full comparison requires this binding even when the target count matches. After scanner replay, run `uv run python scripts/adhoc/verify_photosystem_isa_panel.py full RESULT`. Each optional `--prior FILE` supplies a previous occurrence JSONL for cumulative coverage counts.
+
+### PetM family
+
+The [PetM control](petm-isa-control.tsv) pins the reviewed *Chlamydomonas reinhardtii* protein Q42496 and its native PF08041.17 alignment. On the 99-residue precursor, positions 64–91 align to model positions 2–28 at 30.3 domain bits. The envelope spans 61–92. Only the aligned residues enter the ISA interval.
+
+Use the [corrected subunit 7 trait revision](https://github.com/CultureBotAI/proteintraitsmech/commit/1bbeec64caaaaec00079c28fa4f6a15ff1e7321e) for `--revision` and the exact Pfam 38.2 archive member obtained by `scripts/pfam_isa_inputs.py --model PF08041.17`. Its SHA-256 starts with `dedad630`. The independent [provider comparison](https://github.com/CultureBotAI/proteintraitsmech/pull/1782) used an HMMER serialization with different bytes. Run the scanner on `--protein-id UniProtKB:Q42496` first, then on the complete Swiss-Prot 2026_03 cohort with its collection manifest. Run `--verify` for each generation before comparing it.
+
+The scanner checks the corrected PetM record's SHA-256 before planning, applying or verifying. The earlier record had the same accession and synonym but a conflicting subunit definition. A future edit to that record requires review of the pin.
+
+For the frozen M5 comparison, supply the original 42-protein `comparison.json` from the provider replay. Its digest includes the HMMER executable. The comparison checks that specific artifact, uses the upstream locations and reports all additional or missing intervals. Scanner verification itself works independently of this artifact.
+
+```sh
+uv run python scripts/adhoc/verify_photosystem_isa_panel.py canary CANARY --petm-reference comparison.json
+uv run python scripts/adhoc/verify_photosystem_isa_panel.py full FULL --petm-reference comparison.json
+```
