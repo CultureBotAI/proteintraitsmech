@@ -67,14 +67,15 @@ def _sha(raw: bytes) -> str:
 def _require_commit(repo: Path, revision: str) -> None:
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("PTM revision must be a full Git commit SHA")
-    kind = subprocess.run(["git", "-C", repo, "cat-file", "-t", revision], capture_output=True)
+    # The recorded revision must replay without any checkout-local replacement refs.
+    kind = subprocess.run(["git", "--no-replace-objects", "-C", repo, "cat-file", "-t", revision], capture_output=True)
     if kind.returncode or kind.stdout != b"commit\n":
         raise ValueError(f"unavailable PTM commit {revision}")
 
 
 def _git_blob(repo: Path, revision: str, path: str) -> bytes:
     blob = subprocess.run(
-        ["git", "-C", repo, "cat-file", "blob", f"{revision}:{path}"], capture_output=True
+        ["git", "--no-replace-objects", "-C", repo, "cat-file", "blob", f"{revision}:{path}"], capture_output=True
     )
     if blob.returncode:
         raise ValueError(f"missing pinned PTM file {revision}:{path}")

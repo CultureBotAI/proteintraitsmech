@@ -382,7 +382,6 @@ def test_reviewed_cohort_readonly(name, pin, scope, count, fragments, complete):
     ("PF06514.18", "PsbU", 93, 24.5, "psbu-pf06514"),
     ("PF06596.17", "PsbX", 39, 25.0, "psbx-pf06596"),
     ("PF07465.19", "PsaM", 29, 21.1, "psam-pf07465"),
-    ("PF08041.17", "PetM", 30, 25.1, "petm-pf08041"),
 ])
 def test_family_mapping_requires_the_pinned_category_path_and_model_name(tmp_path, monkeypatch, acc, name, length, ga, slug):
     raw = f"HMMER3/f [test]\nNAME  {name}\nACC   {acc}\nLENG  {length}\nALPH  amino\nGA    {ga} {ga};\n//\n".encode()
@@ -390,15 +389,6 @@ def test_family_mapping_requires_the_pinned_category_path_and_model_name(tmp_pat
     model.write_bytes(raw)
     assert inputs.PILOT_MODELS[acc][0] == slug
     monkeypatch.setitem(inputs.PILOT_MODELS, acc, (slug, hashlib.sha256(raw).hexdigest()))
-    if acc == "PF08041.17":
-        # The corrected record is on a separate branch. Exercise the byte pin even
-        # when this test is run on a checkout where the correction has since landed.
-        path = f"data/traits/sequence/family/pfam/{slug}.yaml"
-        local_digest = hashlib.sha256(inputs._git_blob(ROOT, REVISION, path)).hexdigest()
-        monkeypatch.setattr(inputs, "PETM_TRAIT_SHA256", "0" * 64)
-        with pytest.raises(ValueError, match="corrected PetM subunit 7"):
-            inputs.load_models(ROOT, REVISION, [model])
-        monkeypatch.setattr(inputs, "PETM_TRAIT_SHA256", local_digest)
     (mapping, _), = inputs.load_models(ROOT, REVISION, [model])
     assert mapping["trait_id"] == "Pfam:" + acc.split(".")[0] and mapping["model_name"] == name
     assert mapping["trait_path"] == f"data/traits/sequence/family/pfam/{slug}.yaml"
@@ -411,3 +401,64 @@ def test_family_mapping_requires_the_pinned_category_path_and_model_name(tmp_pat
         monkeypatch.setattr(inputs, "_git_blob", changed)
         with pytest.raises(ValueError, match="map exactly"):
             inputs.load_models(ROOT, REVISION, [model])
+
+
+def test_petm_production_pin_and_original_git_objects(tmp_path, monkeypatch):
+    # Exact Git blobs from ef128429 (subunit IV) and 1bbeec64 (subunit 7).
+    # CI need not have the sibling correction branch or any private HMM bytes.
+    fixtures = ROOT / "tests/fixtures/petm_isa"
+    stale = (fixtures / "subunit-iv.yaml").read_bytes()
+    corrected = (fixtures / "subunit-7.yaml").read_bytes()
+    stale_sha = "1674277eccd9bd87b2d4dc2a7681786740c89b85b0295eb5291b5f677a15fab0"
+    corrected_sha = "eac8a58dbae651c2914874c78349214c22a5a53ec626279e0d460a492160bd00"
+    assert hashlib.sha256(stale).hexdigest() == stale_sha
+    assert hashlib.sha256(corrected).hexdigest() == corrected_sha == inputs.PETM_TRAIT_SHA256
+
+    model = tmp_path / "petm.hmm"
+    model.write_bytes(b"HMMER3/f [test]\nNAME  PetM\nACC   PF08041.17\nLENG  30\nALPH  amino\nGA    25.1 25.1;\n//\n")
+    slug, _ = inputs.PILOT_MODELS["PF08041.17"]
+    monkeypatch.setitem(inputs.PILOT_MODELS, "PF08041.17", (slug, hashlib.sha256(model.read_bytes()).hexdigest()))
+    catalogue = inputs._git_blob(ROOT, REVISION, inputs.CATALOGUE)
+    for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                     "GIT_OBJECT_DIRECTORY", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE"):
+        monkeypatch.delenv(variable, raising=False)
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", tmp_path, "-c", "user.name=ISA fixture",
+                                        "-c", "user.email=isa-test", "-c", "commit.gpgSign=false",
+                                        *args])
+
+    git("init", "-q", "--object-format=sha1", "-b", "petm-fixture")
+    method = tmp_path / inputs.CATALOGUE
+    method.parent.mkdir(parents=True)
+    method.write_bytes(catalogue)
+    path = "data/traits/sequence/family/pfam/petm-pf08041.yaml"
+    trait = tmp_path / path
+    trait.parent.mkdir(parents=True)
+
+    def commit(blob):
+        trait.write_bytes(blob)
+        git("add", "--", path, inputs.CATALOGUE)
+        git("commit", "-qm", "PetM fixture")
+        return git("rev-parse", "HEAD").decode().strip()
+
+    old, new = commit(stale), commit(corrected)
+    (mapping, _), = inputs.load_models(tmp_path, new, [model])
+    assert mapping["trait_sha256"] == corrected_sha and mapping["trait_id"] == "Pfam:PF08041"
+    assert mapping["trait_path"] == path and mapping["model_name"] == "PetM"
+    for original, wrong in ((b"SEQ_FAMILY", b"SEQ_DOMAIN"), (b"EXACT_SYNONYM", b"RELATED_SYNONYM")):
+        changed = commit(corrected.replace(original, wrong))
+        with pytest.raises(ValueError, match="map exactly"):
+            inputs.load_models(tmp_path, changed, [model])
+    with pytest.raises(ValueError, match="corrected PetM subunit 7"):
+        inputs.load_models(tmp_path, old, [model])
+
+    git("replace", old, new)
+    assert git("cat-file", "blob", f"{old}:{path}") == corrected
+    with pytest.raises(ValueError, match="corrected PetM subunit 7"):
+        inputs.load_models(tmp_path, old, [model])
+    blob_id = git("rev-parse", f"{new}:{path}").decode().strip()
+    git("update-ref", f"refs/replace/{blob_id}", new)
+    assert git("cat-file", "-t", blob_id) == b"commit\n"
+    with pytest.raises(ValueError, match="unavailable PTM commit"):
+        inputs._require_commit(tmp_path, blob_id)
