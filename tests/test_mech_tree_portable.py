@@ -95,6 +95,7 @@ def test_reject_unsafe_source_links(url, where):
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
 def test_unique_membership_paging_and_external_targets():
     data = sample()
+    data["records"][0]["relations"].append({"target": "local:0", "predicate": "references"})
     data["records"].extend(
         {"id": f"local:{i}", "label": f"Sibling {i}", "group": "Examples", "categories": ["One"]}
         for i in range(50)
@@ -112,6 +113,7 @@ assert.equal(last.pages, 2);
 assert.equal(last.total, 51);
 assert.equal(new Set([...first.items, ...last.items].map(item => item.id)).size, 51);
 assert.equal(adapter.record("local:one").relations[0].target, "remote:outside");
+assert.deepEqual(adapter.record("local:one").relations.map(relation => relation.targetLocal), [false, true]);
 assert.equal(adapter.record("remote:outside"), null);
 """
     subprocess.run(["node", "-e", program], input=json.dumps(data), text=True, check=True)
