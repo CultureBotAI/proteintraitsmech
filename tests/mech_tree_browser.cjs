@@ -1,0 +1,148 @@
+// On-demand Playwright smoke for the shared tree, using the real page and a tiny adapter.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+function configureFixture() {
+  const category = {id: "optics", label: "Optics", count: 2};
+  const otherCategories = Array.from({length: 9}, (_, i) => ({
+    id: "tone-" + i, label: "Tone " + i, count: 1
+  }));
+  const rows = {
+    A: {id: "A", label: "Amber", relations: [
+      {predicate: "is_a", target: "B", label: "Blue"},
+      {predicate: "related_to", target: "ext:unknown"}
+    ]},
+    B: {id: "B", label: "Blue", relations: [{predicate: "is_a", target: "A", label: "Amber"}]},
+    C: {id: "C", label: "Clear", relations: []}
+  };
+  let fail = true;
+  window.ProteinTraitTree = {
+    title: "Test Mech", groupsPartitionRecords: true,
+    relationshipsNote: new URLSearchParams(location.search).get("note"),
+    groups: async () => [{id: "colour", label: "Colour", count: 3, children: [category, ...otherCategories]}],
+    async records(group, cat, page) {
+      if (group === "colour" && otherCategories.some(c => c.id === cat))
+        return {items: [rows.C], total: 1, pages: 1, page: 1};
+      if (group !== "colour" || cat !== "optics") throw Error("Unexpected group");
+      if (fail) { fail = false; throw Error("Transient"); }
+      page = Math.min(page, 2);
+      return {items: [page === 1 ? rows.A : rows.B], total: 2, pages: 2, page};
+    },
+    record: async id => rows[id] || null
+  };
+}
+
+async function run() {
+  let chromium;
+  try { ({chromium} = require("playwright")); }
+  catch (error) { if (error.code !== "MODULE_NOT_FOUND") throw error; }
+  if (!chromium || !fs.existsSync(chromium.executablePath())) {
+    console.error("Playwright with installed Chromium is unavailable");
+    process.exitCode = 77;
+    return;
+  }
+  const browser = await chromium.launch({executablePath: chromium.executablePath()});
+  try {
+    const insecure = await browser.newPage();
+    await insecure.addInitScript(configureFixture);
+    await insecure.route("http://tree.test/**", route => {
+      const asset = new URL(route.request().url()).pathname.slice(1);
+      if (asset === "trait-tree-adapter.js") return route.fulfill({contentType: "text/javascript", body: ""});
+      if (!["trait-tree.html", "theme-toggle.js", "mech-tree.css", "mech-tree.js", "trait-tree-adapter.js"].includes(asset))
+        return route.abort();
+      return route.fulfill({path: path.join(__dirname, "../docs", asset)});
+    });
+    await insecure.goto("http://tree.test/trait-tree.html");
+    await insecure.getByRole("link", {name: "Tone 8 1"}).click();
+    await insecure.getByRole("link", {name: "Clear C"}).click();
+    const published = insecure.getByRole("link", {name: "Open this selection on GitHub Pages"});
+    assert.equal(await published.getAttribute("href"),
+      "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + new URL(insecure.url()).hash);
+    await insecure.getByRole("link", {name: "Return to the local tree"}).click();
+    await insecure.getByRole("link", {name: "Clear C"}).waitFor();
+    const original = "#group=STRUCTURE&category=STRUCT_METAL_SITE&record=example";
+    await insecure.goto("http://tree.test/trait-tree.html" + original);
+    assert.equal(await insecure.getByRole("link", {name: "Open this selection on GitHub Pages"}).getAttribute("href"),
+      "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + original);
+    await insecure.close();
+    for (const width of [1280, 390]) {
+      const page = await browser.newPage({viewport: {width, height: 840}});
+      await page.addInitScript(configureFixture);
+      await page.route("**/*", async route => {
+        const location = new URL(route.request().url());
+        if (location.origin !== "https://tree.test") return route.abort();
+        const asset = location.pathname.slice(1);
+        if (asset === "trait-tree-adapter.js") return route.fulfill({contentType: "text/javascript", body: ""});
+        if (!["trait-tree.html", "mech-tree.js", "mech-tree.css", "theme-toggle.js"].includes(asset))
+          return route.fulfill({status: 404});
+        return route.fulfill({path: path.join(__dirname, "../docs", asset)});
+      });
+      await page.goto("https://tree.test/trait-tree.html");
+      await page.getByText("3 records · 10 categories across 1 group").waitFor();
+      const pane = page.getByRole("region", {name: "Tree selection"});
+      const nav = page.getByRole("navigation", {name: "Category tree"});
+      const branch = nav.locator("summary");
+      const lastCategory = nav.getByRole("link", {name: "Tone 8 1"});
+      assert.equal(await pane.getByRole("link", {name: /Tone 8/}).count(), 0);
+      assert.equal(await lastCategory.isVisible(), true);
+      await lastCategory.focus();
+      await lastCategory.press("Enter");
+      await pane.getByRole("link", {name: "Clear C"}).click();
+      await pane.getByText("No outgoing relationships are listed for this record.").waitFor();
+      await nav.getByRole("link", {name: "Test Mech"}).click();
+      await branch.focus();
+      await branch.press("Enter");
+      assert.equal(await branch.evaluate(el => el.parentElement.open), false);
+      await branch.press("Enter");
+      await nav.getByRole("link", {name: "Optics 2"}).click();
+      await page.getByRole("alert").waitFor();
+      await page.getByRole("button", {name: "Retry"}).click();
+      const status = page.getByRole("status");
+      await pane.getByRole("heading", {name: "Optics · Page 1 of 2"}).waitFor();
+      await pane.getByRole("link", {name: "Next"}).click();
+      await pane.getByRole("heading", {name: "Optics · Page 2 of 2"}).waitFor();
+      assert.equal(await status.textContent(), "Optics · Page 2 of 2");
+      await pane.getByRole("link", {name: "Previous"}).click();
+      await pane.getByRole("heading", {name: "Optics · Page 1 of 2"}).waitFor();
+      assert.equal(await status.textContent(), "Optics · Page 1 of 2");
+      await page.goto("https://tree.test/trait-tree.html#group=colour&category=optics&page=99");
+      await pane.getByRole("heading", {name: "Optics · Page 2 of 2"}).waitFor();
+      assert.equal(await status.textContent(), "Optics · Page 2 of 2");
+      await pane.getByRole("link", {name: "Blue B"}).click();
+      await pane.getByRole("heading", {name: "Blue", exact: true}).waitFor();
+      const deepLink = page.url();
+      await pane.getByRole("link", {name: "Amber A"}).click();
+      await pane.getByRole("link", {name: "Blue B"}).click();
+      await pane.getByRole("button", {name: "Back"}).click();
+      await pane.getByRole("heading", {name: "Amber", exact: true}).waitFor();
+      await pane.getByRole("link", {name: "ext:unknown"}).click();
+      await pane.getByText("This identifier has no local record.").waitFor();
+      const backBox = await pane.getByRole("button", {name: "Back"}).boundingBox();
+      const overviewBox = await pane.getByRole("link", {name: "Category overview"}).boundingBox();
+      assert.ok(overviewBox.x > backBox.x + backBox.width || overviewBox.y > backBox.y + backBox.height);
+      await page.goBack();
+      await pane.getByRole("heading", {name: "Amber", exact: true}).waitFor();
+      assert.equal(await pane.locator("code").allTextContents().then(values => values.join(",")), "is_a,related_to");
+      await page.goto(deepLink);
+      await pane.getByRole("heading", {name: "Blue", exact: true}).waitFor();
+      await nav.getByLabel("Open a record by ID").fill("ext:unknown");
+      await nav.getByRole("button", {name: "Open", exact: true}).click();
+      await pane.getByText("This identifier has no local record.").waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      await page.goto("https://tree.test/trait-tree.html?fresh=1#record=unknown");
+      await pane.getByRole("link", {name: "Category overview"}).waitFor();
+      assert.equal(await pane.getByRole("button", {name: "Back"}).count(), 0);
+      const note = "This tree shows classification. See the full record for links.";
+      await page.goto("https://tree.test/trait-tree.html?note=" + encodeURIComponent(note) + "#record=C");
+      await pane.getByText(note).waitFor();
+      await page.goto("https://tree.test/trait-tree.html?note=" + encodeURIComponent(note) + "#record=A");
+      await pane.getByRole("link", {name: "Blue B"}).waitFor();
+      assert.equal(await pane.getByText(note).count(), 0);
+      await page.close();
+    }
+    console.log("Mech tree interactions passed at 1280px and 390px.");
+  } finally { await browser.close(); }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });
