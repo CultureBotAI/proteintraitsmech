@@ -31,6 +31,16 @@
   </main>
   <script src="mech-tree.js"></script>
   <script src="trait-tree-adapter.js"></script>
-  <script>MechTree.mount(document.getElementById("mech-tree"), ProteinTraitTree);</script>
+  <script>
+    const tree = document.getElementById("mech-tree");
+    if (globalThis.crypto?.subtle) {
+      MechTree.mount(tree, ProteinTraitTree);
+    } else {
+      const published = document.createElement("a");
+      published.href = "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + location.hash;
+      published.textContent = "Open this selection on GitHub Pages";
+      tree.append("Record lookup requires a browser with Web Crypto on HTTPS or localhost. ", published, ".");
+    }
+  </script>
 </body>
 </html>

@@ -117,6 +117,23 @@ assert.equal(adapter.record("remote:outside"), null);
     subprocess.run(["node", "-e", program], input=json.dumps(data), text=True, check=True)
 
 
+def test_ptm_preview_inlines_original_adapter_and_keeps_existing_output_on_error(tmp_path):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    source = SKILL.parents[2] / "docs"
+    for name in ("trait-tree.html", "mech-tree.css", "theme-toggle.js", "mech-tree.js", "trait-tree-adapter.js"):
+        shutil.copyfile(source / name, docs / name)
+    output = tmp_path / "preview.html"
+    cmd = [sys.executable, str(SKILL / "scripts" / "preview_ptm.py"), "--docs", str(docs), "--output", str(output)]
+    subprocess.run(cmd, check=True)
+    rendered = output.read_text()
+    assert '<script>' + (docs / "trait-tree-adapter.js").read_text() + '</script>' in rendered
+    assert 'href="https://culturebotai.github.io/proteintraitsmech/browse.html"' in rendered
+    (docs / "theme-toggle.js").unlink()
+    assert subprocess.run(cmd, capture_output=True).returncode != 0
+    assert output.read_text() == rendered
+
+
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq is not installed")
 def test_disease_canary_keeps_typed_and_unresolved_targets_separate():
     source = {
@@ -148,3 +165,11 @@ def test_disease_canary_keeps_typed_and_unresolved_targets_separate():
         {"predicate": "sequelae", "label": "Outside", "target": "MONDO:example#unresolved/Outside"},
     ]
     assert not outcome["relations"]
+    source["category"] = " "
+    source["pathophysiology"][0]["downstream"] = [{}, {"target": " "}]
+    result = subprocess.run(["jq", "-f", str(SKILL / "scripts" / "dismech_record.jq")],
+                            input=json.dumps(source), text=True, capture_output=True, check=True)
+    data = json.loads(result.stdout)
+    renderer.validate(data)
+    assert data["records"][0]["categories"] == ["Uncategorized"]
+    assert data["records"][1]["relations"] == []

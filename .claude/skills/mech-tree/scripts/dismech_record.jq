@@ -3,6 +3,7 @@
 # outgoing references. Only the pathophysiology and phenotypes sections are in scope.
 def component_id($disease; $section; $name):
   "\($disease)#\($section)/\($name | @uri)";
+def named: select(type == "string") | select(test("\\S"));
 
 . as $disease
 | .disease_term.term.id as $id
@@ -12,12 +13,12 @@ def component_id($disease; $section; $name):
     ($disease.pathophysiology[]? | {
       id: component_id($id; "pathophysiology"; .name), label: .name,
       group: "Disease components", categories: ["Pathophysiology"],
-      section: "pathophysiology", predicate: "downstream", targets: [.downstream[]?.target]
+      section: "pathophysiology", predicate: "downstream", targets: [.downstream[]?.target | named]
     }),
     ($disease.phenotypes[]? | {
       id: component_id($id; "phenotypes"; .name), label: .name,
       group: "Disease components", categories: ["Phenotypes"],
-      section: "phenotypes", predicate: "sequelae", targets: [.sequelae[]?.target]
+      section: "phenotypes", predicate: "sequelae", targets: [.sequelae[]?.target | named]
     })
   ] as $components
 | {
@@ -25,7 +26,7 @@ def component_id($disease; $section; $name):
     records: [
       {
         id: $id, label: $disease.name, group: "Disorders",
-        categories: [$disease.category // "Uncategorized"],
+        categories: [($disease.category | named) // "Uncategorized"],
         relations: (
           [$disease.parents[]? | {predicate: "parents", target: ., label: .}]
           + [$components[] | {predicate: .section, target: .id, label: .label}]

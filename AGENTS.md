@@ -51,7 +51,7 @@ The five paths and axes are:
 | `data/traits/structure/` | `STRUCTURE` | `STRUCT_*` |
 | `data/traits/sequence_structure/` | `SEQUENCE_STRUCTURE` | `MIXED_*` |
 | `data/traits/function/` | `FUNCTION` | `FUNC_*` |
-| `data/traits/evolution/` | `EVOLUTION` | `EVOL_*` |
+| `data/traits/evolution/` | `EVOLUTION` | `EVO_*` |
 
 ## Safety rules
 

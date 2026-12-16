@@ -29,7 +29,8 @@ function fixture() {
   addShard("records.SEQUENCE.SEQ_DOMAIN.00.json", "SEQUENCE", "SEQ_DOMAIN", 0, 45);
   addShard("records.SEQUENCE.SEQ_DOMAIN.01.json", "SEQUENCE", "SEQ_DOMAIN", 45, 45);
   addShard("records.STRUCTURE.STRUCT_CLASS.json", "STRUCTURE", "STRUCT_CLASS", 90, 1);
-  files.set("facets.json", {total: 91, shards, lookup: {directory: "lookup", algorithm: "sha256-first16-mod", buckets: 128}});
+  addShard("records.EVOLUTION.EVO_CONSERVATION.json", "EVOLUTION", "EVO_CONSERVATION", 91, 1);
+  files.set("facets.json", {total: 92, shards, lookup: {directory: "lookup", algorithm: "sha256-first16-mod", buckets: 128}});
   files.set("detail/007.json.gz", {"test:0": {
     pt: ["Pfam:CL0036", ["old:parent", "biolink:subclass_of"], ["old:parent", "biolink:subclass_of"], ["external:member", "biolink:member_of"],
       ["external:entity", "biolink:has_participant"]],
@@ -50,6 +51,7 @@ function fixture() {
 test("manifest-only groups and slice-aware pagination over two shards", async () => {
   const {adapter, calls} = fixture();
   const groups = await adapter.groups();
+  assert.equal(groups.find(g => g.id === "EVOLUTION").children[0].label, "Conservation");
   assert.deepEqual(groups[0], {id: "SEQUENCE", label: "Sequence", count: 90,
     children: [{id: "SEQ_DOMAIN", label: "Domain", count: 90}]});
   assert.deepEqual(calls, ["facets.json"]);

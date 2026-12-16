@@ -44,6 +44,18 @@ async function run() {
   }
   const browser = await chromium.launch({executablePath: chromium.executablePath()});
   try {
+    const insecure = await browser.newPage();
+    await insecure.route("http://tree.test/**", route => {
+      const asset = new URL(route.request().url()).pathname.slice(1);
+      if (!["trait-tree.html", "theme-toggle.js", "mech-tree.css", "mech-tree.js", "trait-tree-adapter.js"].includes(asset))
+        return route.abort();
+      return route.fulfill({path: path.join(__dirname, "../docs", asset)});
+    });
+    const original = "#group=STRUCTURE&category=STRUCT_METAL_SITE";
+    await insecure.goto("http://tree.test/trait-tree.html" + original);
+    assert.equal(await insecure.getByRole("link", {name: "Open this selection on GitHub Pages"}).getAttribute("href"),
+      "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + original);
+    await insecure.close();
     for (const width of [1280, 390]) {
       const page = await browser.newPage({viewport: {width, height: 840}});
       await page.addInitScript(configureFixture);

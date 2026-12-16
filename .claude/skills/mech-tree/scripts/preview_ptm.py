@@ -32,9 +32,10 @@ def render(docs):
         code = (docs / name).read_text(encoding="utf-8")
         if "</script" in code.lower():
             raise ValueError(f"unexpected closing script tag in {name}")
+        script = f"<script>{code}</script>"
         if name == "trait-tree-adapter.js":
-            code = f'window.PTM_TREE_BASE = "{PUBLIC_SITE}";\n' + code
-        page = inline_asset(page, f'<script src="{name}"></script>', f"<script>{code}</script>")
+            script = f'<script>window.PTM_TREE_BASE = "{PUBLIC_SITE}";</script>\n' + script
+        page = inline_asset(page, f'<script src="{name}"></script>', script)
     return page
 
 

@@ -7,9 +7,11 @@ description: Build, refresh, and verify an interactive Mech category tree with r
 
 Choose the route that matches the data. ProteinTraitsMech has a live, sharded browser index. A smaller Mech, a named subset or an offline handoff can use the portable renderer.
 
+To install this skill outside the repository, copy its directory with symlinks dereferenced (for example, `cp -RL .claude/skills/mech-tree /path/to/skills/`). The standalone renderer then has its own viewer and stylesheet.
+
 ## Refresh ProteinTraitsMech
 
-From the project root run `just build-docs`, then serve `docs/` over HTTP and open `trait-tree.html`. The normal Pages build runs the same index generator. A data-only update flows through the existing facets, record shards and detail buckets. The tree requires no curated copy of the taxonomy. Keep the view linked from both the homepage and record browser.
+From the project root run `just build-docs`, then run `python3 -m http.server --bind 127.0.0.1 --directory docs` and open `http://localhost:8000/trait-tree.html`. For a network preview use HTTPS, which enables the Web Crypto record lookup. The normal Pages build runs the same index generator. A data-only update flows through the existing facets, record shards and detail buckets. The tree requires no curated copy of the taxonomy. Keep the view linked from both the homepage and record browser.
 
 Use the index from the intended revision. An ignored `docs/data/` left by a previous build can open successfully and still show an old hierarchy. Check the root count, axis and category counts against the fresh `data/facets.json`. Open a real record with a known outgoing relation, follow the target, then navigate back. Confirm that opening the root alone does not download record shards. Compare a changed category or edge with its source YAML when updating a release.
 
