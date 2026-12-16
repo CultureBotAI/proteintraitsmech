@@ -94,7 +94,7 @@
       const shortBranch = groups.find(group => group.children.length > 0 && group.children.length <= 2);
       for (const group of groups) {
         const branch = element("details", "mt-branch");
-        branch.open = group === shortBranch;
+        branch.open = groups.length === 1 || group === shortBranch;
         const summary = element("summary", "mt-group");
         summary.append(element("span", "mt-group-label", group.label),
           element("span", "mt-count", fmt(group.count)));
@@ -155,14 +155,26 @@
       return chart;
     }
 
-    function pager(state, data) {
-      if (data.pages <= 1) return null;
+    function pager(state, data, position) {
+      if (!position) return null;
       const row = element("nav", "mt-pager");
       row.setAttribute("aria-label", "Record pages");
       if (data.page > 1) row.append(routeLink("Previous", {...state, page: data.page - 1}, "mt-button"));
-      row.append(element("span", "", "Page " + fmt(data.page) + " of " + fmt(data.pages)));
+      row.append(element("span", "", position));
       if (data.page < data.pages) row.append(routeLink("Next", {...state, page: data.page + 1}, "mt-button"));
       return row;
+    }
+
+    function recordContext(state) {
+      const context = element("div", "mt-context");
+      if (history.state?.mechTreeFrom) {
+        const back = element("button", "mt-back", "← Back");
+        back.type = "button";
+        back.addEventListener("click", () => history.back());
+        context.append(back);
+      }
+      context.append(routeLink(state.category ? "Return to category" : "Category overview", {...state, record: ""}));
+      return context;
     }
 
     function recordDetail(record, state) {
@@ -178,19 +190,12 @@
         if (external) item.append(external);
         items.append(item);
       }
-      const context = element("div", "mt-context");
-      if (history.state?.mechTreeFrom) {
-        const back = element("button", "mt-back", "← Back");
-        back.type = "button";
-        back.addEventListener("click", () => history.back());
-        context.append(back);
-      }
-      context.append(routeLink(state.category ? "Return to category" : "Category overview", {...state, record: ""}));
       const name = heading(record.label || record.id);
       const recordURL = sourceLink("Open full record", record.url);
       const relationships = element("h3", "", "Outgoing relationships");
-      return [context, name, element("p", "mt-id mt-primary-id", record.id), recordURL,
-        relationships, record.relations.length ? items : element("p", "mt-muted", "No outgoing relationships are listed for this record.")];
+      const note = adapter.relationshipsNote || "No outgoing relationships are listed for this record.";
+      return [recordContext(state), name, element("p", "mt-id mt-primary-id", record.id), recordURL,
+        relationships, record.relations.length ? items : element("p", "mt-muted", note)];
     }
 
     async function route(focus = false) {
@@ -215,15 +220,7 @@
           const record = await adapter.record(id);
           if (active !== request) return;
           if (record) show(...recordDetail(record, state));
-          else {
-            const fallback = routeLink("Category overview", {});
-            if (history.state?.mechTreeFrom) {
-              const back = element("button", "mt-back", "← Back");
-              back.type = "button";
-              back.addEventListener("click", () => history.back());
-              show(heading(id), element("p", "mt-muted", "This identifier has no local record."), back, fallback);
-            } else show(heading(id), element("p", "mt-muted", "This identifier has no local record."), fallback);
-          }
+          else show(heading(id), element("p", "mt-muted", "This identifier has no local record."), recordContext({}));
         } else if ((params.has("group") && !group) || (params.has("category") && !category)) {
           show(heading("Unknown classification"), routeLink("Return to overview", {}));
         } else if (category) {
@@ -244,7 +241,10 @@
           meta.append(element("span", "", quantity(data.total, "record", "records")));
           const full = sourceLink("Browse category", adapter.browse?.(group.id, category.id));
           if (full) meta.append(full);
-          show(context, heading(category.label), meta, list, pager(state, data));
+          const position = data.pages > 1 ? "Page " + fmt(data.page) + " of " + fmt(data.pages) : "";
+          const title = heading(category.label);
+          if (position) title.append(element("span", "mt-sr", " · " + position));
+          show(context, title, meta, list, pager(state, data, position));
         } else {
           const n = group ? group.children.length : groups.reduce((sum, g) => sum + g.children.length, 0);
           let summary = group ? quantity(group.count, "record", "records") + " · " + quantity(n, "category", "categories")
