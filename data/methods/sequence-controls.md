@@ -385,3 +385,16 @@ Use one Pfam 38.2 archive and the reviewed Swiss-Prot 2026_03 collection for the
 | PF06514.18 PsbU | C0HJG3, *Pyropia yezoensis* | 74–151 | 87.5 |
 
 First run the single PsaM profile with `--protein-id UniProtKB:P31590` and complete the normal scanner `--apply` and `--verify` steps. Compare the published generation with `uv run python scripts/adhoc/verify_photosystem_isa_panel.py canary RESULT`. Then supply all three `--model` arguments to one scan of the complete reviewed cohort. After scanner replay, use the same comparison script with `full RESULT`. Each optional `--prior FILE` supplies a previous occurrence JSONL for cumulative coverage counts.
+
+### PetM family
+
+The [PetM control](petm-isa-control.tsv) pins the reviewed *Chlamydomonas reinhardtii* protein Q42496 and its native PF08041.17 alignment. On the 99-residue precursor, positions 64–91 align to model positions 2–28 at 30.3 domain bits. The envelope spans 61–92. Only the aligned residues enter the ISA interval.
+
+Use the [corrected subunit 7 trait revision](https://github.com/CultureBotAI/proteintraitsmech/commit/1bbeec64caaaaec00079c28fa4f6a15ff1e7321e) for `--revision` and the exact Pfam 38.2 archive member obtained by `scripts/pfam_isa_inputs.py --model PF08041.17`. Its SHA-256 starts with `dedad630`. The independent [provider comparison](https://github.com/CultureBotAI/proteintraitsmech/pull/1782) used an HMMER serialization with different bytes. Run the scanner on `--protein-id UniProtKB:Q42496` first, then on the complete Swiss-Prot 2026_03 cohort with its collection manifest. Run `--verify` for each generation before comparing it.
+
+For the frozen M5 comparison, supply the original 42-protein `comparison.json` from the provider replay. Its digest includes the HMMER executable. The comparison checks that specific artifact, uses the upstream locations and reports all additional or missing intervals. Scanner verification itself works independently of this artifact.
+
+```sh
+uv run python scripts/adhoc/verify_photosystem_isa_panel.py canary CANARY --petm-reference comparison.json
+uv run python scripts/adhoc/verify_photosystem_isa_panel.py full FULL --petm-reference comparison.json
+```

@@ -47,9 +47,10 @@ PILOT_MODELS = {
     "PF06514.18": ("psbu-pf06514", "4f9617e7507e509e3f9128ad311adb269551b03e0643d3b6fba3c6b6a5442149"),
     "PF06596.17": ("psbx-pf06596", "c130b2990623ba1e817324b6b2aa3f658918e552437e8f99b68b7ed8d5cb258d"),
     "PF07465.19": ("psam-pf07465", "fe28a489772baa04b86ca31d7c63c2a085c6450b34f3234b02e3b2b2a0df374d"),
+    "PF08041.17": ("petm-pf08041", "dedad630ad796f8dd811b9aae83dc94277084828f0215f7ff94a61c80222ac7f"),
     "PF10285.15": ("luciferase-cat-pf10285", "3da53f30d6c6d55b8127ebeba9fcf527b7b5f5556afa06f5bc11f3554b52564e"),
 }
-FAMILY_MODELS = frozenset({"PF01559.22", "PF05969.17", "PF06514.18", "PF06596.17", "PF07465.19"})
+FAMILY_MODELS = frozenset({"PF01559.22", "PF05969.17", "PF06514.18", "PF06596.17", "PF07465.19", "PF08041.17"})
 PFAM_URL = "https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/Pfam-A.hmm.gz"
 CATALOGUE = "data/methods/methods.yaml"
 CONTROLS = ("data/methods/enolase-specificity-controls.tsv",

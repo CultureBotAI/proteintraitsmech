@@ -382,6 +382,7 @@ def test_reviewed_cohort_readonly(name, pin, scope, count, fragments, complete):
     ("PF06514.18", "PsbU", 93, 24.5, "psbu-pf06514"),
     ("PF06596.17", "PsbX", 39, 25.0, "psbx-pf06596"),
     ("PF07465.19", "PsaM", 29, 21.1, "psam-pf07465"),
+    ("PF08041.17", "PetM", 30, 25.1, "petm-pf08041"),
 ])
 def test_family_mapping_requires_the_pinned_category_path_and_model_name(tmp_path, monkeypatch, acc, name, length, ga, slug):
     raw = f"HMMER3/f [test]\nNAME  {name}\nACC   {acc}\nLENG  {length}\nALPH  amino\nGA    {ga} {ga};\n//\n".encode()
