@@ -16,6 +16,9 @@ from test_scan_pfam_isa import ACCESSION, _case  # noqa: E402
 
 
 def test_expected_case_members_and_intervals():
+    targets, psbx = verify.control("psbx")
+    assert targets == {"UniProtKB:P51197": (1, "9c31295dc615b7f174143ecdcc1ecea8d9d9e387015304c2f01918bb6417e8c1")}
+    assert psbx == {("PF06596.17", "UniProtKB:P51197"): [(1, 39, "65.9", 1, 39)]}
     _, canary = verify.control("canary")
     assert canary == {("PF00113.29", "UniProtKB:P06733"): [(143, 430, "497.3")]}
     targets, panel = verify.control("panel")
@@ -46,6 +49,40 @@ def test_control_replays_bounds_score_and_installed_index(tmp_path, monkeypatch)
     (output / "index.jsonl.gz").write_bytes(b"bad")
     with pytest.raises(ValueError, match="reconstruction"):
         verify.verify_control("synthetic", output)
+
+
+def _psbx_case(tmp_path, monkeypatch, **taxon_changes):
+    # Keep the production taxon and span checks, but use the tiny synthetic scan.
+    launch = _case(tmp_path, monkeypatch)
+    registry = tmp_path / "registry.jsonl"
+    target = json.loads(registry.read_text())
+    target.update(taxon_id="NCBITaxon:2787", taxon_label="Porphyra purpurea")
+    target.update(taxon_changes)
+    registry.write_text(inputs.canonical_json(target) + "\n")
+    pid = target["protein_id"]
+    pins = {pid: (1, target["sequence_sha256"])}
+    domains = [(2, 7, "22.0", 1, 6)]
+    monkeypatch.setattr(verify, "control", lambda _: (pins, {(ACCESSION, pid): domains}))
+    output = tmp_path / "psbx"
+    launch(output, "--apply")
+    return output, domains
+
+
+def test_psbx_replays_and_checks_native_model_span(tmp_path, monkeypatch):
+    output, domains = _psbx_case(tmp_path, monkeypatch)
+    assert verify.verify_control("psbx", output)["counts"]["occurrences"] == 1
+    domains[0] = (2, 7, "22.0", 2, 6)
+    with pytest.raises(ValueError, match="model spans"):
+        verify.verify_control("psbx", output)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("taxon_id", "NCBITaxon:2788"), ("taxon_label", "Pyropia yezoensis"),
+])
+def test_psbx_rejects_mislabeled_taxon(tmp_path, monkeypatch, field, value):
+    output, _ = _psbx_case(tmp_path, monkeypatch, **{field: value})
+    with pytest.raises(ValueError, match="frozen red-algal taxon"):
+        verify.verify_control("psbx", output)
 
 
 def test_zein_control_pins_one_family_pair_and_two_model_spans():

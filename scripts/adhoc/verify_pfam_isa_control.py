@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Purpose: verify a published Pfam ISA control against its frozen scientific expectations.
-Inputs: canary/panel/luciferase/zein, one completed scan directory and this repository's tracked controls.
+Inputs: canary/panel/luciferase/zein/psbx, one completed scan directory and this repository's tracked controls.
 Output: a JSON summary with run and occurrence IDs. Reads local files only.
 Issue/design: PR #1569, Swiss-Prot ISA contract and canary. Date: 2026-12-12.
 """
@@ -23,6 +23,11 @@ ZEIN_MODEL_SHA256 = "409fce1149d0d26694b01971aa437d15c13c530cef5e06152e8df78bfe5
 
 def control(case):
     """Return target SV/digest and each expected model/protein domain list."""
+    if case == "psbx":
+        pid = "UniProtKB:P51197"
+        return {pid: (1, "9c31295dc615b7f174143ecdcc1ecea8d9d9e387015304c2f01918bb6417e8c1")}, {
+            ("PF06596.17", pid): [(1, 39, "65.9", 1, 39)],
+        }
     if case == "zein":
         pid = "UniProtKB:P02859"
         return {pid: (1, "71873aff92383572461c6a58978c671f5de9ff32bbbac1b2c0b736c6ecfbc41f")}, {
@@ -83,6 +88,8 @@ def verify_control(case: str, result: Path):
             raise ValueError(f"control target differs from its frozen sequence identity: {pid}")
         if case == "zein" and (target.get("taxon_id"), target.get("taxon_label")) != ("NCBITaxon:4577", "Zea mays"):
             raise ValueError(f"zein control target differs from the frozen maize taxon: {pid}")
+        if case == "psbx" and (target.get("taxon_id"), target.get("taxon_label")) != ("NCBITaxon:2787", "Porphyra purpurea"):
+            raise ValueError(f"PsbX control target differs from the frozen red-algal taxon: {pid}")
         targets[pid] = dict(target, sequence=sequence)
     accessions = sorted({acc for acc, _ in expected})
     revisions = {model["revision"] for model in plan["models"]}
@@ -108,7 +115,7 @@ def verify_control(case: str, result: Path):
             interval, = occ["intervals"]
             native = evidence[occ["occurrence_id"]]["native"]
             alignment = (interval["start"], interval["end"], native["domain_score_bits"])
-            if case == "zein":
+            if case in {"zein", "psbx"}:
                 alignment += (native["hmm_from"], native["hmm_to"])
             observed[(acc, occ["protein_id"])].append(alignment)
     if observed != expected:
@@ -119,7 +126,7 @@ def verify_control(case: str, result: Path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    ap.add_argument("control", choices=("canary", "panel", "luciferase", "zein"))
+    ap.add_argument("control", choices=("canary", "panel", "luciferase", "zein", "psbx"))
     ap.add_argument("result", type=Path)
     args = ap.parse_args()
     try:

@@ -43,8 +43,16 @@ PILOT_MODELS = {
     "PF01559.22": ("zein-pf01559", "409fce1149d0d26694b01971aa437d15c13c530cef5e06152e8df78bfe53d334"),
     "PF03952.22": ("enolase-n-pf03952", "6f83d04c85f6b332568cf1a6005d1ca03fa8a274501c34d7fbd7a5459a6c0992"),
     "PF05295.17": ("luciferase-n-pf05295", "daec1c5b7e0efd7a859d4bf532b26c2abc9f073f1b537854cde846187f362dc3"),
+    "PF05969.17": ("psii-ycf12-pf05969", "9c7855876f79e57bfd2906f0997acad804437200cc34738311f1002d1c0643f3"),
+    "PF06514.18": ("psbu-pf06514", "4f9617e7507e509e3f9128ad311adb269551b03e0643d3b6fba3c6b6a5442149"),
+    "PF06596.17": ("psbx-pf06596", "c130b2990623ba1e817324b6b2aa3f658918e552437e8f99b68b7ed8d5cb258d"),
+    "PF07465.19": ("psam-pf07465", "fe28a489772baa04b86ca31d7c63c2a085c6450b34f3234b02e3b2b2a0df374d"),
+    "PF08041.17": ("petm-pf08041", "dedad630ad796f8dd811b9aae83dc94277084828f0215f7ff94a61c80222ac7f"),
     "PF10285.15": ("luciferase-cat-pf10285", "3da53f30d6c6d55b8127ebeba9fcf527b7b5f5556afa06f5bc11f3554b52564e"),
 }
+FAMILY_MODELS = frozenset({"PF01559.22", "PF05969.17", "PF06514.18", "PF06596.17", "PF07465.19", "PF08041.17"})
+# The older PetM record has the same identifier and exact synonym but describes subunit IV (#1810).
+PETM_TRAIT_SHA256 = "eac8a58dbae651c2914874c78349214c22a5a53ec626279e0d460a492160bd00"
 PFAM_URL = "https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/Pfam-A.hmm.gz"
 CATALOGUE = "data/methods/methods.yaml"
 CONTROLS = ("data/methods/enolase-specificity-controls.tsv",
@@ -59,14 +67,15 @@ def _sha(raw: bytes) -> str:
 def _require_commit(repo: Path, revision: str) -> None:
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("PTM revision must be a full Git commit SHA")
-    kind = subprocess.run(["git", "-C", repo, "cat-file", "-t", revision], capture_output=True)
+    # The recorded revision must replay without any checkout-local replacement refs.
+    kind = subprocess.run(["git", "--no-replace-objects", "-C", repo, "cat-file", "-t", revision], capture_output=True)
     if kind.returncode or kind.stdout != b"commit\n":
         raise ValueError(f"unavailable PTM commit {revision}")
 
 
 def _git_blob(repo: Path, revision: str, path: str) -> bytes:
     blob = subprocess.run(
-        ["git", "-C", repo, "cat-file", "blob", f"{revision}:{path}"], capture_output=True
+        ["git", "--no-replace-objects", "-C", repo, "cat-file", "blob", f"{revision}:{path}"], capture_output=True
     )
     if blob.returncode:
         raise ValueError(f"missing pinned PTM file {revision}:{path}")
@@ -154,7 +163,7 @@ def load_models(repo: Path, revision: str, model_paths: list[Path]) -> list[tupl
             raise ValueError(f"duplicate Pfam model {accession}")
         name, length, ga = profile_metadata(raw, accession)
         slug, digest = PILOT_MODELS[accession]
-        category = "family" if accession == "PF01559.22" else "domain"
+        category = "family" if accession in FAMILY_MODELS else "domain"
         trait_path = f"data/traits/sequence/{category}/pfam/{slug}.yaml"
         trait_bytes = _git_blob(repo, revision, trait_path)
         trait = yaml.safe_load(trait_bytes)
@@ -166,12 +175,15 @@ def load_models(repo: Path, revision: str, model_paths: list[Path]) -> list[tupl
                 or not any(s.get("synonym_type") == "EXACT_SYNONYM" and s.get("synonym_text") == name
                            for s in trait.get("synonyms", []))):
             raise ValueError(f"trait does not map exactly to Pfam model {accession}")
+        trait_sha256 = _sha(trait_bytes)
+        if accession == "PF08041.17" and trait_sha256 != PETM_TRAIT_SHA256:
+            raise ValueError("expected the corrected PetM subunit 7 record from PR #1780")
         mapping = {
             "trait_id": trait_id, "model_accession": accession, "model_name": name,
             "model_length": length, "model_sha256": digest, "sequence_ga": float(ga[0]),
             "domain_ga": float(ga[1]), "pfam_release": "38.2", "source_url": PFAM_URL,
             "archive_sha256": PFAM_SHA256, "license": "CC0-1.0",
-            "trait_path": trait_path, "trait_sha256": _sha(trait_bytes),
+            "trait_path": trait_path, "trait_sha256": trait_sha256,
             "catalogue_path": CATALOGUE, "catalogue_sha256": _sha(catalogue_bytes),
             "method": eligible[0],
         }
