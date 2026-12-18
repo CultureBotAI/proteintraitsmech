@@ -91,6 +91,24 @@ def test_bad_inputs_never_publish(tmp_path, bad):
     assert not (tmp_path / "panel").exists()
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_source_specific_fragment_status(tmp_path, reverse):
+    # #1839. A shared accession may only have a marker in Swiss-Prot.
+    marked = SP.replace(" OS=", " (Fragments) OS=")
+    inputs = [source(tmp_path, panel.SWISS, marked), source(tmp_path, CANONICAL, SP)]
+    if reverse:
+        inputs.reverse()
+    dest = tmp_path / "panel"
+    result = panel.generate(inputs, tmp_path, dest)
+    assert result["totals"]["fragment_marker_differences"] == 1
+    assert result["totals"]["fragments"] == 1
+    with (dest / "accessions.tsv").open() as fh:
+        (row,) = csv.DictReader(fh, delimiter="\t")
+    assert row["fragment_files"] == panel.SWISS
+    assert row["fragment"] == "1"
+    assert set(row["source_files"].split(",")) == {panel.SWISS, CANONICAL}
+
+
 def test_truncated_wrong_or_changed_input(tmp_path):
     item = source(tmp_path, panel.SWISS, SP)
     with pytest.raises(ValueError, match="count mismatch"):

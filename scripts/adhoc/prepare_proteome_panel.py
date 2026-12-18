@@ -109,7 +109,7 @@ class Protein:
     taxon: str
     version: str
     database: str
-    fragment: bool
+    fragment_files: tuple[str, ...]
     files: tuple[str, ...]
 
 
@@ -150,6 +150,9 @@ def collect(inputs, directory):
             ):
                 raise ValueError(f"invalid record in {src.name}: {pid}")
             sv = version[1] if version else ""
+            description = label.partition(" OS=")[0]
+            marker = description.endswith((" (Fragment)", " (Fragments)"))
+            marked = (src.name,) if marker else ()
             old = proteins.get(pid)
             if old is not None:
                 if src.name in old.files:
@@ -157,8 +160,9 @@ def collect(inputs, directory):
                 if (old.sequence, old.taxon, old.version, old.database) != (seq, taxon[1], sv, db):
                     raise ValueError(f"conflicting records for {pid} in {src.name}")
                 old.files += (src.name,)
+                old.fragment_files += marked
             else:
-                proteins[pid] = Protein(seq, taxon[1], sv, db, "(Fragment" in label, (src.name,))
+                proteins[pid] = Protein(seq, taxon[1], sv, db, marked, (src.name,))
                 added += 1
             rows += 1
             residues += len(seq)
@@ -202,7 +206,7 @@ def write_panel(proteins, counts, folder):
     ):
         table.write(
             "protein_id\trepresentative_id\ttaxon_id\tdatabase\tsequence_version\t"
-            "fragment\tlength\tsequence_sha256\tsource_files\n"
+            "fragment\tlength\tsequence_sha256\tsource_files\tfragment_files\n"
         )
         for pid in sorted(proteins):
             p = proteins[pid]
@@ -213,14 +217,17 @@ def write_panel(proteins, counts, folder):
                 unique.write(record)
                 totals["unique_residues"] += len(p.sequence)
             sha = hashlib.sha256(p.sequence.encode("ascii")).hexdigest()
+            fragment = bool(p.fragment_files)
             table.write(
                 f"{pid}\t{representative}\tNCBITaxon:{p.taxon}\t{p.database}\t{p.version}\t"
-                f"{int(p.fragment)}\t{len(p.sequence)}\t{sha}\t{','.join(p.files)}\n"
+                f"{int(fragment)}\t{len(p.sequence)}\t{sha}\t{','.join(p.files)}\t"
+                f"{','.join(p.fragment_files)}\n"
             )
             totals["residues"] += len(p.sequence)
             totals[p.database] += 1
             totals["isoform_ids"] += int("-" in pid)
-            totals["fragments"] += int(p.fragment)
+            totals["fragments"] += int(fragment)
+            totals["fragment_marker_differences"] += int(0 < len(p.fragment_files) < len(p.files))
     totals.update(
         accessions=len(proteins),
         unique_sequences=len(best),

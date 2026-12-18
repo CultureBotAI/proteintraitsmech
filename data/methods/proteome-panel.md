@@ -71,6 +71,10 @@ without an isoform suffix. Accession order breaks ties.
 Use the `representative_id` column of `accessions.tsv` to recover the matching
 `protein_id` values. Each row retains its own source files, taxon, database,
 length and sequence digest. A blank version means UniProt omitted it from the
-header. Keep isoform coordinates on that isoform. Sequence equality does not
+header. The `fragment` flag is set if any source marks the entry as a fragment.
+Compare `fragment_files` with `source_files` for the individual observations.
+For example, 14 maize IDs carry a marker only in Swiss-Prot. The absence of a
+marker does not establish completeness. Keep isoform coordinates on that isoform.
+Sequence equality does not
 establish taxon-specific function or authorize a canonical example. The
 collection builder writes no trait records, registry entries or ISA assertions.
