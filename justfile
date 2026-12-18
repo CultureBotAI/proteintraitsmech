@@ -1163,6 +1163,15 @@ fetch-sfld-models:
     python3 scripts/fetch_source.py "$base/sfld_sites.annot" "$dest/sfld_sites.annot" --sha256 60ee2408e5bb2bed2eba4ee2101e219b74dcee7abb2bc03aba9e3e905dcf8c66
     python3 scripts/fetch_source.py "$base/sfld_hierarchy_flat.txt" "$dest/sfld_hierarchy_flat.txt" --sha256 e9d379421227fb9eb3c5eb259d2a925c321a7bf1e697055d361f7397b53f86b9
 
+# Private, release-pinned search targets. Keep separate from the reviewed ISA selector.
+fetch-proteome-panel *args:
+    #!/usr/bin/env bash
+    exec uv run python scripts/adhoc/prepare_proteome_panel.py fetch "$@"
+
+proteome-panel *args:
+    #!/usr/bin/env bash
+    exec uv run python scripts/adhoc/prepare_proteome_panel.py "$@"
+
 # Select a deterministic, release-pinned Swiss-Prot pilot cohort for ISA scans.
 select-swiss-prot-pilot *args:
     #!/usr/bin/env bash
