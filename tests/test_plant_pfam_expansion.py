@@ -4,6 +4,7 @@ import csv
 import gzip
 import hashlib
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -74,11 +75,30 @@ def test_catalogue_is_frozen_with_one_version_per_profile(monkeypatch):
         inputs._plant_catalogue(duplicate)
 
 
-def test_all_plant_pins_resolve_to_empty_traits():
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+def test_selector_starts_without_an_installed_catalogue(tmp_path):
+    folder = tmp_path / "scripts/adhoc"
+    folder.mkdir(parents=True)
+    for name in ("select_plant_pfam.py", "plant_panel_inputs.py"):
+        shutil.copyfile(ROOT / "scripts/adhoc" / name, folder / name)
+    result = subprocess.check_output([sys.executable, "-I", folder / "select_plant_pfam.py", "--help"],
+                                     cwd=tmp_path)
+    assert b"--panel" in result
+
+
+def test_scanner_supports_all_catalogue_models():
     for acc, row in inputs.PLANT_MODELS.items():
         assert inputs.PILOT_MODELS[acc] == (row["slug"], row["model_sha256"])
         assert (acc in inputs.FAMILY_MODELS) == (row["category"] == "family")
+
+
+@pytest.mark.parametrize("revision", [select.BASE, panel.REVISION])
+def test_all_plant_pins_resolved_to_empty_traits_at_run_time(revision):
+    # A later canonical promotion must not rewrite the historical denominator.
+    exists = subprocess.run(["git", "--no-replace-objects", "cat-file", "-e", revision],
+                            cwd=ROOT, capture_output=True)
+    if exists.returncode:
+        pytest.skip(f"Fetch original PTM commit {revision} to verify historical trait bytes")
+    for acc, row in inputs.PLANT_MODELS.items():
         path = f"data/traits/sequence/{row['category']}/pfam/{row['slug']}.yaml"
         raw = inputs._git_blob(ROOT, revision, path)
         assert hashlib.sha256(raw).hexdigest() == row["trait_sha256"]
@@ -86,6 +106,30 @@ def test_all_plant_pins_resolve_to_empty_traits():
         assert record["identifier"] == "Pfam:" + acc.split(".")[0]
         assert not record.get("canonical_examples")
         assert any(s["synonym_type"] == "EXACT_SYNONYM" for s in record["synonyms"])
+
+
+def test_new_scan_rejects_unreviewed_plant_trait_revision(tmp_path, monkeypatch):
+    acc = "PF28667.1"
+    row = inputs.PLANT_MODELS[acc]
+    model = tmp_path / "test.hmm"
+    model.write_bytes(b"HMMER3/f [test]\nNAME  PTAC12\nACC   PF28667.1\nLENG  4\nALPH  amino\nGA    5 6;\n//\n")
+    monkeypatch.setitem(inputs.PILOT_MODELS, acc, (row["slug"], panel.sha(model.read_bytes())))
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    original = inputs._git_blob
+
+    def changed(repo, commit, path):
+        if path == inputs.CATALOGUE:
+            return original(repo, commit, path)
+        return yaml.safe_dump({
+            "identifier": "Pfam:PF28667", "trait_axis": "SEQUENCE", "term_kind": "CLASS",
+            "trait_category": "SEQ_" + row["category"].upper(),
+            "synonyms": [{"synonym_type": "EXACT_SYNONYM", "synonym_text": "PTAC12"}],
+            "canonical_examples": [{"protein_id": PID}],
+        }).encode()
+
+    monkeypatch.setattr(inputs, "_git_blob", changed)
+    with pytest.raises(ValueError, match="differs from the reviewed plant mapping"):
+        inputs.load_models(ROOT, revision, [model])
 
 
 def test_lead_is_never_a_hit_without_alignment():
@@ -109,13 +153,25 @@ def test_example_prefers_model_span_among_nonfragment_leads():
         tables["occurrences"].append({
             "protein_id": pid, "sequence_length": 600, "uniprot_release": "2026_04", "sequence_version": 1,
             "evidence_class": "ISA", "occurrence_id": f"test-{pid}",
+            "model_accession": acc, "trait_id": mapping["trait_id"], "intervals": [{"start": 8, "end": end + 7}],
         })
-        tables["evidence"].append({"native": {
+        tables["evidence"].append({"occurrence_id": f"test-{pid}", "native": {
+            "target_name": pid, "target_length": 600, "query_accession": acc, "query_length": 527,
             "hmm_from": 1, "hmm_to": end, "alignment_from": 8, "alignment_to": end + 7,
             "domain_score_bits": score,
         }})
     result = panel.example_row(mapping, info, tables, records)
     assert (result["protein_id"], result["alignment_from"], result["alignment_to"]) == (second, 8, 532)
+    evidence = tables["evidence"]
+    with pytest.raises(ValueError, match="evidence disagrees"):
+        panel.example_row(mapping, info, dict(tables, evidence=evidence[::-1]), records)
+    for change in ({"occurrence_id": "wrong"}, {"native": dict(evidence[1]["native"], alignment_from=9)},
+                   {"native": dict(evidence[1]["native"], query_accession="PF00001.1")},
+                   {"native": dict(evidence[1]["native"], target_name=third)}):
+        changed = evidence.copy()
+        changed[1] = changed[1] | change
+        with pytest.raises(ValueError, match="evidence disagrees"):
+            panel.example_row(mapping, info, dict(tables, evidence=changed), records)
 
 
 def test_example_export_requires_replay(monkeypatch, tmp_path):
@@ -130,8 +186,14 @@ def test_example_export_requires_replay(monkeypatch, tmp_path):
 
 def test_published_examples_cover_catalogue_once_and_stay_within_bounds():
     path = ROOT / "data/methods/plant-pfam-examples.tsv"
+    assert panel.sha(path.read_bytes()) == "9de2f080a8a555a0cf0aa00d82c47cbf374a5108644a6a0b7f2cf37e9917e385"
     with path.open(encoding="ascii") as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
+    assert len(rows) == 40 and len({r["protein_id"] for r in rows}) == 32
+    totals = {"lead_pairs": 118, "recovered_pairs": 118, "isa_pairs": 245, "isa_occurrences": 253,
+              "additional_sequences": 184, "discovery_alignments": 187}
+    for column, expected in totals.items():
+        assert sum(int(r[column]) for r in rows) == expected
     assert [r["model_accession"] for r in rows] == sorted(inputs.PLANT_MODELS)
     assert len({r["occurrence_id"] for r in rows}) == len(rows)
     for row in rows:

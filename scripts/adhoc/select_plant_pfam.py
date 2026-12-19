@@ -19,8 +19,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from adhoc.scan_plant_panel import MANIFEST, accession_rows, eligible, sha  # noqa: E402
-from pfam_isa_inputs import _git_blob  # noqa: E402
+from adhoc.plant_panel_inputs import MANIFEST, accession_rows, eligible, sha  # noqa: E402
 
 BASE = "7cc0f5e2c50bea92e759ed72f595c241a2f3d076"
 DAT = "c87208822a56e8ae0d6bf5072c287b35e42a8b9f25e8bd771389abc5b7a29c38"
@@ -103,8 +102,6 @@ def traits(ids):
         raw = response.read(int(size))
         if kind != b"blob" or response.read(1) != b"\n":
             raise ValueError(f"invalid Git response for {path}")
-        if b"canonical_examples:" in raw and b"EXACT_SYNONYM" not in raw:
-            continue
         trait = yaml.safe_load(raw)
         if trait["identifier"] != "Pfam:" + key:
             raise ValueError(f"mismatched identifier in {path}")
@@ -128,7 +125,7 @@ def main():
         raise ValueError("expected the frozen source and panel")
     checksum = json.loads(manifest)["sha256"]["accessions.tsv"]
     ledger = args.panel / "accessions.tsv"
-    prior = yaml.safe_load(_git_blob(ROOT, BASE, "src/proteintraitsmech/schema/isa_occurrence.yaml"))
+    prior = yaml.safe_load(git("cat-file", "blob", f"{BASE}:src/proteintraitsmech/schema/isa_occurrence.yaml"))
     exclude = {k.split(":")[1] for k in prior["enums"]["PfamPilotTrait"]["permissible_values"]}
     if args.plan:
         if sha(ledger.read_bytes()) != checksum:

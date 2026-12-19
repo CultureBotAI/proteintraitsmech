@@ -3,7 +3,7 @@
 **Every selected profile produced an ISA example for a previously empty PTM
 trait.** The 19 December 2026 run added 31 domain and nine family profiles to
 the 17 supported by the [first panel](plant-pfam-panel.md). All 40 records
-still have empty canonical example lists. The
+lacked canonical examples at the selection and scan revisions. The
 [review table](../data/methods/plant-pfam-examples.tsv) gives one measured
 lead per trait, with protein and sequence version, alignment coordinates,
 model span, domain bit score and occurrence ID.
@@ -141,3 +141,10 @@ nonfragment lead with the widest aligned profile span, then highest domain
 score, then accession and target interval. A missing measured lead leaves the
 example fields empty. All positions are 1-based and inclusive. Target
 alignment columns and profile columns describe different sequences.
+
+The SHA-256 of the replayed review table is
+`9de2f080a8a555a0cf0aa00d82c47cbf374a5108644a6a0b7f2cf37e9917e385`.
+The original run's `screen/summary.json` has SHA-256
+`7b0ee773ca172d397bf8f311f5a16aa98b5328aa4b028aeca6cd501bdf8f502d`.
+The offline test checks the table bytes and counts. Verifying the underlying
+measurements requires the panel and native run files.
