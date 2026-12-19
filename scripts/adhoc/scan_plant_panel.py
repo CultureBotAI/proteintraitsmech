@@ -9,6 +9,7 @@ import argparse
 from collections import Counter, defaultdict
 import csv
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
@@ -48,9 +49,8 @@ def controls():
         proteins, expected = control(case)
         for (acc, pid), domains in expected.items():
             pins[acc] = (pid, *proteins[pid], domains)
-    for table in ("photosystem", "petm"):
-        raw = _git_blob(ROOT, REVISION, f"data/methods/{table}-isa-controls.tsv" if table == "photosystem"
-                        else "data/methods/petm-isa-control.tsv")
+    for name in ("photosystem-isa-controls.tsv", "petm-isa-control.tsv"):
+        raw = _git_blob(ROOT, REVISION, f"data/methods/{name}")
         for row in csv.DictReader(raw.decode().splitlines(), delimiter="\t"):
             domains = [(int(row["alignment_from"]), int(row["alignment_to"]), row["domain_score_bits"],
                         int(row["hmm_from"]), int(row["hmm_to"]))]
@@ -80,18 +80,26 @@ def load_panel(folder):
     return panel, targets
 
 
-def metadata(path, selected, targets):
+def accession_rows(path, checksum):
+    """Hash and parse the same snapshot, even if the source is replaced during a scan."""
+    raw = checked_bytes(path)
+    if sha(raw) != checksum:
+        raise ValueError("accession metadata digest mismatch")
+    with io.TextIOWrapper(io.BytesIO(raw), encoding="ascii", newline="") as stream:
+        yield from csv.DictReader(stream, delimiter="\t")
+
+
+def metadata(path, selected, targets, checksum):
     """Keep aliases for accounting only. Never transfer the representative's evidence."""
     result = defaultdict(list)
-    with path.open(encoding="ascii", newline="") as stream:
-        for row in csv.DictReader(stream, delimiter="\t"):
-            rep = row["representative_id"]
-            if rep not in selected:
-                continue
-            seq = targets[rep]["sequence"]
-            if len(seq) != int(row["length"]) or sha(seq.encode()) != row["sequence_sha256"]:
-                raise ValueError(f"sequence differs from representative {rep}")
-            result[rep].append(row)
+    for row in accession_rows(path, checksum):
+        rep = row["representative_id"]
+        if rep not in selected:
+            continue
+        seq = targets[rep]["sequence"]
+        if len(seq) != int(row["length"]) or sha(seq.encode()) != row["sequence_sha256"]:
+            raise ValueError(f"sequence differs from representative {rep}")
+        result[rep].append(row)
     if result.keys() != selected:
         raise ValueError("missing accession metadata")
     return result
@@ -135,7 +143,7 @@ def partition(mapping, hits, search, records, run_id):
                 "sequence_length": int(rep["length"]), "sequence_sha256": rep["sequence_sha256"],
             }
         elif not any(map(swiss, rows)):
-            additions.update(["additional_sequences"])
+            additions["additional_sequences"] += 1
         for row in rows:
             if not swiss(row):
                 additions["additional_accessions"] += 1
@@ -144,7 +152,7 @@ def partition(mapping, hits, search, records, run_id):
     direct = [h for h in hits if h.target_name in reviewed]
     occurrences, evidence, _ = normalized_tables(direct, mapping, reviewed, search, run_id)
     discovery = [
-        {"trait_id": mapping["trait_id"], "representative": representative(records[h.target_name]),
+        {"run_id": run_id, "trait_id": mapping["trait_id"], "representative": representative(records[h.target_name]),
          "native": h.as_dict(), "raw_sha256": search["domtblout_sha256"]}
         for h in hits if h.target_name not in reviewed
     ]
@@ -156,6 +164,21 @@ def partition(mapping, hits, search, records, run_id):
     }
     return info, {"occurrences": occurrences, "evidence": evidence, "discovery": discovery}
 
+
+def check_inventory(root, models):
+    partitions = {m["model_accession"] for m, _ in models}
+    files = {"model.hmm", "main.out", "hits.domtblout", "stderr.log", "search.json",
+             "occurrences.jsonl.gz", "evidence.jsonl.gz", "discovery.jsonl.gz"}
+    expected = partitions | {"plan.json", "summary.json", "targets.fasta"}
+    expected.update(f"{acc}/{name}" for acc in partitions for name in files)
+    if root.is_symlink() or {p.relative_to(root).as_posix() for p in root.rglob("*")} != expected:
+        raise ValueError("unexpected or missing paths in plant screen")
+    for name in expected:
+        path = root / name
+        if path.is_symlink() or not (path.is_dir() if name in partitions else path.is_file()):
+            raise ValueError(f"wrong file type in plant screen: {name}")
+
+
 def execute(root, source, models, targets, plan, pins, executable, verify):
     def save(path, data):
         if verify:
@@ -163,6 +186,8 @@ def execute(root, source, models, targets, plan, pins, executable, verify):
         else:
             path.write_bytes(json_bytes(data))
 
+    if verify:
+        check_inventory(root, models)
     save(root / "plan.json", plan)
     if not verify:
         shutil.copyfile(source / "unique.fasta", root / "targets.fasta")
@@ -184,11 +209,11 @@ def execute(root, source, models, targets, plan, pins, executable, verify):
         save(receipt, search)
         measurements[acc] = (mapping, hits, search)
         selected.update(h.target_name for h in hits)
-    records = metadata(source / "accessions.tsv", selected, targets)
-    if digest(source / "accessions.tsv") != plan["accessions_sha256"]:
-        raise ValueError("accessions changed while searching")
+    records = metadata(source / "accessions.tsv", selected, targets, plan["accessions_sha256"])
     summaries = {}
-    run_id = "plant-panel:" + value_sha256(plan)
+    plan_hash = value_sha256(plan)
+    receipts = {acc: search for acc, (_, _, search) in measurements.items()}
+    run_id = "plant-panel:" + value_sha256({"plan_sha256": plan_hash, "receipts": receipts})
     for acc, (mapping, hits, search) in measurements.items():
         info, tables = partition(mapping, hits, search, records, run_id)
         if acc in pins:
@@ -197,13 +222,27 @@ def execute(root, source, models, targets, plan, pins, executable, verify):
             result_table(root / acc / f"{key}.jsonl.gz", rows, verify)
         summaries[acc] = info
     summary = {
-        "run_id": run_id, "models": summaries, "distinct_hit_sequences": len(selected),
+        "run_id": run_id, "plan_sha256": plan_hash,
+        "models": summaries, "distinct_hit_sequences": len(selected),
         "traits_with_isa": sorted(k for k, v in summaries.items() if v["isa_pairs"]),
         "new_models_with_isa": sorted(k for k in NEW & summaries.keys() if summaries[k]["isa_pairs"]),
         "traits_gained_over_swiss": sorted(k for k, v in summaries.items()
                                            if v["sequences"] and v["additional_sequences"] == v["sequences"]),
     }
     save(root / "summary.json", summary)
+    return summary
+
+
+def publish(dest, inputs):
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        stage = Path(tmp) / "panel"
+        stage.mkdir(mode=0o700)
+        execute(stage, *inputs, verify=False)
+        summary = execute(stage, *inputs, verify=True)
+        with publication_lock(dest.parent):
+            if dest.exists() or dest.is_symlink():
+                raise FileExistsError(dest)
+            stage.rename(dest)
     return summary
 
 
@@ -241,16 +280,8 @@ def main():
                           "totals": panel["totals"], "plan_sha256": value_sha256(plan)}))
         return
     inputs = args.panel, models, targets, plan, pins, binary
-    if args.apply:
-        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-            stage = Path(tmp) / "panel"
-            stage.mkdir(mode=0o700)
-            execute(stage, *inputs, verify=False)
-            with publication_lock(dest.parent):
-                if dest.exists() or dest.is_symlink():
-                    raise FileExistsError(dest)
-                stage.rename(dest)
-    print(json.dumps(execute(dest, *inputs, verify=True), indent=2, sort_keys=True))
+    summary = publish(dest, inputs) if args.apply else execute(dest, *inputs, verify=True)
+    print(json.dumps(summary, indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from adhoc import scan_plant_panel as panel  # noqa: E402
+from adhoc.compare_panel_psbx import compare  # noqa: E402
 import pfam_isa_inputs as inputs  # noqa: E402
 from pfam_isa_occurrence import SCHEMA  # noqa: E402
 from test_enolase_specificity_panel import ACCESSION, NEGATIVE  # noqa: E402
@@ -79,12 +80,25 @@ def test_end_to_end_partition_and_replay(tmp_path, monkeypatch, kind):
         assert bool(rows) == (kind in ("tr", "isoform") if name == "discovery" else swiss)
         if name == "occurrences" and rows:
             assert {r["protein_id"] for r in rows} == {NEGATIVE}
+        elif name != "occurrences" and rows:
+            assert {r["run_id"] for r in rows} == {summary["run_id"]}
+    if swiss:
+        again = tmp_path / "repeat"
+        repeated = panel.publish(again, args[1:])
+        assert repeated["plan_sha256"] == summary["plan_sha256"]
+        assert repeated["run_id"] != summary["run_id"]
+        assert (out / ACCESSION / "occurrences.jsonl.gz").read_bytes() == (
+            again / ACCESSION / "occurrences.jsonl.gz"
+        ).read_bytes()
+        (again / "orphan").mkdir()
+        with pytest.raises(ValueError, match="unexpected or missing"):
+            panel.execute(again, *args[1:], verify=True)
     (out / "summary.json").write_text("{}")
     with pytest.raises(ValueError, match="differs from reconstruction"):
         panel.execute(*args, verify=True)
 
 
-def test_control_miss_or_changed_sequence_fails():
+def test_control_miss_fails():
     pins, expected = panel.control("psbx")
     (model, pid), = expected
     pin = pid, *pins[pid], expected[model, pid]
@@ -102,4 +116,43 @@ def test_alias_must_match_target_sequence(tmp_path):
     table = tmp_path / "table.tsv"
     table.write_text("representative_id\tlength\tsequence_sha256\nP\t2\tbad\n")
     with pytest.raises(ValueError, match="sequence differs"):
-        panel.metadata(table, {"P"}, {"P": {"sequence": "AA"}})
+        panel.metadata(table, {"P"}, {"P": {"sequence": "AA"}}, panel.digest(table))
+
+
+def test_changed_table_cannot_supply_alternate_review_flags(tmp_path):
+    table = tmp_path / "accessions.tsv"
+    table.write_text("database\ntr\n")
+    checksum = panel.digest(table)
+    table.write_text("database\nsp\n")
+    with pytest.raises(ValueError, match="digest mismatch"):
+        list(panel.accession_rows(table, checksum))
+
+
+def test_failed_replay_never_publishes(tmp_path, monkeypatch):
+    dest = tmp_path / "published"
+
+    def fail_on_replay(stage, verify):
+        assert not dest.exists()
+        if verify:
+            assert (stage / "plan.json").read_bytes()
+            raise ValueError("replay failed")
+        (stage / "plan.json").write_bytes(b"{}")
+
+    monkeypatch.setattr(panel, "execute", fail_on_replay)
+    with pytest.raises(ValueError, match="replay failed"):
+        panel.publish(dest, ())
+    assert not dest.exists()
+
+
+def test_psbx_alias_comparison_and_version_check():
+    rep = "UniProtKB:P00001"
+    seq = panel.sha(b"AA")
+    row = {"sequence_sha256": seq, "source_files": panel.SWISS, "database": "sp",
+           "sequence_version": "1", "taxon_id": "NCBITaxon:1", "length": "2", "representative_id": rep}
+    old = {acc: ("1", "1", ["AA"]) for acc in ["P00001", "P00002"]}
+    current = {"UniProtKB:" + acc: dict(row, protein_id="UniProtKB:" + acc) for acc in old}
+    args = [(acc, "1", 2, 1, 2) for acc in old], old, current, {(rep, seq, 2, 1, 2)}
+    assert compare(*args) == {"exact_direct": 1, "exact_via_identical_sequence": 1}
+    current[rep]["sequence_version"] = "2"
+    with pytest.raises(ValueError, match="sequence identity differs"):
+        compare(*args)

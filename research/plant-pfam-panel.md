@@ -45,6 +45,25 @@ inclusive target alignment. The scan leaves canonical examples unchanged.
 The 280 accession–trait associations obtained by counting identical aliases
 include 16 aliases without independent measurements.
 
+## Five examples for curator review
+
+These Swiss-Prot 2026_04 representatives have no fragment flag. Within
+each new model I selected the widest aligned span of profile positions,
+breaking ties by domain score. The target and profile columns use separate
+coordinate systems. The alignments establish sequence similarity only.
+
+| Model | UniProtKB | Sequence version | Target residues / length | Profile positions / length | Domain bits |
+| --- | --- | ---: | --- | --- | ---: |
+| Ycf66_N | [P49837](https://www.uniprot.org/uniprotkb/P49837/entry) | 1 | 10–85 / 99 | 1–76 / 76 | 89.5 |
+| PsaX | [P58566](https://www.uniprot.org/uniprotkb/P58566/entry) | 2 | 9–43 / 44 | 1–35 / 35 | 78.2 |
+| Ycf34 | [P51229](https://www.uniprot.org/uniprotkb/P51229/entry) | 1 | 1–72 / 76 | 1–74 / 78 | 92.2 |
+| YCF15-A | [Q1KXP9](https://www.uniprot.org/uniprotkb/Q1KXP9/entry) | 1 | 1–27 / 53 | 1–27 / 27 | 70.2 |
+| Ycf73 | [P0C310](https://www.uniprot.org/uniprotkb/P0C310/entry) | 1 | 2–246 / 249 | 1–245 / 245 | 556.7 |
+
+Check YCF15-A first. Its only reviewed match spans the model but covers
+just 27 of 53 target residues. Keep these examples in ISA until the
+separate canonical grounding and review process is complete.
+
 ## Reproduction
 
 Use the frozen panel from [PR 1838](https://github.com/CultureBotAI/proteintraitsmech/pull/1838)
@@ -85,8 +104,11 @@ for model in "$OUT"/profiles/*.hmm; do batch+=(--model "$model"); done
 ```
 
 The M5 summary SHA-256 was
-`83b953b1816732072998130d9e82fc5774ebfb1afc864a7e0c8bd295cdbfd0c7`.
-The run ID includes the executable digest and will differ on other machines.
+`6464ddb2702007d65360dbde47a9aef524ce816f6a76d89144a8ba2a71573ede`.
+The plan digest covers the inputs and executable. Each run ID also binds
+the native receipts and changes on reexecution. The two independent runs
+had the same occurrence digest, `070112a9cec8912367ae43e3cf399a6296fbf7ca683f9d6d6e68c618f47fe4a0`,
+over decompressed occurrence JSONL concatenated in ascending model order.
 
 ## Independent PsbX interval comparison
 

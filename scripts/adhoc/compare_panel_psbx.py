@@ -8,14 +8,14 @@ to the representative alignment. No evidence is assigned to aliases.
 
 import argparse
 from collections import Counter
-import csv
 import gzip
+import io
 import json
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from adhoc.scan_plant_panel import MANIFEST, digest, eligible, sha  # noqa: E402
+from adhoc.scan_plant_panel import MANIFEST, accession_rows, eligible, sha  # noqa: E402
 from pfam_isa_occurrence import validate_occurrence  # noqa: E402
 
 PROVIDER = "c75a9b12c8541892900c29010a4bc7ea15181e92ced43d2769c276a430f3ae79"
@@ -26,7 +26,7 @@ OCCURRENCES = "e7b3458e6623024254e96c4a0b276c09917bcdbd99e30cc23e06d200e53a36b7"
 def previous(fasta, wanted):
     records = {}
     selected = None
-    with gzip.open(fasta, "rt", encoding="ascii") as stream:
+    with gzip.open(io.BytesIO(fasta), "rt", encoding="ascii") as stream:
         for line in stream:
             if line.startswith(">"):
                 prefix, acc, text = line.split("|", 2)
@@ -72,15 +72,13 @@ def main():
     raw = args.provider.read_bytes()
     manifest = (args.panel / "manifest.json").read_bytes()
     table = args.panel / "accessions.tsv"
-    if sha(raw) != PROVIDER or digest(args.fasta) != FASTA or sha(manifest) != MANIFEST:
+    fasta = args.fasta.read_bytes()
+    if sha(raw) != PROVIDER or sha(fasta) != FASTA or sha(manifest) != MANIFEST:
         raise ValueError("unexpected comparison inputs")
     locations = json.loads(raw)["locations"]
-    old = previous(args.fasta, {row[0] for row in locations})
-    with table.open(encoding="ascii") as stream:
-        current = {row["protein_id"]: row for row in csv.DictReader(stream, delimiter="\t")
-                   if row["protein_id"].removeprefix("UniProtKB:") in old}
-    if digest(table) != json.loads(manifest)["sha256"]["accessions.tsv"]:
-        raise ValueError("wrong panel metadata")
+    old = previous(fasta, {row[0] for row in locations})
+    rows = accession_rows(table, json.loads(manifest)["sha256"]["accessions.tsv"])
+    current = {row["protein_id"]: row for row in rows if row["protein_id"].removeprefix("UniProtKB:") in old}
     with gzip.open(args.scan / "PF06596.17/occurrences.jsonl.gz", "rb") as stream:
         measured = stream.read()
     if sha(measured) != OCCURRENCES:
