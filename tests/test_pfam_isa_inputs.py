@@ -24,7 +24,8 @@ def test_documented_archive_members_match_scanner_allowlist():
     section = guide.split("## Persist Pfam ISA occurrences\n", 1)[1].lstrip()
     paragraph = section.split("\n\n", 1)[0]
     members = re.findall(r"\bPF\d{5}\.\d+\b", paragraph)
-    assert sorted(members) == sorted(inputs.PILOT_MODELS)
+    assert "(plant-pfam-expansion.tsv)" in paragraph
+    assert sorted(members + list(inputs.PLANT_MODELS)) == sorted(inputs.PILOT_MODELS)
 
 
 def registry(tmp_path, rows):
