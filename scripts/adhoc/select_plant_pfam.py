@@ -1,4 +1,4 @@
-"""Find plant leads for the #1840 Pfam expansion, 2026-12-19.
+"""Find leads for the #1840 plant and #1845 cell architecture cohorts, 2026-12-19.
 
 Read the frozen Swiss-Prot 2026_03 DAT, panel accession ledger from 2026_04
 and immutable PTM traits. Emit private candidate JSON on stdout. Cross-references
@@ -22,6 +22,15 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from adhoc.plant_panel_inputs import MANIFEST, accession_rows, eligible, sha  # noqa: E402
 
 BASE = "7cc0f5e2c50bea92e759ed72f595c241a2f3d076"
+STRUCTURE_BASE = "e138ec7fc5cec913c7f012cdf38825f585286dc7"
+STRUCTURE_TAXA = {b"9606", b"10090", b"559292", b"284812"}
+STRUCTURE = re.compile(
+    rb"\b(?:myosin|actin|dynein|dynactin|kinesin|tubulin|septin|muscle|sarcomer\w*|"
+    rb"microtubul\w*|cytoskelet\w*|spindle|kinetochore|centromer\w*|centriol\w*|centrosom\w*|"
+    rb"cili(?:a\w*|um)|flagell\w*|axonem\w*|intraflagellar|basal body|"
+    rb"nucleoporin|nuclear pore|nuclear envelope|spectrin|keratin|crystallin|"
+    rb"photoreceptor|retina\w*|lens|cochle\w*|stereocili\w*|cartilage|skeletal)\b", re.I,
+)
 DAT = "c87208822a56e8ae0d6bf5072c287b35e42a8b9f25e8bd771389abc5b7a29c38"
 PLANT = re.compile(
     rb"chloroplast|plastid|thylakoid|photosynth|photosystem|chlorophyll|phytochrome|"
@@ -41,21 +50,28 @@ def entries(raw):
         raise ValueError("unterminated Swiss-Prot record")
 
 
-def leads(records, selected):
+def leads(records, selected, cohort="plant"):
+    pattern = {"plant": PLANT, "structure": STRUCTURE}[cohort]
     by_protein = {}
     for record in records:
-        if b"\nOC   Eukaryota; Viridiplantae;" not in record or b"\nDR   Pfam; " not in record:
+        if b"\nDR   Pfam; " not in record:
+            continue
+        if cohort == "plant" and b"\nOC   Eukaryota; Viridiplantae;" not in record:
+            continue
+        if cohort == "structure" and b"\nOC   Eukaryota;" not in record:
             continue
         annotations, _, sequence = record.partition(b"\nSQ   ")
         profiles = set(re.findall(rb"^DR   Pfam; (PF\d{5});", annotations, re.M))
         if selected:
             profiles &= selected
         description = b" ".join(re.findall(rb"^DE   (.*)$", annotations, re.M))
-        if not profiles or not PLANT.search(description) or re.search(rb"\bFlags:.*\bFragments?;", description):
+        if not profiles or not pattern.search(description) or re.search(rb"\bFlags:.*\bFragments?;", description):
             continue
         pid = "UniProtKB:" + annotations.partition(b"\nAC   ")[2].partition(b";")[0].decode("ascii")
         version, = re.findall(rb"^DT   \S+, sequence version (\d+)\.$", annotations, re.M)
         taxon, = re.findall(rb"^OX   NCBI_TaxID=(\d+)\b", annotations, re.M)
+        if cohort == "structure" and taxon not in STRUCTURE_TAXA:
+            continue
         residues = b"".join(sequence.partition(b"\n")[2].split())
         if (pid in by_protein or b" Reviewed;" not in record.split(b"\n", 1)[0]
                 or not re.fullmatch(b"[A-Z]+", residues)):
@@ -84,9 +100,9 @@ def git(*args, data=None):
     return subprocess.check_output(["git", "--no-replace-objects", *args], input=data, cwd=ROOT)
 
 
-def traits(ids):
+def traits(ids, revision=BASE):
     """Read only the candidate blobs, including from a sparse checkout."""
-    paths = git("ls-tree", "-r", "--name-only", BASE, "--", "data/traits/sequence").decode().splitlines()
+    paths = git("ls-tree", "-r", "--name-only", revision, "--", "data/traits/sequence").decode().splitlines()
     names = {}
     for path in paths:
         match = re.fullmatch(r"data/traits/sequence/(family|domain)/pfam/[^/]+-(pf\d{5})\.yaml", path)
@@ -95,7 +111,7 @@ def traits(ids):
             if key in names:
                 raise ValueError(f"duplicate trait path for {key}")
             names[key] = path
-    request = "".join(f"{BASE}:{path}\n" for path in names.values())
+    request = "".join(f"{revision}:{path}\n" for path in names.values())
     response = io.BytesIO(git("cat-file", "--batch", data=request.encode()))
     for key, path in names.items():
         _, kind, size = response.readline().split()
@@ -115,6 +131,7 @@ def traits(ids):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dat", type=Path, required=True)
+    parser.add_argument("--cohort", choices=("plant", "structure"), default="plant")
     parser.add_argument("--panel", type=Path, required=True)
     parser.add_argument("--only", action="append", help="inspect a specific accession, including past controls")
     parser.add_argument("--plan", action="store_true")
@@ -125,20 +142,21 @@ def main():
         raise ValueError("expected the frozen source and panel")
     checksum = json.loads(manifest)["sha256"]["accessions.tsv"]
     ledger = args.panel / "accessions.tsv"
-    prior = yaml.safe_load(git("cat-file", "blob", f"{BASE}:src/proteintraitsmech/schema/isa_occurrence.yaml"))
+    revision = BASE if args.cohort == "plant" else STRUCTURE_BASE
+    prior = yaml.safe_load(git("cat-file", "blob", f"{revision}:src/proteintraitsmech/schema/isa_occurrence.yaml"))
     exclude = {k.split(":")[1] for k in prior["enums"]["PfamPilotTrait"]["permissible_values"]}
     if args.plan:
         if sha(ledger.read_bytes()) != checksum:
             raise ValueError("unexpected panel metadata")
-        print(json.dumps({"base": BASE, "excluded": sorted(exclude), "only": args.only}))
+        print(json.dumps({"base": revision, "cohort": args.cohort, "excluded": sorted(exclude), "only": args.only}))
         return
-    old = leads(entries(raw), {p.encode() for p in args.only or ()})
+    old = leads(entries(raw), {p.encode() for p in args.only or ()}, args.cohort)
     matches = reconcile(old, accession_rows(ledger, checksum))
     wanted = set(matches) if args.only else matches.keys() - exclude
-    batch = {acc: dict(metadata, proteins=sorted(matches[acc])) for acc, metadata in traits(wanted)}
+    batch = {acc: dict(metadata, proteins=sorted(matches[acc])) for acc, metadata in traits(wanted, revision)}
     if args.only and batch.keys() != set(args.only):
         raise ValueError(f"unavailable or ineligible: {sorted(set(args.only) - batch.keys())}")
-    print(json.dumps({"revision": BASE, "dat_sha256": DAT, "panel_sha256": MANIFEST,
+    print(json.dumps({"revision": revision, "dat_sha256": DAT, "panel_sha256": MANIFEST,
                       "candidates": batch}, sort_keys=True))
 
 

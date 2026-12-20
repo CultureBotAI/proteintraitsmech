@@ -1,4 +1,4 @@
-"""Build the #1840 follow-up plant model catalogue, 2026-12-19.
+"""Build the #1840 plant or #1845 cell architecture catalogue, 2026-12-19.
 
 Consume the private select_plant_pfam.py shortlist, Pfam 38.2 archive and
 explicitly selected unversioned Pfam IDs. Print TSV to stdout after matching
@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from adhoc.inspect_plant_profiles import inventory  # noqa: E402
 
 LEADS_SHA256 = "ddd66eba3774c5468e715930e444b537e2973942a0691f92a05136fc510c227a"
+STRUCTURE_SHA256 = "5b38975279488a960a2561db517ff6924bf619893af0144912fb5ac62cd8fdae"
 
 
 def rows(candidates, profiles):
@@ -33,14 +34,16 @@ def main():
     parser.add_argument("leads", type=Path)
     parser.add_argument("archive", type=Path)
     parser.add_argument("models", nargs="+")
+    parser.add_argument("--cohort", choices=("plant", "structure"), default="plant")
     args = parser.parse_args()
     raw = args.leads.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != LEADS_SHA256:
-        raise ValueError("expected the frozen cross-release plant shortlist")
+    expected = LEADS_SHA256 if args.cohort == "plant" else STRUCTURE_SHA256
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError(f"expected the frozen cross-release {args.cohort} shortlist")
     candidates = json.loads(raw)["candidates"]
     requested = set(args.models)
     if len(requested) != len(args.models) or not requested <= candidates.keys():
-        raise ValueError("expected distinct eligible plant profiles")
+        raise ValueError(f"expected distinct eligible {args.cohort} profiles")
     result = list(rows(candidates, inventory(args.archive, requested)))
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow(("model_accession", "category", "slug", "model_sha256", "trait_sha256", "lead_ids"))
