@@ -54,6 +54,13 @@ def test_shortlist_requires_reviewed_primary_and_deduplicates():
         list(select.entries(gzip.compress(EXAMPLE[:-3])))
 
 
+@pytest.mark.parametrize("flag", [b"Fragment;", b"Fragments;", b"Precursor; Fragment;", b"Precursor; Fragments;"])
+def test_fragment_flag_is_rejected_in_any_position(flag):
+    template = EXAMPLE.replace(b"\nOC   ", b"\nDE   Flags: %s\nOC   ")
+    assert not select.leads(select.entries(gzip.compress(template % flag)), set())
+    assert PID in select.leads(select.entries(gzip.compress(template % b"Precursor;")), set())
+
+
 def test_archive_member_requires_exact_synonym():
     profiles = {"PF04702": ("PF04702.18", "b" * 64, "Vicilin_N", "", "")}
     candidate = {"names": ["Vicilin_N"], "sha256": "c" * 64, "proteins": [PID],
@@ -66,6 +73,7 @@ def test_archive_member_requires_exact_synonym():
 
 def test_catalogue_is_frozen_with_one_version_per_profile(monkeypatch):
     raw = (ROOT / inputs.PLANT_CATALOGUE).read_bytes()
+    assert panel.sha(raw) == "b5fbc8b9c0355341d8ded02389accf86cbf56c2f3516b28a1dae9bc21b418bfb"
     assert inputs._plant_catalogue(raw) == inputs.PLANT_MODELS
     with pytest.raises(ValueError, match="digest"):
         inputs._plant_catalogue(raw + b"\n")
@@ -73,6 +81,36 @@ def test_catalogue_is_frozen_with_one_version_per_profile(monkeypatch):
     monkeypatch.setattr(inputs, "PLANT_CATALOGUE_SHA256", panel.sha(duplicate))
     with pytest.raises(ValueError, match="duplicate"):
         inputs._plant_catalogue(duplicate)
+
+
+@pytest.mark.parametrize("width", [1, 4, 5, 7])
+def test_catalogue_rejects_incomplete_and_overlong_rows(monkeypatch, width):
+    header, row = (ROOT / inputs.PLANT_CATALOGUE).read_bytes().splitlines()[:2]
+    raw = header + b"\n" + b"\t".join((row.split(b"\t") + [b"extra"])[:width]) + b"\n"
+    monkeypatch.setattr(inputs, "PLANT_CATALOGUE_SHA256", panel.sha(raw))
+    with pytest.raises(ValueError, match="field count"):
+        inputs._plant_catalogue(raw)
+
+
+def test_manifest_survives_sparse_checkout_and_ignores_local_edits(tmp_path):
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=fixture", "-c", "user.email=fixture.invalid",
+                        "-c", "commit.gpgSign=false", *args], cwd=tmp_path, check=True)
+
+    path = tmp_path / inputs.PLANT_CATALOGUE
+    path.parent.mkdir(parents=True)
+    raw = (ROOT / inputs.PLANT_CATALOGUE).read_bytes()
+    path.write_bytes(raw)
+    assert inputs._catalogue_bytes(tmp_path, inputs.PLANT_CATALOGUE) == raw
+    git("init", "-q", "-b", "fixture")
+    git("add", "--", inputs.PLANT_CATALOGUE)
+    git("commit", "-qm", "Fixture manifest")
+    git("sparse-checkout", "set", "--cone", "scripts")
+    assert not path.exists()
+    assert inputs._catalogue_bytes(tmp_path, inputs.PLANT_CATALOGUE) == raw
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"uncommitted replacement")
+    assert inputs._catalogue_bytes(tmp_path, inputs.PLANT_CATALOGUE) == raw
 
 
 def test_selector_starts_without_an_installed_catalogue(tmp_path):
@@ -108,7 +146,7 @@ def test_all_plant_pins_resolved_to_empty_traits_at_run_time(revision):
         assert any(s["synonym_type"] == "EXACT_SYNONYM" for s in record["synonyms"])
 
 
-def test_new_scan_rejects_unreviewed_plant_trait_revision(tmp_path, monkeypatch):
+def test_new_mapping_binds_current_bytes_while_frozen_panel_rejects_drift(tmp_path, monkeypatch):
     acc = "PF28667.1"
     row = inputs.PLANT_MODELS[acc]
     model = tmp_path / "test.hmm"
@@ -128,8 +166,10 @@ def test_new_scan_rejects_unreviewed_plant_trait_revision(tmp_path, monkeypatch)
         }).encode()
 
     monkeypatch.setattr(inputs, "_git_blob", changed)
-    with pytest.raises(ValueError, match="differs from the reviewed plant mapping"):
-        inputs.load_models(ROOT, revision, [model])
+    (mapping, _), = inputs.load_models(ROOT, revision, [model])
+    assert mapping["trait_sha256"] == panel.sha(changed(ROOT, revision, mapping["trait_path"]))
+    with pytest.raises(ValueError, match="differs from the reviewed panel mapping"):
+        panel.check_panel_trait(mapping)
 
 
 def test_lead_is_never_a_hit_without_alignment():

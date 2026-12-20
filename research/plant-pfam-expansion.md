@@ -77,6 +77,11 @@ trait blobs. Each HMM name must match an exact synonym. The scanner uses
 the same trait and recipe commit as the [first panel](plant-pfam-panel.md),
 `4fa1e9424e3fd5c0cc7dc8f5e1738ce64a870c6c`, and verifies the corresponding
 trait digests. The two revisions have identical selected trait bytes.
+The 40-row catalogue is an immutable manifest of this batch. Its digest
+is part of the run identity. Add future cohorts in separate manifests,
+each with its own plan field. General scans verify the identity and exact
+model synonym at their requested revision and record the new trait digest.
+Only this historical panel requires the original reviewed trait bytes.
 UniProt Consortium data are used under CC BY 4.0 and Pfam profiles under CC0.
 
 ## Reproduce the screening
