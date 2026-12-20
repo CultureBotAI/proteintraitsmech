@@ -6,7 +6,49 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled: **2026-09-01**, against `main` at `51a54b00c30` + PRs #556–#621. The
+_Last reconciled: **2026-12-20** for the M5 sequence-example work only.
+The other sections retain their original dates and priorities._
+
+## M5 sequence examples and Pfam screening
+
+**Next decision.** Review #1840 and #1838 for owner approval. Both PRs
+were open with four passing checks each on 2026-12-20. Once approved,
+merge #1840 into #1838 and rerun checks on the updated #1838 before
+merging it into `main`.
+At `d3cbb624da9`, `main` supported 10 Pfam profiles. The
+[panel branch](https://github.com/CultureBotAI/proteintraitsmech/tree/c818d8ca89708f7e7319beeea60e3f8c6c6efbc8)
+supported 85.
+
+**Done on the panel branch, 2026-12-20.** PRs #1845 and #1854 merged
+into #1840. The [plant](https://github.com/CultureBotAI/proteintraitsmech/blob/c818d8ca89708f7e7319beeea60e3f8c6c6efbc8/research/plant-pfam-expansion.md)
+and [cell architecture](https://github.com/CultureBotAI/proteintraitsmech/blob/c818d8ca89708f7e7319beeea60e3f8c6c6efbc8/research/structure-pfam-expansion.md)
+tables reproduced 40 and 28 distinct trait examples respectively.
+These are inferred by sequence annotation (ISA). Canonical examples did
+not change. Both cohorts were selected using reviewed leads. The extra
+proteomes added matches but no additional traits in either cohort.
+
+1. **Refresh the candidate list across all taxa.** Use the archived
+   Swiss-Prot 2026_03 DAT and the 2026_04 accession table from #1838.
+   Only the DAT is needed from the older archive to select new leads.
+   Verify the DAT against the digest in `scripts/adhoc/select_plant_pfam.py`
+   on #1840. Generalize the selector in a separate cohort beyond the two
+   existing description filters. Recount empty traits at a pinned revision,
+   exclude supported profiles and check that each reviewed nonfragment
+   representative retains its primary accession, taxon, sequence version,
+   length and residue digest. The [earlier census](https://github.com/CultureBotAI/proteintraitsmech/blob/0f5cdd91af0240867fa2564f2bfcb9c709b99720/research/sequence-example-gap-triage.md)
+   predates these expansions.
+2. **Test more profiles on the same 1,006,274 distinct sequences.**
+   Prioritize exact Pfam mappings with multiple verified leads. Verify
+   one model end to end before a larger batch. Record measured coordinates,
+   new trait coverage and distinct protein–trait pairs. Keep discovery
+   matches separate and preserve the existing cohort manifests.
+3. **Resolve source questions separately.** Check the region descriptions
+   in #1850–#1852 before assigning those examples. Track the label typo in
+   #1853 separately. PetM depends on the definition correction in #1780.
+
+## Earlier backlog reconciliation
+
+_Reconciled **2026-09-01**, against `main` at `51a54b00c30` + PRs #556–#621. The
 2026-08-22 reconcile (PR #559) covered #514–#555; **24 PRs have merged since** and are
 logged in "The grounding and gate-hardening thread" below. The prior reconcile's own
 lesson repeated once more: its "Still open from this thread" list named four open PRs and
