@@ -275,6 +275,15 @@ def publish(dest, inputs):
     return summary
 
 
+def check_panel_trait(mapping):
+    """Enforce the reviewed trait bytes only for the historical panel."""
+    acc = mapping["model_accession"]
+    if acc in PLANT_MODELS and mapping["trait_sha256"] != PLANT_MODELS[acc]["trait_sha256"]:
+        raise ValueError(f"trait differs from the reviewed panel mapping: {acc}")
+    if yaml.safe_load(_git_blob(ROOT, REVISION, mapping["trait_path"])).get("canonical_examples"):
+        raise ValueError(f"expected an empty trait: {acc}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--panel", type=Path, required=True)
@@ -295,8 +304,7 @@ def main():
         acc = mapping["model_accession"]
         if acc not in pins and acc not in NEW and acc not in PLANT_MODELS:
             raise ValueError(f"outside plant panel: {acc}")
-        if yaml.safe_load(_git_blob(ROOT, REVISION, mapping["trait_path"])).get("canonical_examples"):
-            raise ValueError(f"expected an empty trait: {acc}")
+        check_panel_trait(mapping)
     panel, targets = load_panel(args.panel)
     binary = args.executable.resolve(strict=True)
     plan = {

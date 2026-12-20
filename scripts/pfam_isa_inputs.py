@@ -68,16 +68,18 @@ def _plant_catalogue(raw: bytes) -> dict:
     """Validate the plant extension before admitting any additional model."""
     if hashlib.sha256(raw).hexdigest() != PLANT_CATALOGUE_SHA256:
         raise ValueError("unexpected Pfam plant catalogue digest")
-    rows = csv.DictReader(io.StringIO(raw.decode("ascii")), delimiter="\t")
+    rows = csv.DictReader(io.StringIO(raw.decode("ascii")), delimiter="\t", quoting=csv.QUOTE_NONE)
     if rows.fieldnames != ["model_accession", "category", "slug", "model_sha256", "trait_sha256", "lead_ids"]:
         raise ValueError("unexpected Pfam plant catalogue header")
     extra = {}
     known = {acc.split(".")[0] for acc in ORIGINAL_MODELS}
     for row in rows:
+        if None in row or None in row.values():
+            raise ValueError(f"wrong Pfam catalogue field count at line {rows.line_num}")
         acc = row["model_accession"]
         key = acc.split(".")[0]
         leads = (row["lead_ids"] or "").split(",")
-        if (None in row or not re.fullmatch(r"PF\d{5}\.[1-9]\d*", acc) or key in known
+        if (not re.fullmatch(r"PF\d{5}\.[1-9]\d*", acc) or key in known
                 or row["category"] not in {"domain", "family"}
                 or not re.fullmatch(r"[a-z0-9-]+-" + key.lower(), row["slug"])
                 or not all(SHA256_RE.fullmatch(row[k]) for k in ("model_sha256", "trait_sha256"))
@@ -91,9 +93,30 @@ def _plant_catalogue(raw: bytes) -> dict:
     return extra
 
 
+def _git_blob(repo: Path, revision: str, path: str) -> bytes:
+    blob = subprocess.run(
+        ["git", "--no-replace-objects", "-C", repo, "cat-file", "blob", f"{revision}:{path}"], capture_output=True
+    )
+    if blob.returncode:
+        raise ValueError(f"missing pinned PTM file {revision}:{path}")
+    return blob.stdout
+
+
+def _catalogue_bytes(root: Path, path: str) -> bytes:
+    """Read the code checkout's manifest, independent of the older trait revision.
+
+    Sparse worktrees may omit data/methods. Source archives have no Git metadata.
+    In both cases the caller must check the frozen byte digest before parsing.
+    """
+    if (root / ".git").exists():
+        return _git_blob(root, "HEAD", path)
+    return (root / path).read_bytes()
+
+
+# Immutable batch from PR 1845. Further expansions use separate manifests and plan keys.
 PLANT_CATALOGUE = "data/methods/plant-pfam-expansion.tsv"
 PLANT_CATALOGUE_SHA256 = "b5fbc8b9c0355341d8ded02389accf86cbf56c2f3516b28a1dae9bc21b418bfb"
-PLANT_MODELS = _plant_catalogue((Path(__file__).resolve().parents[1] / PLANT_CATALOGUE).read_bytes())
+PLANT_MODELS = _plant_catalogue(_catalogue_bytes(Path(__file__).resolve().parents[1], PLANT_CATALOGUE))
 PILOT_MODELS.update({acc: (row["slug"], row["model_sha256"]) for acc, row in PLANT_MODELS.items()})
 FAMILY_MODELS = FAMILY_MODELS.union(acc for acc, row in PLANT_MODELS.items() if row["category"] == "family")
 
@@ -117,15 +140,6 @@ def _require_commit(repo: Path, revision: str) -> None:
     kind = subprocess.run(["git", "--no-replace-objects", "-C", repo, "cat-file", "-t", revision], capture_output=True)
     if kind.returncode or kind.stdout != b"commit\n":
         raise ValueError(f"unavailable PTM commit {revision}")
-
-
-def _git_blob(repo: Path, revision: str, path: str) -> bytes:
-    blob = subprocess.run(
-        ["git", "--no-replace-objects", "-C", repo, "cat-file", "blob", f"{revision}:{path}"], capture_output=True
-    )
-    if blob.returncode:
-        raise ValueError(f"missing pinned PTM file {revision}:{path}")
-    return blob.stdout
 
 
 @contextmanager
@@ -222,8 +236,6 @@ def load_models(repo: Path, revision: str, model_paths: list[Path]) -> list[tupl
                            for s in trait.get("synonyms", []))):
             raise ValueError(f"trait does not map exactly to Pfam model {accession}")
         trait_sha256 = _sha(trait_bytes)
-        if accession in PLANT_MODELS and trait_sha256 != PLANT_MODELS[accession]["trait_sha256"]:
-            raise ValueError(f"trait differs from the reviewed plant mapping: {accession}")
         if accession == "PF08041.17" and trait_sha256 != PETM_TRAIT_SHA256:
             raise ValueError("expected the corrected PetM subunit 7 record from PR #1780")
         mapping = {

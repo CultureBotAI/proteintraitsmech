@@ -51,7 +51,7 @@ def leads(records, selected):
         if selected:
             profiles &= selected
         description = b" ".join(re.findall(rb"^DE   (.*)$", annotations, re.M))
-        if not profiles or not PLANT.search(description) or b"Flags: Fragment" in description:
+        if not profiles or not PLANT.search(description) or re.search(rb"\bFlags:.*\bFragments?;", description):
             continue
         pid = "UniProtKB:" + annotations.partition(b"\nAC   ")[2].partition(b";")[0].decode("ascii")
         version, = re.findall(rb"^DT   \S+, sequence version (\d+)\.$", annotations, re.M)
