@@ -61,6 +61,65 @@ FAMILY_MODELS = frozenset({
     "PF01559.22", "PF05969.17", "PF06514.18", "PF06596.17", "PF07465.19", "PF08041.17",
     "PF07444.17", "PF08078.19", "PF10718.15", "PF26623.1", "PF30135.1", "PF31141.1",
 })
+ORIGINAL_MODELS = frozenset(PILOT_MODELS)
+
+
+def _plant_catalogue(raw: bytes) -> dict:
+    """Validate the plant extension before admitting any additional model."""
+    if hashlib.sha256(raw).hexdigest() != PLANT_CATALOGUE_SHA256:
+        raise ValueError("unexpected Pfam plant catalogue digest")
+    rows = csv.DictReader(io.StringIO(raw.decode("ascii")), delimiter="\t", quoting=csv.QUOTE_NONE)
+    if rows.fieldnames != ["model_accession", "category", "slug", "model_sha256", "trait_sha256", "lead_ids"]:
+        raise ValueError("unexpected Pfam plant catalogue header")
+    extra = {}
+    known = {acc.split(".")[0] for acc in ORIGINAL_MODELS}
+    for row in rows:
+        if None in row or None in row.values():
+            raise ValueError(f"wrong Pfam catalogue field count at line {rows.line_num}")
+        acc = row["model_accession"]
+        key = acc.split(".")[0]
+        leads = (row["lead_ids"] or "").split(",")
+        if (not re.fullmatch(r"PF\d{5}\.[1-9]\d*", acc) or key in known
+                or row["category"] not in {"domain", "family"}
+                or not re.fullmatch(r"[a-z0-9-]+-" + key.lower(), row["slug"])
+                or not all(SHA256_RE.fullmatch(row[k]) for k in ("model_sha256", "trait_sha256"))
+                or sorted(set(leads)) != leads
+                or any("-" in pid or not UNIPROT_RE.fullmatch(pid) for pid in leads)):
+            raise ValueError(f"invalid or duplicate Pfam plant model {acc}")
+        known.add(key)
+        extra[acc] = {**row, "lead_ids": tuple(leads)}
+    if not extra:
+        raise ValueError("empty Pfam plant catalogue")
+    return extra
+
+
+def _git_blob(repo: Path, revision: str, path: str) -> bytes:
+    blob = subprocess.run(
+        ["git", "--no-replace-objects", "-C", repo, "cat-file", "blob", f"{revision}:{path}"], capture_output=True
+    )
+    if blob.returncode:
+        raise ValueError(f"missing pinned PTM file {revision}:{path}")
+    return blob.stdout
+
+
+def _catalogue_bytes(root: Path, path: str) -> bytes:
+    """Read the code checkout's manifest, independent of the older trait revision.
+
+    Sparse worktrees may omit data/methods. Source archives have no Git metadata.
+    In both cases the caller must check the frozen byte digest before parsing.
+    """
+    if (root / ".git").exists():
+        return _git_blob(root, "HEAD", path)
+    return (root / path).read_bytes()
+
+
+# Immutable batch from PR 1845. Further expansions use separate manifests and plan keys.
+PLANT_CATALOGUE = "data/methods/plant-pfam-expansion.tsv"
+PLANT_CATALOGUE_SHA256 = "b5fbc8b9c0355341d8ded02389accf86cbf56c2f3516b28a1dae9bc21b418bfb"
+PLANT_MODELS = _plant_catalogue(_catalogue_bytes(Path(__file__).resolve().parents[1], PLANT_CATALOGUE))
+PILOT_MODELS.update({acc: (row["slug"], row["model_sha256"]) for acc, row in PLANT_MODELS.items()})
+FAMILY_MODELS = FAMILY_MODELS.union(acc for acc, row in PLANT_MODELS.items() if row["category"] == "family")
+
 # The older PetM record has the same identifier and exact synonym but describes subunit IV (#1810).
 PETM_TRAIT_SHA256 = "eac8a58dbae651c2914874c78349214c22a5a53ec626279e0d460a492160bd00"
 PFAM_URL = "https://ftp.ebi.ac.uk/pub/databases/Pfam/releases/Pfam38.2/Pfam-A.hmm.gz"
@@ -81,15 +140,6 @@ def _require_commit(repo: Path, revision: str) -> None:
     kind = subprocess.run(["git", "--no-replace-objects", "-C", repo, "cat-file", "-t", revision], capture_output=True)
     if kind.returncode or kind.stdout != b"commit\n":
         raise ValueError(f"unavailable PTM commit {revision}")
-
-
-def _git_blob(repo: Path, revision: str, path: str) -> bytes:
-    blob = subprocess.run(
-        ["git", "--no-replace-objects", "-C", repo, "cat-file", "blob", f"{revision}:{path}"], capture_output=True
-    )
-    if blob.returncode:
-        raise ValueError(f"missing pinned PTM file {revision}:{path}")
-    return blob.stdout
 
 
 @contextmanager

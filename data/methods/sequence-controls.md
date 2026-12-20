@@ -313,9 +313,11 @@ done
 
 ## Persist Pfam ISA occurrences
 
-`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. It accepts the exact Pfam 38.2 archive members PF00113.29, PF01559.22, PF03952.22, PF05295.17, PF05969.17, PF06514.18, PF06596.17, PF07444.17, PF07465.19, PF08041.17, PF08078.19, PF10285.15, PF10718.15, PF18240.9, PF26623.1, PF30135.1 and PF31141.1. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
+`just scan-pfam-isa` runs HMMER 3.4 with each model's sequence and domain gathering cutoffs. The allowlist consists of the [plant expansion catalogue](plant-pfam-expansion.tsv) and the original Pfam 38.2 archive members PF00113.29, PF01559.22, PF03952.22, PF05295.17, PF05969.17, PF06514.18, PF06596.17, PF07444.17, PF07465.19, PF08041.17, PF08078.19, PF10285.15, PF10718.15, PF18240.9, PF26623.1, PF30135.1 and PF31141.1. A hit is an **Inferred by Sequence Annotation** occurrence (`proteintraitsmech:ISA`). Results go in their own output directory. Provider annotations and qualified canonical examples have separate evidence and review paths.
 
 For a separate mixed-proteome discovery run, see the [plant panel results and replay instructions](../../research/plant-pfam-panel.md). Only measured Swiss-Prot representatives enter the ISA tables. The panel keeps other alignments in a separate discovery table.
+
+The [plant profile expansion](../../research/plant-pfam-expansion.md) adds a cross-release selection step and a [review table](plant-pfam-examples.tsv) with one measured lead per model.
 
 To replay the first control, use the pinned ENO1 registry projection from the SFLD instructions above and a verified Pfam 38.2 archive. In Bash:
 

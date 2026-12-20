@@ -9,7 +9,6 @@ import argparse
 from collections import Counter, defaultdict
 import csv
 import hashlib
-import io
 import json
 from pathlib import Path
 import shutil
@@ -20,16 +19,17 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+from adhoc.plant_panel_inputs import MANIFEST, SWISS as SWISS, accession_rows, eligible, swiss  # noqa: E402
 from adhoc.verify_pfam_isa_control import control  # noqa: E402
 from pfam_isa_hmmer import replay_search, run_search  # noqa: E402
-from pfam_isa_inputs import _git_blob, load_models, publication_lock  # noqa: E402
+from pfam_isa_inputs import (  # noqa: E402
+    PLANT_CATALOGUE_SHA256, PLANT_MODELS, _git_blob, load_models, publication_lock,
+)
 from scan_pfam_isa import (  # noqa: E402
     checked_bytes, compare, json_bytes, normalized_tables, result_table, sha, value_sha256,
 )
 
 REVISION = "4fa1e9424e3fd5c0cc7dc8f5e1738ce64a870c6c"
-MANIFEST = "17a564a73707b406ddd8f2abf37fc8a1285e8d3b6b477879a2adc29b29549457"
-SWISS = "uniprot_sprot.fasta.gz"
 NEW = {"PF07444.17", "PF08078.19", "PF10718.15", "PF18240.9", "PF26623.1", "PF30135.1", "PF31141.1"}
 
 
@@ -80,15 +80,6 @@ def load_panel(folder):
     return panel, targets
 
 
-def accession_rows(path, checksum):
-    """Hash and parse the same snapshot, even if the source is replaced during a scan."""
-    raw = checked_bytes(path)
-    if sha(raw) != checksum:
-        raise ValueError("accession metadata digest mismatch")
-    with io.TextIOWrapper(io.BytesIO(raw), encoding="ascii", newline="") as stream:
-        yield from csv.DictReader(stream, delimiter="\t")
-
-
 def metadata(path, selected, targets, checksum):
     """Keep aliases for accounting only. Never transfer the representative's evidence."""
     result = defaultdict(list)
@@ -108,15 +99,6 @@ def metadata(path, selected, targets, checksum):
 def representative(rows):
     rep, = (r for r in rows if r["protein_id"] == r["representative_id"])
     return rep
-
-
-def swiss(row):
-    return SWISS in row["source_files"].split(",")
-
-
-def eligible(row):
-    return (swiss(row) and row["database"] == "sp" and "-" not in row["protein_id"]
-            and row["sequence_version"].isdigit() and int(row["sequence_version"]) > 0)
 
 
 def verify_control(pin, hits, records):
@@ -162,6 +144,14 @@ def partition(mapping, hits, search, records, run_id):
         "accessions_including_aliases": sum(len(records[k]) for k in selected),
         **{k: additions[k] for k in ("additional_sequences", "additional_accessions", "additional_isoforms")},
     }
+    if mapping["model_accession"] in PLANT_MODELS:
+        leads = set(PLANT_MODELS[mapping["model_accession"]]["lead_ids"])
+        info.update(
+            lead_pairs=len(leads),
+            recovered_pairs=len(leads.intersection(reviewed)),
+            missing_leads=sorted(leads.difference(reviewed)),
+            other_reviewed_pairs=len(reviewed.keys() - leads),
+        )
     return info, {"occurrences": occurrences, "evidence": evidence, "discovery": discovery}
 
 
@@ -179,7 +169,43 @@ def check_inventory(root, models):
             raise ValueError(f"wrong file type in plant screen: {name}")
 
 
-def execute(root, source, models, targets, plan, pins, executable, verify):
+def example_row(mapping, info, tables, records):
+    """Report one directly measured, nonfragment lead per profile, or leave the example blank."""
+    acc = mapping["model_accession"]
+    leads = PLANT_MODELS[acc]["lead_ids"]
+    options = []
+    for occurrence, evidence in zip(tables["occurrences"], tables["evidence"], strict=True):
+        pid = occurrence["protein_id"]
+        native = evidence["native"]
+        interval = {"start": native["alignment_from"], "end": native["alignment_to"]}
+        if (evidence["occurrence_id"] != occurrence["occurrence_id"]
+                or native["target_name"] != pid or native["target_length"] != occurrence["sequence_length"]
+                or native["query_accession"] != acc or occurrence["model_accession"] != acc
+                or native["query_length"] != mapping["model_length"]
+                or occurrence["trait_id"] != mapping["trait_id"] or occurrence["intervals"] != [interval]):
+            raise ValueError(f"evidence disagrees with occurrence for {acc} and {pid}")
+        if pid in leads and representative(records[pid])["fragment"] == "0":
+            rank = (native["hmm_from"] - native["hmm_to"], -float(native["domain_score_bits"]),
+                    pid, native["alignment_from"], native["alignment_to"])
+            options.append((rank, occurrence, native))
+    example = dict.fromkeys((
+        "evidence_class", "protein_id", "uniprot_release", "sequence_version", "sequence_length",
+        "alignment_from", "alignment_to", "hmm_from", "hmm_to", "domain_score_bits", "occurrence_id",
+    ), "")
+    if options:
+        _, occurrence, native = min(options, key=lambda option: option[0])
+        for key in example:
+            example[key] = occurrence[key] if key in occurrence else native[key]
+    return {
+        "trait_id": mapping["trait_id"], "model_accession": acc, "model_name": mapping["model_name"],
+        "model_length": mapping["model_length"], "lead_pairs": info["lead_pairs"],
+        "recovered_pairs": info["recovered_pairs"], "isa_pairs": info["isa_pairs"],
+        "isa_occurrences": info["isa_occurrences"], "additional_sequences": info["additional_sequences"],
+        "discovery_alignments": info["discovery_alignments"], **example,
+    }
+
+
+def execute(root, source, models, targets, plan, pins, executable, verify, report=None):
     def save(path, data):
         if verify:
             compare(path, json_bytes(data))
@@ -220,12 +246,15 @@ def execute(root, source, models, targets, plan, pins, executable, verify):
             info["control"] = verify_control(pins[acc], hits, records)
         for key, rows in tables.items():
             result_table(root / acc / f"{key}.jsonl.gz", rows, verify)
+        if report is not None:
+            report.append(example_row(mapping, info, tables, records))
         summaries[acc] = info
     summary = {
         "run_id": run_id, "plan_sha256": plan_hash,
         "models": summaries, "distinct_hit_sequences": len(selected),
         "traits_with_isa": sorted(k for k, v in summaries.items() if v["isa_pairs"]),
-        "new_models_with_isa": sorted(k for k in NEW & summaries.keys() if summaries[k]["isa_pairs"]),
+        "new_models_with_isa": sorted(k for k in summaries if (k in NEW or k in PLANT_MODELS)
+                                      and summaries[k]["isa_pairs"]),
         "traits_gained_over_swiss": sorted(k for k, v in summaries.items()
                                            if v["sequences"] and v["additional_sequences"] == v["sequences"]),
     }
@@ -246,6 +275,15 @@ def publish(dest, inputs):
     return summary
 
 
+def check_panel_trait(mapping):
+    """Enforce the reviewed trait bytes only for the historical panel."""
+    acc = mapping["model_accession"]
+    if acc in PLANT_MODELS and mapping["trait_sha256"] != PLANT_MODELS[acc]["trait_sha256"]:
+        raise ValueError(f"trait differs from the reviewed panel mapping: {acc}")
+    if yaml.safe_load(_git_blob(ROOT, REVISION, mapping["trait_path"])).get("canonical_examples"):
+        raise ValueError(f"expected an empty trait: {acc}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--panel", type=Path, required=True)
@@ -255,15 +293,18 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--verify", action="store_true")
+    parser.add_argument("--examples", action="store_true",
+                        help="with --verify, print a TSV of representative plant leads after full replay")
     args = parser.parse_args()
     pins = controls()
     models = load_models(ROOT, REVISION, args.model)
+    if args.examples and (not args.verify or any(m["model_accession"] not in PLANT_MODELS for m, _ in models)):
+        parser.error("--examples requires --verify with only plant expansion models")
     for mapping, _ in models:
         acc = mapping["model_accession"]
-        if acc not in pins and acc not in NEW:
+        if acc not in pins and acc not in NEW and acc not in PLANT_MODELS:
             raise ValueError(f"outside plant panel: {acc}")
-        if yaml.safe_load(_git_blob(ROOT, REVISION, mapping["trait_path"])).get("canonical_examples"):
-            raise ValueError(f"expected an empty trait: {acc}")
+        check_panel_trait(mapping)
     panel, targets = load_panel(args.panel)
     binary = args.executable.resolve(strict=True)
     plan = {
@@ -272,6 +313,8 @@ def main():
         "fasta_sha256": panel["sha256"]["unique.fasta"], "accessions_sha256": panel["sha256"]["accessions.tsv"],
         "models": [m for m, _ in models], "executable_sha256": digest(binary),
     }
+    if any(m["model_accession"] in PLANT_MODELS for m, _ in models):
+        plan["plant_catalogue_sha256"] = PLANT_CATALOGUE_SHA256
     dest = args.output.absolute()
     if dest.is_symlink() or (not args.verify and dest.exists()):
         raise FileExistsError(dest)
@@ -280,6 +323,13 @@ def main():
                           "totals": panel["totals"], "plan_sha256": value_sha256(plan)}))
         return
     inputs = args.panel, models, targets, plan, pins, binary
+    if args.examples:
+        report = []
+        execute(dest, *inputs, verify=True, report=report)
+        writer = csv.DictWriter(sys.stdout, fieldnames=list(report[0]), delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(report)
+        return
     summary = publish(dest, inputs) if args.apply else execute(dest, *inputs, verify=True)
     print(json.dumps(summary, indent=2, sort_keys=True))
 
