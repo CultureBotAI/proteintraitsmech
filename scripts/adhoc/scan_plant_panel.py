@@ -29,6 +29,7 @@ from pfam_isa_inputs import (  # noqa: E402
 from scan_pfam_isa import (  # noqa: E402
     checked_bytes, compare, json_bytes, normalized_tables, result_table, sha, value_sha256,
 )
+from validate_uniprot_grounding import TAXON_RE  # noqa: E402
 
 REVISION = "4fa1e9424e3fd5c0cc7dc8f5e1738ce64a870c6c"
 NEW = {"PF07444.17", "PF08078.19", "PF10718.15", "PF18240.9", "PF26623.1", "PF30135.1", "PF31141.1"}
@@ -163,11 +164,24 @@ def check_inventory(root, models):
     expected = partitions | {"plan.json", "summary.json", "targets.fasta"}
     expected.update(f"{acc}/{name}" for acc in partitions for name in files)
     if root.is_symlink() or {p.relative_to(root).as_posix() for p in root.rglob("*")} != expected:
-        raise ValueError("unexpected or missing paths in plant screen")
+        raise ValueError("unexpected or missing paths in Pfam screen")
     for name in expected:
         path = root / name
         if path.is_symlink() or not (path.is_dir() if name in partitions else path.is_file()):
-            raise ValueError(f"wrong file type in plant screen: {name}")
+            raise ValueError(f"wrong file type in Pfam screen: {name}")
+
+
+def example_metadata(occurrence, records):
+    """Bind the reported taxon to the same representative and sequence as the ISA row."""
+    pid = occurrence["protein_id"]
+    record = representative(records[pid])
+    if (record["protein_id"] != pid or not eligible(record)
+            or record["sequence_version"] != str(occurrence["sequence_version"])
+            or record["length"] != str(occurrence["sequence_length"])
+            or record.get("sequence_sha256") != occurrence["sequence_sha256"]
+            or not TAXON_RE.fullmatch(record.get("taxon_id") or "")):
+        raise ValueError(f"representative metadata disagrees with occurrence for {pid}")
+    return record["taxon_id"], occurrence["sequence_sha256"]
 
 
 def example_row(mapping, info, tables, records, *, include_metadata=False):
@@ -193,16 +207,17 @@ def example_row(mapping, info, tables, records, *, include_metadata=False):
         "evidence_class", "protein_id", "uniprot_release", "sequence_version", "sequence_length",
         "alignment_from", "alignment_to", "hmm_from", "hmm_to", "domain_score_bits", "occurrence_id",
     ), "")
+    taxon_id = sequence_sha256 = ""
     if options:
         _, occurrence, native = min(options, key=lambda option: option[0])
+        if include_metadata:
+            taxon_id, sequence_sha256 = example_metadata(occurrence, records)
         for key in example:
             example[key] = occurrence[key] if key in occurrence else native[key]
     if include_metadata:
-        pid = example["protein_id"]
-        record = representative(records[pid]) if pid else {}
         example["missing_lead_ids"] = ",".join(info["missing_leads"])
-        example["taxon_id"] = record.get("taxon_id", "")
-        example["sequence_sha256"] = record.get("sequence_sha256", "")
+        example["taxon_id"] = taxon_id
+        example["sequence_sha256"] = sequence_sha256
     return {
         "trait_id": mapping["trait_id"], "model_accession": acc, "model_name": mapping["model_name"],
         "model_length": mapping["model_length"], "lead_pairs": info["lead_pairs"],
@@ -212,7 +227,24 @@ def example_row(mapping, info, tables, records, *, include_metadata=False):
     }
 
 
+def catalogue_pins(models):
+    """Keep the historical panel runs and their two export formats separate."""
+    accessions = {mapping["model_accession"] for mapping, _ in models}
+    if accessions.intersection(STRUCTURE_MODELS):
+        if not accessions.issubset(STRUCTURE_MODELS):
+            raise ValueError("run cell architecture models separately from plant models and controls")
+        return {"structure_catalogue_sha256": STRUCTURE_CATALOGUE_SHA256}
+    if accessions.intersection(PLANT_MODELS):
+        return {"plant_catalogue_sha256": PLANT_CATALOGUE_SHA256}
+    return {}
+
+
 def execute(root, source, models, targets, plan, pins, executable, verify, report=None):
+    catalogues = catalogue_pins(models)
+    if {k: v for k, v in plan.items() if k.endswith("_catalogue_sha256")} != catalogues:
+        raise ValueError("panel catalogue pins disagree with the selected models")
+    structure = "structure_catalogue_sha256" in catalogues
+
     def save(path, data):
         if verify:
             compare(path, json_bytes(data))
@@ -246,7 +278,7 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
     summaries = {}
     plan_hash = value_sha256(plan)
     receipts = {acc: search for acc, (_, _, search) in measurements.items()}
-    prefix = "structure-panel:" if "structure_catalogue_sha256" in plan else "plant-panel:"
+    prefix = "structure-panel:" if structure else "plant-panel:"
     run_id = prefix + value_sha256({"plan_sha256": plan_hash, "receipts": receipts})
     for acc, (mapping, hits, search) in measurements.items():
         info, tables = partition(mapping, hits, search, records, run_id)
@@ -255,8 +287,7 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
         for key, rows in tables.items():
             result_table(root / acc / f"{key}.jsonl.gz", rows, verify)
         if report is not None:
-            report.append(example_row(mapping, info, tables, records,
-                                      include_metadata="structure_catalogue_sha256" in plan))
+            report.append(example_row(mapping, info, tables, records, include_metadata=structure))
         summaries[acc] = info
     summary = {
         "run_id": run_id, "plan_sha256": plan_hash,
@@ -307,6 +338,10 @@ def main():
     args = parser.parse_args()
     pins = controls()
     models = load_models(ROOT, REVISION, args.model)
+    try:
+        catalogues = catalogue_pins(models)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.examples and (not args.verify or any(m["model_accession"] not in EXPANSION_MODELS for m, _ in models)):
         parser.error("--examples requires --verify with only expansion models")
     for mapping, _ in models:
@@ -321,11 +356,8 @@ def main():
         "revision": REVISION, "panel_manifest_sha256": MANIFEST, "panel": panel,
         "fasta_sha256": panel["sha256"]["unique.fasta"], "accessions_sha256": panel["sha256"]["accessions.tsv"],
         "models": [m for m, _ in models], "executable_sha256": digest(binary),
+        **catalogues,
     }
-    if any(m["model_accession"] in PLANT_MODELS for m, _ in models):
-        plan["plant_catalogue_sha256"] = PLANT_CATALOGUE_SHA256
-    if any(m["model_accession"] in STRUCTURE_MODELS for m, _ in models):
-        plan["structure_catalogue_sha256"] = STRUCTURE_CATALOGUE_SHA256
     dest = args.output.absolute()
     if dest.is_symlink() or (not args.verify and dest.exists()):
         raise FileExistsError(dest)

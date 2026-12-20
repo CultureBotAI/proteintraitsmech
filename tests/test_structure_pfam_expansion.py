@@ -11,6 +11,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import pfam_isa_inputs as inputs  # noqa: E402
+from adhoc import build_plant_pfam_catalogue as build  # noqa: E402
 from adhoc import scan_plant_panel as panel  # noqa: E402
 from adhoc import select_plant_pfam as select  # noqa: E402
 
@@ -80,6 +81,98 @@ def test_cross_reference_without_alignment_does_not_emit_an_example():
     assert row["lead_pairs"] == 1 and row["recovered_pairs"] == row["isa_pairs"] == 0
     assert row["occurrence_id"] == row["protein_id"] == ""
     assert row["missing_lead_ids"] == PID and row["sequence_sha256"] == row["taxon_id"] == ""
+
+
+def test_duplicate_model_reports_selected_cohort(tmp_path, monkeypatch):
+    leads = tmp_path / "leads.json"
+    raw = b'{"candidates":{"PF22773":{}}}'
+    leads.write_bytes(raw)
+    monkeypatch.setattr(build, "STRUCTURE_SHA256", panel.sha(raw))
+    monkeypatch.setattr(sys, "argv", ["build", "--cohort", "structure", str(leads), "archive",
+                                      "PF22773", "PF22773"])
+    with pytest.raises(ValueError, match="distinct eligible structure profiles"):
+        build.main()
+
+
+def test_replay_instructions_name_the_structure_and_scanner_commits():
+    text = (ROOT / "research/structure-pfam-expansion.md").read_text(encoding="utf-8")
+    instructions = text.split("## Reproduce the run", 1)[1]
+    assert select.STRUCTURE_BASE in instructions and panel.REVISION in instructions
+
+
+@pytest.mark.parametrize("other", ["PF28667.1", "PF06596.17", "PF07444.17"])
+@pytest.mark.parametrize("mode", [[], ["--apply"], ["--verify"], ["--verify", "--examples"]])
+def test_mixed_cohort_rejected_before_reading_panel(monkeypatch, capsys, other, mode):
+    models = [({"model_accession": key}, b"") for key in ("PF22773.2", other)]
+    monkeypatch.setattr(panel, "controls", lambda: {})
+    monkeypatch.setattr(panel, "load_models", lambda *args: models)
+    monkeypatch.setattr(sys, "argv", ["scan", "--panel", "panel", "--model", "one", "--model", "two",
+                                      "--executable", "hmmsearch", "--output", "results", *mode])
+    with pytest.raises(SystemExit) as error:
+        panel.main()
+    assert error.value.code == 2
+    assert "run cell architecture models separately" in capsys.readouterr().err
+
+
+def test_replay_rejects_mixed_and_mismatched_pins(tmp_path):
+    plant = {"plant_catalogue_sha256": inputs.PLANT_CATALOGUE_SHA256}
+    structure = {"structure_catalogue_sha256": inputs.STRUCTURE_CATALOGUE_SHA256}
+    models = [({"model_accession": "PF22773.2"}, b"")]
+    assert panel.catalogue_pins(models) == structure
+    assert panel.catalogue_pins([({"model_accession": "PF28667.1"}, b"")]) == plant
+    assert panel.catalogue_pins([({"model_accession": "PF06596.17"}, b"")]) == {}
+    for plan in ({}, plant, plant | structure, {"structure_catalogue_sha256": "bad"}):
+        with pytest.raises(ValueError, match="catalogue pins"):
+            panel.execute(tmp_path, None, models, {}, plan, {}, None, verify=True)
+
+
+@pytest.mark.parametrize(("acc", "prefix", "width"), [
+    ("PF28667.1", "plant-panel:", 21), ("PF22773.2", "structure-panel:", 24),
+])
+def test_single_cohort_run_and_export_keep_their_identity(tmp_path, monkeypatch, acc, prefix, width):
+    # A zero-hit run exercises the prefix and complete header without a native search.
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "unique.fasta").write_bytes(b"")
+    (source / "accessions.tsv").write_bytes(b"protein_id\n")
+    (tmp_path / acc).mkdir()
+    mapping = {"model_accession": acc, "trait_id": "Pfam:" + acc.split(".")[0],
+               "model_name": "fixture", "model_length": 8, "model_sha256": "1" * 64}
+    models = [(mapping, b"")]
+    plan = {"fasta_sha256": panel.sha(b""), "accessions_sha256": panel.sha(b"protein_id\n"),
+            "executable_sha256": "2" * 64, **panel.catalogue_pins(models)}
+    receipt = {"executable_sha256": plan["executable_sha256"], "model_sha256": mapping["model_sha256"]}
+    monkeypatch.setattr(panel, "run_search", lambda **kwargs: ([], receipt))
+    report = []
+    summary = panel.execute(tmp_path, source, models, {}, plan, {}, None, verify=False, report=report)
+    assert summary["run_id"].startswith(prefix)
+    row, = report
+    assert len(row) == width
+    assert ("missing_lead_ids" in row) == (width == 24)
+
+
+def test_selected_example_binds_the_representative_to_the_occurrence():
+    acc = "PF22773.2"
+    mapping = {"trait_id": "Pfam:PF22773", "model_accession": acc, "model_name": "Myo1_CA", "model_length": 32}
+    digest = panel.sha(b"A" * 40)
+    rep = {"protein_id": PID, "representative_id": PID, "database": "sp", "source_files": panel.SWISS,
+           "length": "40", "sequence_version": "1", "sequence_sha256": digest, "fragment": "0",
+           "taxon_id": "NCBITaxon:284812"}
+    occurrence = {"trait_id": mapping["trait_id"], "model_accession": acc, "protein_id": PID,
+                  "sequence_length": 40, "sequence_version": 1, "sequence_sha256": digest,
+                  "uniprot_release": "2026_04", "evidence_class": "ISA", "occurrence_id": "test-id",
+                  "intervals": [{"start": 3, "end": 34}]}
+    native = {"target_name": PID, "target_length": 40, "query_accession": acc, "query_length": 32,
+              "alignment_from": 3, "alignment_to": 34, "hmm_from": 1, "hmm_to": 32, "domain_score_bits": "51"}
+    tables = {"occurrences": [occurrence], "evidence": [{"occurrence_id": "test-id", "native": native}]}
+    info = {"lead_pairs": 1, "recovered_pairs": 1, "isa_pairs": 1, "isa_occurrences": 1,
+            "additional_sequences": 0, "discovery_alignments": 0, "missing_leads": []}
+    row = panel.example_row(mapping, info, tables, {PID: [rep]}, include_metadata=True)
+    assert (row["taxon_id"], row["sequence_sha256"], row["missing_lead_ids"]) == (rep["taxon_id"], digest, "")
+    for change in ({"sequence_sha256": "0" * 64}, {"sequence_version": "2"}, {"length": "41"},
+                   {"taxon_id": ""}, {"database": "tr"}):
+        with pytest.raises(ValueError, match="representative metadata"):
+            panel.example_row(mapping, info, tables, {PID: [rep | change]}, include_metadata=True)
 
 
 def test_review_table_matches_catalogue_and_myo1_control():

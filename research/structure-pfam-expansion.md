@@ -30,6 +30,10 @@ under another accession do not inherit the evidence. Taxon and sequence
 digest refer to the representative protein. The export uses the [plant
 panel ranking](plant-pfam-expansion.md) and lists missing lead IDs separately.
 
+Run these profiles separately from plant profiles and controls when
+using the historical panel script. Each cohort has its own catalogue
+digest, run identifier and example columns. Both use the same database.
+
 ## Selection and interpretation
 
 I chose human (9606), mouse (10090), budding yeast (559292) and fission
@@ -62,9 +66,16 @@ used under CC BY 4.0 and Pfam profiles under CC0.
 
 ## Reproduce the run
 
-Use the frozen inputs, HMMER 3.4, the two Git revisions and the Bash
-variables from the [first expansion](plant-pfam-expansion.md#reproduce-the-screening).
-Use a new private output folder. The earlier script names remain valid.
+Use HMMER 3.4 and the frozen `DAT`, `PANEL` and `PFAM` inputs from the
+[first expansion](plant-pfam-expansion.md#reproduce-the-screening).
+Set `OUT` to a new, empty private directory. Selection requires
+`e138ec7fc5cec913c7f012cdf38825f585286dc7` and the scanner requires
+`4fa1e9424e3fd5c0cc7dc8f5e1738ce64a870c6c`. In a shallow checkout,
+fetch both commits from the PTM remote before running the plan.
+
+```bash
+git fetch --no-tags origin e138ec7fc5cec913c7f012cdf38825f585286dc7 4fa1e9424e3fd5c0cc7dc8f5e1738ce64a870c6c
+```
 
 ```bash
 set -euo pipefail

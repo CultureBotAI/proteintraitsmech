@@ -43,7 +43,7 @@ def main():
     candidates = json.loads(raw)["candidates"]
     requested = set(args.models)
     if len(requested) != len(args.models) or not requested <= candidates.keys():
-        raise ValueError("expected distinct eligible plant profiles")
+        raise ValueError(f"expected distinct eligible {args.cohort} profiles")
     result = list(rows(candidates, inventory(args.archive, requested)))
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow(("model_accession", "category", "slug", "model_sha256", "trait_sha256", "lead_ids"))
