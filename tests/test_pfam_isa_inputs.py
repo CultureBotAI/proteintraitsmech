@@ -25,7 +25,8 @@ def test_documented_archive_members_match_scanner_allowlist():
     paragraph = section.split("\n\n", 1)[0]
     members = re.findall(r"\bPF\d{5}\.\d+\b", paragraph)
     assert "(plant-pfam-expansion.tsv)" in paragraph
-    assert sorted(members + list(inputs.PLANT_MODELS)) == sorted(inputs.PILOT_MODELS)
+    assert "(structure-pfam-expansion.tsv)" in paragraph
+    assert sorted(members + list(inputs.EXPANSION_MODELS)) == sorted(inputs.PILOT_MODELS)
 
 
 def registry(tmp_path, rows):

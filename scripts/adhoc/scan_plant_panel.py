@@ -1,4 +1,4 @@
-"""Screen the #1838 reference panel for empty plant Pfam traits, 2026-12-19.
+"""Screen the #1838 reference panel for empty Pfam traits, 2026-12-19.
 
 Inputs: frozen 2026_04 discovery panel, exact 38.2 HMMs, Git mapping and native
 hmmsearch. Output: private evidence, Swiss-Prot representative ISA rows and a
@@ -23,7 +23,8 @@ from adhoc.plant_panel_inputs import MANIFEST, SWISS as SWISS, accession_rows, e
 from adhoc.verify_pfam_isa_control import control  # noqa: E402
 from pfam_isa_hmmer import replay_search, run_search  # noqa: E402
 from pfam_isa_inputs import (  # noqa: E402
-    PLANT_CATALOGUE_SHA256, PLANT_MODELS, _git_blob, load_models, publication_lock,
+    EXPANSION_MODELS, PLANT_CATALOGUE_SHA256, PLANT_MODELS, STRUCTURE_CATALOGUE_SHA256,
+    STRUCTURE_MODELS, _git_blob, load_models, publication_lock,
 )
 from scan_pfam_isa import (  # noqa: E402
     checked_bytes, compare, json_bytes, normalized_tables, result_table, sha, value_sha256,
@@ -144,8 +145,8 @@ def partition(mapping, hits, search, records, run_id):
         "accessions_including_aliases": sum(len(records[k]) for k in selected),
         **{k: additions[k] for k in ("additional_sequences", "additional_accessions", "additional_isoforms")},
     }
-    if mapping["model_accession"] in PLANT_MODELS:
-        leads = set(PLANT_MODELS[mapping["model_accession"]]["lead_ids"])
+    if mapping["model_accession"] in EXPANSION_MODELS:
+        leads = set(EXPANSION_MODELS[mapping["model_accession"]]["lead_ids"])
         info.update(
             lead_pairs=len(leads),
             recovered_pairs=len(leads.intersection(reviewed)),
@@ -169,10 +170,10 @@ def check_inventory(root, models):
             raise ValueError(f"wrong file type in plant screen: {name}")
 
 
-def example_row(mapping, info, tables, records):
+def example_row(mapping, info, tables, records, *, include_metadata=False):
     """Report one directly measured, nonfragment lead per profile, or leave the example blank."""
     acc = mapping["model_accession"]
-    leads = PLANT_MODELS[acc]["lead_ids"]
+    leads = EXPANSION_MODELS[acc]["lead_ids"]
     options = []
     for occurrence, evidence in zip(tables["occurrences"], tables["evidence"], strict=True):
         pid = occurrence["protein_id"]
@@ -196,6 +197,12 @@ def example_row(mapping, info, tables, records):
         _, occurrence, native = min(options, key=lambda option: option[0])
         for key in example:
             example[key] = occurrence[key] if key in occurrence else native[key]
+    if include_metadata:
+        pid = example["protein_id"]
+        record = representative(records[pid]) if pid else {}
+        example["missing_lead_ids"] = ",".join(info["missing_leads"])
+        example["taxon_id"] = record.get("taxon_id", "")
+        example["sequence_sha256"] = record.get("sequence_sha256", "")
     return {
         "trait_id": mapping["trait_id"], "model_accession": acc, "model_name": mapping["model_name"],
         "model_length": mapping["model_length"], "lead_pairs": info["lead_pairs"],
@@ -239,7 +246,8 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
     summaries = {}
     plan_hash = value_sha256(plan)
     receipts = {acc: search for acc, (_, _, search) in measurements.items()}
-    run_id = "plant-panel:" + value_sha256({"plan_sha256": plan_hash, "receipts": receipts})
+    prefix = "structure-panel:" if "structure_catalogue_sha256" in plan else "plant-panel:"
+    run_id = prefix + value_sha256({"plan_sha256": plan_hash, "receipts": receipts})
     for acc, (mapping, hits, search) in measurements.items():
         info, tables = partition(mapping, hits, search, records, run_id)
         if acc in pins:
@@ -247,13 +255,14 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
         for key, rows in tables.items():
             result_table(root / acc / f"{key}.jsonl.gz", rows, verify)
         if report is not None:
-            report.append(example_row(mapping, info, tables, records))
+            report.append(example_row(mapping, info, tables, records,
+                                      include_metadata="structure_catalogue_sha256" in plan))
         summaries[acc] = info
     summary = {
         "run_id": run_id, "plan_sha256": plan_hash,
         "models": summaries, "distinct_hit_sequences": len(selected),
         "traits_with_isa": sorted(k for k, v in summaries.items() if v["isa_pairs"]),
-        "new_models_with_isa": sorted(k for k in summaries if (k in NEW or k in PLANT_MODELS)
+        "new_models_with_isa": sorted(k for k in summaries if (k in NEW or k in EXPANSION_MODELS)
                                       and summaries[k]["isa_pairs"]),
         "traits_gained_over_swiss": sorted(k for k, v in summaries.items()
                                            if v["sequences"] and v["additional_sequences"] == v["sequences"]),
@@ -285,16 +294,16 @@ def main():
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--verify", action="store_true")
     parser.add_argument("--examples", action="store_true",
-                        help="with --verify, print a TSV of representative plant leads after full replay")
+                        help="with --verify, print a TSV of representative leads after full replay")
     args = parser.parse_args()
     pins = controls()
     models = load_models(ROOT, REVISION, args.model)
-    if args.examples and (not args.verify or any(m["model_accession"] not in PLANT_MODELS for m, _ in models)):
-        parser.error("--examples requires --verify with only plant expansion models")
+    if args.examples and (not args.verify or any(m["model_accession"] not in EXPANSION_MODELS for m, _ in models)):
+        parser.error("--examples requires --verify with only expansion models")
     for mapping, _ in models:
         acc = mapping["model_accession"]
-        if acc not in pins and acc not in NEW and acc not in PLANT_MODELS:
-            raise ValueError(f"outside plant panel: {acc}")
+        if acc not in pins and acc not in NEW and acc not in EXPANSION_MODELS:
+            raise ValueError(f"outside reference panel: {acc}")
         if yaml.safe_load(_git_blob(ROOT, REVISION, mapping["trait_path"])).get("canonical_examples"):
             raise ValueError(f"expected an empty trait: {acc}")
     panel, targets = load_panel(args.panel)
@@ -307,6 +316,8 @@ def main():
     }
     if any(m["model_accession"] in PLANT_MODELS for m, _ in models):
         plan["plant_catalogue_sha256"] = PLANT_CATALOGUE_SHA256
+    if any(m["model_accession"] in STRUCTURE_MODELS for m, _ in models):
+        plan["structure_catalogue_sha256"] = STRUCTURE_CATALOGUE_SHA256
     dest = args.output.absolute()
     if dest.is_symlink() or (not args.verify and dest.exists()):
         raise FileExistsError(dest)
