@@ -23,7 +23,8 @@ from adhoc.plant_panel_inputs import MANIFEST, SWISS as SWISS, accession_rows, e
 from adhoc.verify_pfam_isa_control import control  # noqa: E402
 from pfam_isa_hmmer import replay_search, run_search  # noqa: E402
 from pfam_isa_inputs import (  # noqa: E402
-    EXPANSION_MODELS, PLANT_CATALOGUE_SHA256, PLANT_MODELS, STRUCTURE_CATALOGUE_SHA256,
+    ALL_TAXA_CATALOGUE_SHA256, ALL_TAXA_MODELS, EXPANSION_MODELS,
+    PLANT_CATALOGUE_SHA256, PLANT_MODELS, STRUCTURE_CATALOGUE_SHA256,
     STRUCTURE_MODELS, _git_blob, load_models, publication_lock,
 )
 from scan_pfam_isa import (  # noqa: E402
@@ -228,8 +229,12 @@ def example_row(mapping, info, tables, records, *, include_metadata=False):
 
 
 def catalogue_pins(models):
-    """Keep the historical panel runs and their two export formats separate."""
+    """Keep each new cohort separate and preserve the historical plant runs."""
     accessions = {mapping["model_accession"] for mapping, _ in models}
+    if accessions.intersection(ALL_TAXA_MODELS):
+        if not accessions.issubset(ALL_TAXA_MODELS):
+            raise ValueError("run all-taxa models separately from other cohorts")
+        return {"all_taxa_catalogue_sha256": ALL_TAXA_CATALOGUE_SHA256}
     if accessions.intersection(STRUCTURE_MODELS):
         if not accessions.issubset(STRUCTURE_MODELS):
             raise ValueError("run cell architecture models separately from plant models and controls")
@@ -243,7 +248,11 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
     catalogues = catalogue_pins(models)
     if {k: v for k, v in plan.items() if k.endswith("_catalogue_sha256")} != catalogues:
         raise ValueError("panel catalogue pins disagree with the selected models")
-    structure = "structure_catalogue_sha256" in catalogues
+    cohort = "plant"
+    if "structure_catalogue_sha256" in catalogues:
+        cohort = "structure"
+    elif "all_taxa_catalogue_sha256" in catalogues:
+        cohort = "all-taxa"
 
     def save(path, data):
         if verify:
@@ -278,7 +287,7 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
     summaries = {}
     plan_hash = value_sha256(plan)
     receipts = {acc: search for acc, (_, _, search) in measurements.items()}
-    prefix = "structure-panel:" if structure else "plant-panel:"
+    prefix = f"{cohort}-panel:"
     run_id = prefix + value_sha256({"plan_sha256": plan_hash, "receipts": receipts})
     for acc, (mapping, hits, search) in measurements.items():
         info, tables = partition(mapping, hits, search, records, run_id)
@@ -287,7 +296,7 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
         for key, rows in tables.items():
             result_table(root / acc / f"{key}.jsonl.gz", rows, verify)
         if report is not None:
-            report.append(example_row(mapping, info, tables, records, include_metadata=structure))
+            report.append(example_row(mapping, info, tables, records, include_metadata=cohort != "plant"))
         summaries[acc] = info
     summary = {
         "run_id": run_id, "plan_sha256": plan_hash,

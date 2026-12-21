@@ -128,6 +128,7 @@ def test_replay_rejects_mixed_and_mismatched_pins(tmp_path):
 
 @pytest.mark.parametrize(("acc", "prefix", "width"), [
     ("PF28667.1", "plant-panel:", 21), ("PF22773.2", "structure-panel:", 24),
+    ("PF28355.1", "all-taxa-panel:", 24),
 ])
 def test_single_cohort_run_and_export_keep_their_identity(tmp_path, monkeypatch, acc, prefix, width):
     # A zero-hit run exercises the prefix and complete header without a native search.
