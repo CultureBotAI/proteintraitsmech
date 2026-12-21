@@ -104,13 +104,12 @@ while IFS= read -r id; do ids+=("$id"); done < <(tail -n +2 "$catalogue" | cut -
 cmp "$catalogue" "$OUT/catalogue.tsv"
 extract=(uv run python scripts/pfam_isa_inputs.py --archive "$PFAM")
 scan=(uv run python scripts/adhoc/scan_plant_panel.py --panel "$PANEL" --executable "$(command -v hmmsearch)")
-summarize=(uv run python scripts/adhoc/summarize_all_taxa_pfam.py)
 "${extract[@]}" --model PF28355.1 --output-dir "$OUT/first"
 one=(--model "$OUT/first/PF28355.1.hmm" --output "$OUT/canary")
 "${scan[@]}" "${one[@]}"
 "${scan[@]}" "${one[@]}" --apply
 "${scan[@]}" "${one[@]}" --verify --examples > "$OUT/one.tsv"
-"${summarize[@]}" "$OUT/canary" "$OUT/one.tsv"
+"${scan[@]}" "${one[@]}" --verify --summarize "$OUT/one.tsv"
 ```
 
 Verify all 26 MDM34_C leads and one export with residues 234–279, HMM
@@ -128,5 +127,5 @@ for profile in "$OUT"/profiles/*.hmm; do batch+=(--model "$profile"); done
 "${scan[@]}" "${batch[@]}" --verify --examples > "$OUT/examples.tsv"
 grep '^Pfam:PF28355' "$OUT/examples.tsv" | cmp - <(tail -1 "$OUT/one.tsv")
 cmp data/methods/all-taxa-pfam-examples.tsv "$OUT/examples.tsv"
-"${summarize[@]}" "$OUT/screen" "$OUT/examples.tsv"
+"${scan[@]}" "${batch[@]}" --verify --summarize "$OUT/examples.tsv"
 ```

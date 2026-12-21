@@ -1,6 +1,7 @@
 """Offline tests for the all-taxa Pfam follow-up to #1840, 2026-12-20."""
 
 import csv
+import gzip
 import json
 from pathlib import Path
 import subprocess
@@ -27,6 +28,63 @@ DR   Pfam; PF28355; MDM34_C; 1.
 SQ   SEQUENCE 4 AA;
      AAAA"""
 CONTROL = "PF28355.1"
+
+
+@pytest.mark.parametrize("mode", [[], ["--plan"]])
+def test_explicit_empty_control_never_runs_the_whole_census(monkeypatch, capsys, mode):
+    monkeypatch.setattr(sys, "argv", ["select", "--dat", "dat", "--panel", "panel",
+                                      "--archive", "archive", "--only", "", *mode])
+    with pytest.raises(SystemExit) as error:
+        census.main()
+    assert error.value.code == 2
+    assert "one unversioned Pfam accession" in capsys.readouterr().err
+
+
+def test_summarize_replays_every_partition_and_compares_all_columns(tmp_path, monkeypatch):
+    out = tmp_path / "screen"
+    directory = out / CONTROL
+    directory.mkdir(parents=True)
+    for name in ("model.hmm", "main.out", "stderr.log", "hits.domtblout"):
+        (directory / name).write_bytes(b"")
+    (tmp_path / "unique.fasta").write_bytes(b"")
+    table = tmp_path / "accessions.tsv"
+    table.write_bytes(b"protein_id\n")
+    mapping = dict(model_accession=CONTROL, trait_id="Pfam:PF28355", model_name="MDM34_C",
+                   model_length=46, model_sha256="a" * 64)
+    models = [(mapping, b"")]
+    plan = dict(fasta_sha256=panel.sha(b""), accessions_sha256=panel.digest(table),
+                executable_sha256="b" * 64, **panel.catalogue_pins(models))
+    search = dict(model_sha256=mapping["model_sha256"], executable_sha256=plan["executable_sha256"],
+                  domtblout_sha256=panel.sha(b""), hit_count=0,
+                  started_at="2026-12-20T01:00:00+00:00", finished_at="2026-12-20T01:00:02+00:00")
+    monkeypatch.setattr(panel, "run_search", lambda **kwargs: ([], search))
+    monkeypatch.setattr(panel, "replay_search", lambda **kwargs: [])
+    args = out, tmp_path, models, {}, plan, {}, None
+    panel.execute(*args, verify=False)
+    rows = []
+    panel.execute(*args, verify=True, report=rows)
+    path = tmp_path / "examples.tsv"
+    path.write_text(panel.example_tsv(rows))
+
+    def replay():
+        return panel.execute(*args, verify=True, report=[], summarize_from=path)
+
+    assert replay()["native_seconds"] == 2
+    for key, value in (("taxon_id", "NCBITaxon:9606"), ("evidence_class", "ISA"),
+                       ("missing_lead_ids", ""), ("additional_sequences", 1)):
+        path.write_text(panel.example_tsv([{**rows[0], key: value}]))
+        with pytest.raises(ValueError, match="differs from reconstruction"):
+            replay()
+    path.write_text(panel.example_tsv(rows))
+    with gzip.open(directory / "discovery.jsonl.gz", "wb") as stream:
+        stream.write(b'{"run_id":"stale"}\n')
+    with pytest.raises(ValueError, match="unexpected additional rows"):
+        replay()
+    with gzip.open(directory / "discovery.jsonl.gz", "wb"):
+        pass
+    (directory / "search.json").write_bytes(panel.json_bytes(dict(search, finished_at="2026-12-20T01:00:07+00:00")))
+    with pytest.raises(ValueError, match="differs from reconstruction"):
+        replay()
 
 
 def test_no_description_or_lineage_filter_but_keep_sequence_and_fragment_checks():

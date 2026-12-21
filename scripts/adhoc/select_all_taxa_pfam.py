@@ -56,7 +56,7 @@ def main():
     parser.add_argument("--only", help="one control, including a previously supported model")
     parser.add_argument("--plan", action="store_true")
     args = parser.parse_args()
-    if args.only and not re.fullmatch(r"PF[0-9]{5}", args.only):
+    if args.only is not None and not re.fullmatch(r"PF[0-9]{5}", args.only):
         parser.error("expected one unversioned Pfam accession")
     raw = args.dat.read_bytes()
     manifest = (args.panel / "manifest.json").read_bytes()
