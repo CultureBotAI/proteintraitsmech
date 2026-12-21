@@ -321,6 +321,8 @@ The [plant profile expansion](../../research/plant-pfam-expansion.md) adds a cro
 
 The [cell architecture screen](../../research/structure-pfam-expansion.md) applies that check to human, mouse and two yeast proteomes. Its [example table](structure-pfam-examples.tsv) separates the lead counts from the observed alignments.
 
+The [all-taxa screen](../../research/all-taxa-pfam-expansion.md) selects 100 more families and domains from reconciled Swiss-Prot leads. Its [review table](all-taxa-pfam-examples.tsv) reports one measured example per trait. Run this cohort separately to preserve the catalogue and execution identity.
+
 To replay the first control, use the pinned ENO1 registry projection from the SFLD instructions above and a verified Pfam 38.2 archive. In Bash:
 
 ```bash
