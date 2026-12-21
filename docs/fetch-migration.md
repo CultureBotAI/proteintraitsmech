@@ -21,6 +21,8 @@ recipe is added, removed, or migrated.
 - `fetch-iedb`
 - `fetch-interpro`
 - `fetch-pfam`
+- `fetch-proteome-panel` (UniProt 2026_04 protein FASTAs, one fixed-file fetch per
+  missing input with SHA-256 from `download.yaml`; see the [panel guide](../data/methods/proteome-panel.md))
 - `fetch-pfam-models` (Pfam 38.2 compressed HMM library, pinned SHA-256)
 - `fetch-ncbifam-enolase-model` (single PGAP 20.0 TIGRFAMs profile, pinned SHA-256)
 - `fetch-ncbifam-models` (PGAP 20.0 archive of individual HMMs, locally verified SHA-256)
