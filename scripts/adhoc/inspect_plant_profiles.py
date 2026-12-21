@@ -14,7 +14,7 @@ from adhoc.run_enolase_specificity_panel import model_records, profile_header, s
 from adhoc.run_pfam_enolase_control import archive_digest  # noqa: E402
 
 
-def inventory(archive, wanted):
+def inventory(archive, wanted, *, require_all=True):
     found = {}
     with archive.open("rb") as source:
         archive_digest(source)
@@ -27,7 +27,7 @@ def inventory(archive, wanted):
                         raise ValueError(f"duplicate archive member for {key}")
                     fields = [profile_header(raw, field) for field in ("NAME", "DESC", "GA")]
                     found[key] = (accession, sha256(raw), *fields)
-    if found.keys() != wanted:
+    if require_all and found.keys() != wanted:
         raise ValueError(f"absent from archive: {sorted(wanted - found.keys())}")
     return found
 
