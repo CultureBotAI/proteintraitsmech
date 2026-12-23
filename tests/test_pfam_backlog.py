@@ -26,16 +26,28 @@ def test_audit_counts_proteins_not_taxa_and_deduplicates_across_tiers():
                "c": {"proteins": ["3", "4", "3"]}}
     taxa = {"1": yeast, "2": yeast, "3": "other", "4": "another"}
     tiers = audit.audit(records, taxa, {"a"}, {"c"})
-    assert tiers["multiple_reference"]["before"]["multiple_taxa"] == 0
+    assert tiers["multiple_reference"]["before"]["multiple_taxa_overall"] == 0
     assert tiers["one_reference"]["remaining"]["profiles"] == 1
     assert tiers["outside_reference"]["before"]["lead_pairs"] == 2
-    assert tiers["all"]["before"] == dict(profiles=3, lead_pairs=6, distinct_proteins=4, distinct_taxa=3,
-                                          reference_pairs=3, multiple_taxa=2)
+    assert tiers["all"]["before"] == dict(profiles=3, lead_pairs=6, distinct_proteins=4, distinct_taxa_overall=3,
+                                          reference_pairs=3, distinct_reference_taxa=1, multiple_taxa_overall=2,
+                                          multiple_reference_taxa=0)
     for first, second in [({"b"}, set()), (set(), {"a"}), ({"a"}, {"a"}), ({"missing"}, set())]:
         with pytest.raises(ValueError, match="tier"):
             audit.audit(records, taxa, first, second)
     with pytest.raises(ValueError, match="distinct leads"):
         audit.audit({"a": {"proteins": ["1", "1"]}}, taxa, {"a"}, set())
+
+
+def test_outside_taxon_does_not_count_as_a_second_reference_taxon():
+    records = {"a": {"proteins": ["1", "2", "3"]}, "b": {"proteins": ["1", "4"]}}
+    taxa = {"1": "NCBITaxon:559292", "2": "NCBITaxon:559292", "3": "other", "4": "NCBITaxon:284812"}
+    stats = audit.audit(records, taxa, {"a"}, set())["multiple_reference"]
+    assert stats["before"]["multiple_taxa_overall"] == 2
+    assert stats["before"]["multiple_reference_taxa"] == 1
+    assert stats["selected"]["distinct_reference_taxa"] == 1
+    assert stats["selected"]["multiple_reference_taxa"] == 0
+    assert stats["remaining"]["multiple_reference_taxa"] == 1
 
 
 def test_bind_rejects_changed_profiles_leads_and_source_bytes():
@@ -64,14 +76,16 @@ def test_selected_traits_still_empty_and_unchanged(revision):
 
 def test_frozen_queue_reconciles_to_both_manifests():
     raw = QUEUE.read_bytes()
-    assert panel.sha(raw) == "132a924ac2f7a86273cfa0ab4b38d215f0655e2c1fb4eb75e940c12aa7652fe2"
+    assert panel.sha(raw) == "0b54b2048224a45314aee5799cb2415426b69a3836e34642b8356c4022daff06"
     snapshot = json.loads(raw)
     assert snapshot["control"] is None and snapshot["base"] == audit.BASE and snapshot["profiles"] == 1748
     tiers = snapshot["tiers"]
     groups = ["multiple_reference", "one_reference", "outside_reference"]
     assert [tiers[k]["before"]["profiles"] for k in groups] == [33, 66, 1649]
     assert [tiers[k]["remaining"]["profiles"] for k in groups] == [28, 60, 1632]
-    for metric in ("profiles", "lead_pairs", "reference_pairs", "multiple_taxa"):
+    assert tiers["multiple_reference"]["before"]["multiple_taxa_overall"] == 6
+    assert tiers["multiple_reference"]["before"]["multiple_reference_taxa"] == 1
+    for metric in ("profiles", "lead_pairs", "reference_pairs", "multiple_taxa_overall", "multiple_reference_taxa"):
         for tier in tiers.values():
             assert tier["before"][metric] == tier["selected"][metric] + tier["remaining"][metric]
         for stage, totals in tiers["all"].items():

@@ -22,6 +22,13 @@ Two proteins in a single taxon qualify for the first group.
 | None | 1,649 | 17 | 1,632 | 16,223 |
 | All | 1,748 | 28 | 1,720 | 16,689 |
 
+**Only one of the 33 profiles had leads in multiple reference taxa.**
+The other 32 had at least two proteins from a single reference taxon.
+Six of the 33 spanned taxa when counting the entire panel. In the audit,
+`multiple_reference_taxa` and `multiple_taxa_overall` count profiles under
+these two definitions. The `distinct_*` fields count the union of proteins
+or taxa within each group.
+
 The first group began with 264 protein–trait pairs, 175 of them in the 13
 reference taxa. The [first selection](../data/methods/yeast-maize-pfam-expansion.tsv)
 covers yeast cell division and telomere maintenance and maize seed development.
