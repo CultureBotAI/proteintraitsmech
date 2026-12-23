@@ -138,6 +138,17 @@ def test_do_not_transfer_evidence_to_another_species():
         report.check_species([human, dict(mouse, protein_id=P2)], {P1}, records)
 
 
+def test_profile_counts_require_replay(monkeypatch, capsys):
+    argv = ["scan", "--panel", "panel", "--model", "profile", "--output", "screen",
+            "--executable", "hmmsearch", "--counts", "examples.tsv"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as error:
+        panel.main()
+    captured = capsys.readouterr()
+    assert error.value.code == 2 and "require --verify" in captured.err
+    assert not captured.out
+
+
 def test_summary_counts_a_model_once_and_rejects_an_edited_table(tmp_path, monkeypatch):
     out = tmp_path / "screen"
     folder = out / CONTROL
@@ -163,9 +174,14 @@ def test_summary_counts_a_model_once_and_rejects_an_edited_table(tmp_path, monke
     assert totals["traits_without_paired_leads"] == 1 and totals["lead_pairs"] == 2
     assert totals["examples"] == 0 and totals["native_seconds"] == 2
     assert "true" not in json.dumps(totals) and "false" not in json.dumps(totals)
+    counts = panel.execute(*args, verify=True, report=[], summarize_from=path, per_model=True)
+    assert counts == [dict(model_accession=CONTROL, lead_pairs=2, recovered_pairs=0, isa_pairs=0,
+                           isa_occurrences=0, discovery_alignments=0, examples=0, discovery_pairs=0,
+                           repeated_pairs=0)]
     path.write_text(panel.example_tsv([rows[0], dict(rows[1], target_taxon_id=HUMAN)]))
-    with pytest.raises(ValueError, match="differs from reconstruction"):
-        panel.execute(*args, verify=True, report=[], summarize_from=path)
+    for per_model in (False, True):
+        with pytest.raises(ValueError, match="differs from reconstruction"):
+            panel.execute(*args, verify=True, report=[], summarize_from=path, per_model=per_model)
 
 
 def verified_rows(path, digest, catalogue):

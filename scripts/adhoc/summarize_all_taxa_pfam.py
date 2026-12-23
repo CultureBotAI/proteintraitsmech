@@ -51,7 +51,7 @@ def check_species(rows, recovered, records):
             raise ValueError("example without a measured lead in the requested species")
 
 
-def summarize(root, summary, verified, rows, *, records):
+def summarize(root, summary, verified, rows, *, records, per_model=False):
     models = summary["models"]
     cohort, separator, _ = summary["run_id"].partition("-panel:")
     if not separator or cohort not in SUMMARY_COHORTS:
@@ -65,6 +65,7 @@ def summarize(root, summary, verified, rows, *, records):
             != [(acc, taxon) for acc in sorted(models) for taxon in targets]):
         raise ValueError("unexpected cohort or incomplete review table")
     counts = Counter()
+    profile_counts = []
     durations = []
     reviewed, discovery, examples, taxa, leads = set(), set(), set(), set(), set()
     for i, acc in enumerate(sorted(models)):
@@ -107,15 +108,19 @@ def summarize(root, summary, verified, rows, *, records):
         if (any(models[acc][k] != v or (not paired and int(group[0][k]) != v) for k, v in stats.items())
                 or sum(pairs.values()) + sum(other.values()) != search["hit_count"]):
             raise ValueError("partition totals disagree")
+        stats.update(examples=selected, discovery_pairs=len(other), repeated_pairs=sum(n > 1 for n in pairs.values()))
         counts.update(stats)
-        counts.update(examples=selected, discovery_pairs=len(other), discovery_traits=bool(other),
-                      isa_traits=bool(pairs), repeated_pairs=sum(n > 1 for n in pairs.values()),
+        if per_model:
+            profile_counts.append(dict(model_accession=acc, **stats))
+        counts.update(discovery_traits=bool(other), isa_traits=bool(pairs),
                       full_lead_recovery=recovered == len(lead_ids))
         leads.update(lead_ids)
         reviewed.update(pairs)
         discovery.update(other)
     if reviewed & discovery or len(reviewed | discovery) != summary["distinct_hit_sequences"]:
         raise ValueError("inconsistent representative sets")
+    if per_model:
+        return profile_counts
     return dict(counts, models=len(models), unique_leads=len(leads), unique_examples=len(examples),
                 example_taxa=len(taxa), unique_reviewed=len(reviewed), unique_discovery=len(discovery),
                 traits_gained_over_swiss=len(summary["traits_gained_over_swiss"]),

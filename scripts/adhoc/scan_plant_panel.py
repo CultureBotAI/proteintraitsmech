@@ -219,7 +219,7 @@ def example_row(mapping, info, tables, records, *, include_metadata=False, targe
         for key in example:
             example[key] = occurrence[key] if key in occurrence else native[key]
     if target_taxon is not None:
-        # Two rows share a model. Keep panel-wide counts in the run summary only.
+        # Two species share a model. Export its counts once via --counts.
         return {
             "trait_id": mapping["trait_id"], "model_accession": acc, "model_name": mapping["model_name"],
             "model_length": mapping["model_length"], "target_taxon_id": target_taxon,
@@ -270,11 +270,14 @@ def example_tsv(report):
     return stream.getvalue()
 
 
-def execute(root, source, models, targets, plan, pins, executable, verify, report=None, summarize_from=None):
+def execute(root, source, models, targets, plan, pins, executable, verify, report=None, summarize_from=None,
+            *, per_model=False):
     catalogues = catalogue_pins(models)
     if {k: v for k, v in plan.items() if k.endswith("_catalogue_sha256")} != catalogues:
         raise ValueError("panel catalogue pins disagree with the selected models")
     cohort = cohort_name(catalogues)
+    if per_model and summarize_from is None:
+        raise ValueError("profile counts require an example table")
     if summarize_from is not None and (not verify or cohort not in SUMMARY_COHORTS or report is None):
         raise ValueError("summary requires verified examples from a supported cohort")
 
@@ -339,7 +342,7 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
     save(root / "summary.json", summary)
     if summarize_from is not None:
         compare(summarize_from, example_tsv(report).encode("ascii"))
-        return summarize(root, summary, verified, report, records=records)
+        return summarize(root, summary, verified, report, records=records, per_model=per_model)
     return summary
 
 
@@ -379,7 +382,12 @@ def main():
                         help="with --verify, print a TSV of representative leads after full replay")
     output.add_argument("--summarize", type=Path, metavar="EXAMPLES_TSV",
                         help="with --verify, check the entire example TSV and summarize the replay")
+    output.add_argument("--counts", type=Path, metavar="EXAMPLES_TSV",
+                        help="with --verify, check the entire example TSV and print one TSV count row per profile")
     args = parser.parse_args()
+    examples_path = args.summarize or args.counts
+    if examples_path and not args.verify:
+        parser.error("--summarize and --counts require --verify")
     pins = controls()
     models = load_models(ROOT, REVISION, args.model)
     try:
@@ -388,8 +396,8 @@ def main():
         parser.error(str(exc))
     if args.examples and (not args.verify or any(m["model_accession"] not in EXPANSION_MODELS for m, _ in models)):
         parser.error("--examples requires --verify with only expansion models")
-    if args.summarize and (not args.verify or cohort_name(catalogues) not in SUMMARY_COHORTS):
-        parser.error("--summarize requires --verify with all-taxa, paired or model organism profiles")
+    if examples_path and cohort_name(catalogues) not in SUMMARY_COHORTS:
+        parser.error("--summarize and --counts require all-taxa, paired or model organism profiles")
     for mapping, _ in models:
         acc = mapping["model_accession"]
         if acc not in pins and acc not in NEW and acc not in EXPANSION_MODELS:
@@ -417,8 +425,12 @@ def main():
         execute(dest, *inputs, verify=True, report=report)
         sys.stdout.write(example_tsv(report))
         return
-    if args.summarize:
-        summary = execute(dest, *inputs, verify=True, report=[], summarize_from=args.summarize)
+    if examples_path:
+        summary = execute(dest, *inputs, verify=True, report=[], summarize_from=examples_path,
+                          per_model=args.counts is not None)
+        if args.counts:
+            sys.stdout.write(example_tsv(summary))
+            return
     else:
         summary = publish(dest, inputs) if args.apply else execute(dest, *inputs, verify=True)
     print(json.dumps(summary, indent=2, sort_keys=True))
