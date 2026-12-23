@@ -21,11 +21,12 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from adhoc.plant_panel_inputs import MANIFEST, SWISS as SWISS, accession_rows, eligible, swiss  # noqa: E402
-from adhoc.summarize_all_taxa_pfam import summarize  # noqa: E402
+from adhoc.summarize_all_taxa_pfam import PAIRED_TAXA, summarize  # noqa: E402
 from adhoc.verify_pfam_isa_control import control  # noqa: E402
 from pfam_isa_hmmer import replay_search, run_search  # noqa: E402
 from pfam_isa_inputs import (  # noqa: E402
     ALL_TAXA_CATALOGUE_SHA256, ALL_TAXA_MODELS, EXPANSION_MODELS,
+    PAIRED_CATALOGUE_SHA256, PAIRED_MODELS,
     PLANT_CATALOGUE_SHA256, PLANT_MODELS, STRUCTURE_CATALOGUE_SHA256,
     STRUCTURE_MODELS, _git_blob, load_models, publication_lock,
 )
@@ -187,7 +188,7 @@ def example_metadata(occurrence, records):
     return record["taxon_id"], occurrence["sequence_sha256"]
 
 
-def example_row(mapping, info, tables, records, *, include_metadata=False):
+def example_row(mapping, info, tables, records, *, include_metadata=False, target_taxon=None):
     """Report one directly measured, nonfragment lead per profile, or leave the example blank."""
     acc = mapping["model_accession"]
     leads = EXPANSION_MODELS[acc]["lead_ids"]
@@ -203,6 +204,8 @@ def example_row(mapping, info, tables, records, *, include_metadata=False):
                 or occurrence["trait_id"] != mapping["trait_id"] or occurrence["intervals"] != [interval]):
             raise ValueError(f"evidence disagrees with occurrence for {acc} and {pid}")
         if pid in leads and representative(records[pid])["fragment"] == "0":
+            if target_taxon is not None and example_metadata(occurrence, records)[0] != target_taxon:
+                continue
             rank = (native["hmm_from"] - native["hmm_to"], -float(native["domain_score_bits"]),
                     pid, native["alignment_from"], native["alignment_to"])
             options.append((rank, occurrence, native))
@@ -213,10 +216,17 @@ def example_row(mapping, info, tables, records, *, include_metadata=False):
     taxon_id = sequence_sha256 = ""
     if options:
         _, occurrence, native = min(options, key=lambda option: option[0])
-        if include_metadata:
+        if include_metadata or target_taxon is not None:
             taxon_id, sequence_sha256 = example_metadata(occurrence, records)
         for key in example:
             example[key] = occurrence[key] if key in occurrence else native[key]
+    if target_taxon is not None:
+        # Two rows share a model. Keep panel-wide counts in the run summary only.
+        return {
+            "trait_id": mapping["trait_id"], "model_accession": acc, "model_name": mapping["model_name"],
+            "model_length": mapping["model_length"], "target_taxon_id": target_taxon,
+            "taxon_id": taxon_id, "sequence_sha256": sequence_sha256, **example,
+        }
     if include_metadata:
         example["missing_lead_ids"] = ",".join(info["missing_leads"])
         example["taxon_id"] = taxon_id
@@ -233,6 +243,10 @@ def example_row(mapping, info, tables, records, *, include_metadata=False):
 def catalogue_pins(models):
     """Keep each new cohort separate and preserve the historical plant runs."""
     accessions = {mapping["model_accession"] for mapping, _ in models}
+    if accessions.intersection(PAIRED_MODELS):
+        if not accessions.issubset(PAIRED_MODELS):
+            raise ValueError("run human and mouse models separately from other cohorts")
+        return {"paired_catalogue_sha256": PAIRED_CATALOGUE_SHA256}
     if accessions.intersection(ALL_TAXA_MODELS):
         if not accessions.issubset(ALL_TAXA_MODELS):
             raise ValueError("run all-taxa models separately from other cohorts")
@@ -263,8 +277,10 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
         cohort = "structure"
     elif "all_taxa_catalogue_sha256" in catalogues:
         cohort = "all-taxa"
-    if summarize_from is not None and (not verify or cohort != "all-taxa" or report is None):
-        raise ValueError("summary requires all-taxa verification and a reconstructed report")
+    elif "paired_catalogue_sha256" in catalogues:
+        cohort = "human-mouse"
+    if summarize_from is not None and (not verify or cohort not in ("all-taxa", "human-mouse") or report is None):
+        raise ValueError("summary requires verified all-taxa or paired examples")
 
     def save(path, data):
         if verify:
@@ -310,7 +326,9 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
             result_table(root / acc / f"{key}.jsonl.gz", rows, verify)
         if summarize_from is not None:
             verified[acc] = (search, tables)
-        if report is not None:
+        if report is not None and cohort == "human-mouse":
+            report.extend(example_row(mapping, info, tables, records, target_taxon=taxon) for taxon in PAIRED_TAXA)
+        elif report is not None:
             report.append(example_row(mapping, info, tables, records, include_metadata=cohort != "plant"))
         summaries[acc] = info
     summary = {
@@ -325,7 +343,7 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
     save(root / "summary.json", summary)
     if summarize_from is not None:
         compare(summarize_from, example_tsv(report).encode("ascii"))
-        return summarize(root, summary, verified, report)
+        return summarize(root, summary, verified, report, records=records)
     return summary
 
 
@@ -364,7 +382,7 @@ def main():
     output.add_argument("--examples", action="store_true",
                         help="with --verify, print a TSV of representative leads after full replay")
     output.add_argument("--summarize", type=Path, metavar="EXAMPLES_TSV",
-                        help="with --verify, check the entire all-taxa TSV and summarize the replay")
+                        help="with --verify, check the entire all-taxa or human and mouse TSV and summarize the replay")
     args = parser.parse_args()
     pins = controls()
     models = load_models(ROOT, REVISION, args.model)
@@ -374,8 +392,8 @@ def main():
         parser.error(str(exc))
     if args.examples and (not args.verify or any(m["model_accession"] not in EXPANSION_MODELS for m, _ in models)):
         parser.error("--examples requires --verify with only expansion models")
-    if args.summarize and (not args.verify or "all_taxa_catalogue_sha256" not in catalogues):
-        parser.error("--summarize requires --verify with only all-taxa models")
+    if args.summarize and (not args.verify or not {"all_taxa_catalogue_sha256", "paired_catalogue_sha256"} & catalogues.keys()):
+        parser.error("--summarize requires --verify with all-taxa or human and mouse models")
     for mapping, _ in models:
         acc = mapping["model_accession"]
         if acc not in pins and acc not in NEW and acc not in EXPANSION_MODELS:

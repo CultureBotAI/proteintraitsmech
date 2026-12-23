@@ -27,6 +27,7 @@ def test_documented_archive_members_match_scanner_allowlist():
     assert "(plant-pfam-expansion.tsv)" in paragraph
     assert "(structure-pfam-expansion.tsv)" in paragraph
     assert "(all-taxa-pfam-expansion.tsv)" in paragraph
+    assert "(human-mouse-pfam-expansion.tsv)" in paragraph
     assert sorted(members + list(inputs.EXPANSION_MODELS)) == sorted(inputs.PILOT_MODELS)
 
 

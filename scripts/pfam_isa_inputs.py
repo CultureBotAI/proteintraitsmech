@@ -133,7 +133,13 @@ ALL_TAXA_MODELS = _catalogue(
     _catalogue_bytes(Path(__file__).resolve().parents[1], ALL_TAXA_CATALOGUE),
     ALL_TAXA_CATALOGUE_SHA256, ORIGINAL_MODELS.union(PLANT_MODELS, STRUCTURE_MODELS),
 )
-EXPANSION_MODELS = PLANT_MODELS | STRUCTURE_MODELS | ALL_TAXA_MODELS
+PAIRED_CATALOGUE = "data/methods/human-mouse-pfam-expansion.tsv"
+PAIRED_CATALOGUE_SHA256 = "df4ddc19ac1958b315f1f07c03c7bfce91ed4bdff340da7c920244a62d25c72c"
+PAIRED_MODELS = _catalogue(
+    _catalogue_bytes(Path(__file__).resolve().parents[1], PAIRED_CATALOGUE),
+    PAIRED_CATALOGUE_SHA256, ORIGINAL_MODELS.union(PLANT_MODELS, STRUCTURE_MODELS, ALL_TAXA_MODELS),
+)
+EXPANSION_MODELS = PLANT_MODELS | STRUCTURE_MODELS | ALL_TAXA_MODELS | PAIRED_MODELS
 PILOT_MODELS.update({acc: (row["slug"], row["model_sha256"]) for acc, row in EXPANSION_MODELS.items()})
 FAMILY_MODELS = FAMILY_MODELS.union(acc for acc, row in EXPANSION_MODELS.items() if row["category"] == "family")
 

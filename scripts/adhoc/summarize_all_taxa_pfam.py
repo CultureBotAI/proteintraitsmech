@@ -10,7 +10,9 @@ from datetime import datetime
 import hashlib
 from statistics import median
 
-from pfam_isa_inputs import ALL_TAXA_MODELS
+from pfam_isa_inputs import ALL_TAXA_MODELS, PAIRED_MODELS
+
+PAIRED_TAXA = ("NCBITaxon:9606", "NCBITaxon:10090")
 
 
 def check_example(row, occurrence, evidence, lines):
@@ -23,25 +25,49 @@ def check_example(row, occurrence, evidence, lines):
                                           "alignment_from", "alignment_to")]
     if [fields[i] for i in (0, 2, 3, 4, 5, 13, 15, 16, 17, 18)] != expected:
         raise ValueError("example differs from native alignment")
+    catalogue = PAIRED_MODELS if "target_taxon_id" in row else ALL_TAXA_MODELS
     if (any(str(row[k]) != str(occurrence[k]) for k in ("protein_id", "trait_id", "sequence_version",
                                                        "sequence_sha256", "uniprot_release", "occurrence_id"))
             or occurrence["intervals"] != [{"start": int(row["alignment_from"]), "end": int(row["alignment_to"])}]
             or row["occurrence_id"] != evidence["occurrence_id"] or row["protein_id"] not in
-            ALL_TAXA_MODELS[row["model_accession"]]["lead_ids"]):
+            catalogue[row["model_accession"]]["lead_ids"]):
         raise ValueError("example differs from the measured lead")
 
 
-def summarize(root, summary, verified, rows):
+def check_species(rows, recovered, records):
+    """Each taxon with a measured lead must contribute exactly one example."""
+    taxa = {}
+    for pid in recovered:
+        rep, = (r for r in records[pid] if r["protein_id"] == r["representative_id"] == pid)
+        if rep["fragment"] != "0":
+            raise ValueError("fragment in paired leads")
+        taxa[pid] = rep["taxon_id"]
+    for row in rows:
+        target = row["target_taxon_id"]
+        if target in taxa.values():
+            if (not row["occurrence_id"] or row["taxon_id"] != target
+                    or taxa.get(row["protein_id"]) != target):
+                raise ValueError("expected one measured lead from the requested species")
+        elif any(row[k] for k in ("occurrence_id", "protein_id", "taxon_id", "evidence_class")):
+            raise ValueError("example without a measured lead in the requested species")
+
+
+def summarize(root, summary, verified, rows, *, records):
     models = summary["models"]
-    if (not summary["run_id"].startswith("all-taxa-panel:") or verified.keys() != models.keys()
-            or not models or not models.keys() <= ALL_TAXA_MODELS.keys()
-            or [row["model_accession"] for row in rows] != sorted(models)):
+    paired = summary["run_id"].startswith("human-mouse-panel:")
+    catalogue = PAIRED_MODELS if paired else ALL_TAXA_MODELS
+    targets = PAIRED_TAXA if paired else (None,)
+    if (not (paired or summary["run_id"].startswith("all-taxa-panel:")) or verified.keys() != models.keys()
+            or not models or not models.keys() <= catalogue.keys()
+            or [(r["model_accession"], r.get("target_taxon_id")) for r in rows]
+            != [(acc, taxon) for acc in sorted(models) for taxon in targets]):
         raise ValueError("unexpected cohort or incomplete review table")
     counts = Counter()
     durations = []
     reviewed, discovery, examples, taxa, leads = set(), set(), set(), set(), set()
-    for row in rows:
-        acc = row["model_accession"]
+    for i, acc in enumerate(sorted(models)):
+        group = rows[i * len(targets):(i + 1) * len(targets)]
+        by_id = {r["occurrence_id"]: r for r in group if r["occurrence_id"]}
         folder = root / acc
         search, tables = verified[acc]
         durations.append((datetime.fromisoformat(search["finished_at"])
@@ -57,19 +83,26 @@ def summarize(root, summary, verified, rows):
                     or ev["raw_sha256"] != search["domtblout_sha256"] or occ["model_accession"] != acc):
                 raise ValueError("unmatched evidence")
             pairs[occ["protein_id"]] += 1
-            if occ["occurrence_id"] == row["occurrence_id"]:
+            if occ["occurrence_id"] in by_id:
+                row = by_id[occ["occurrence_id"]]
                 check_example(row, occ, ev, lines)
                 selected += 1
                 examples.add(row["protein_id"])
                 taxa.add(row["taxon_id"])
         other = Counter(item["representative"]["protein_id"] for item in tables["discovery"])
-        lead_ids = set(ALL_TAXA_MODELS[acc]["lead_ids"])
+        lead_ids = set(catalogue[acc]["lead_ids"])
         recovered = len(lead_ids.intersection(pairs))
-        if selected != int(recovered > 0) or bool(row["occurrence_id"]) != bool(selected):
+        if selected != sum(bool(r["occurrence_id"]) for r in group):
+            raise ValueError("unmatched example")
+        if paired:
+            check_species(group, lead_ids.intersection(pairs), records)
+            counts.update(paired_traits=selected == 2, single_species_traits=selected == 1,
+                          traits_without_paired_leads=selected == 0)
+        elif selected != int(recovered > 0):
             raise ValueError("expected one example per profile with a recovered lead")
         stats = dict(lead_pairs=len(lead_ids), recovered_pairs=recovered, isa_pairs=len(pairs),
                      isa_occurrences=sum(pairs.values()), discovery_alignments=sum(other.values()))
-        if (any(models[acc][k] != v or int(row[k]) != v for k, v in stats.items())
+        if (any(models[acc][k] != v or (not paired and int(group[0][k]) != v) for k, v in stats.items())
                 or sum(pairs.values()) + sum(other.values()) != search["hit_count"]):
             raise ValueError("partition totals disagree")
         counts.update(stats)
