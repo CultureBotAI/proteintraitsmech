@@ -204,6 +204,39 @@ def verified_rows(path, digest, catalogue):
     return rows
 
 
+@pytest.mark.parametrize("cohort,catalogue,digest,expected", [
+    ("human-mouse", inputs.PAIRED_MODELS,
+     "59192b7373d7f29f4e6152834fe289d22c28f7d48e3617c7f1f97d373a067275",
+     dict(lead_pairs=350, recovered_pairs=350, isa_pairs=367, isa_occurrences=390, discovery_alignments=1394,
+          examples=212, discovery_pairs=1255, repeated_pairs=17)),
+    ("model-organism", inputs.REFERENCE_MODELS,
+     "50f5a84d970a5301b1ae89c3ddff95bbf3635c99aeedde1a5329edbdf80bd3a8",
+     dict(lead_pairs=296, recovered_pairs=296, isa_pairs=388, isa_occurrences=404, discovery_alignments=404,
+          examples=100, discovery_pairs=365, repeated_pairs=12)),
+])
+def test_profile_counts_match_catalogue_examples_and_published_totals(cohort, catalogue, digest, expected):
+    prefix = ROOT / "data/methods" / f"{cohort}-pfam"
+    raw = Path(f"{prefix}-counts.tsv").read_bytes()
+    assert panel.sha(raw) == digest
+    rows = list(csv.DictReader(raw.decode("ascii").splitlines(), delimiter="\t"))
+    assert [r["model_accession"] for r in rows] == sorted(catalogue)
+    with Path(f"{prefix}-examples.tsv").open(encoding="ascii", newline="") as stream:
+        examples = list(csv.DictReader(stream, delimiter="\t"))
+    for row in rows:
+        acc = row["model_accession"]
+        values = {k: int(row[k]) for k in expected}
+        assert values["lead_pairs"] == values["recovered_pairs"] == len(catalogue[acc]["lead_ids"])
+        assert values["lead_pairs"] <= values["isa_pairs"] <= values["isa_occurrences"]
+        assert 0 <= values["repeated_pairs"] <= values["isa_occurrences"] - values["isa_pairs"]
+        assert 0 <= values["discovery_pairs"] <= values["discovery_alignments"]
+        selected = [r for r in examples if r["model_accession"] == acc and r["occurrence_id"]]
+        assert values["examples"] == len(selected)
+        for example in selected:
+            for key in values.keys() & example.keys():
+                assert int(example[key]) == values[key]
+    assert {k: sum(int(r[k]) for r in rows) for k in expected} == expected
+
+
 def test_verified_human_mouse_examples():
     rows = verified_rows("data/methods/human-mouse-pfam-examples.tsv",
                          "f888b0190fb0b4e7cdbe41af16c75fdd407446898b357bb4d8fde4aa791a4486", inputs.PAIRED_MODELS)

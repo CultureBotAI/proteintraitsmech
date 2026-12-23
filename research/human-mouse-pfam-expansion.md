@@ -18,6 +18,14 @@ Pfam profiles, up from 185.
 | Discovery alignment intervals | 1,394 | 404 | 1,798 |
 | Additional traits from the eight proteomes | 0 | 0 | 0 |
 
+To check the totals, sum the [human and mouse counts](../data/methods/human-mouse-pfam-counts.tsv)
+and [other model organism counts](../data/methods/model-organism-pfam-counts.tsv)
+by column. Each profile has one count row, even when both species have an
+example. A pair links one representative protein to one trait. The
+`repeated_pairs` column counts reviewed pairs with two or more intervals,
+so a pair with three intervals contributes one. All profiles already had
+a reviewed hit (`isa_pairs` above zero).
+
 HMMER found 109 reviewed pairs beyond the original cross-references.
 Those pairs may already be known to UniProt. The review tables contain
 a selection of the measured alignments. Discovery results stay separate
@@ -41,8 +49,8 @@ the saved alignments, representative identity and complete review table.
 | Application including internal verification in seconds | 583 | 515 |
 | Saved run including a FASTA copy in MiB | 413 | 410 |
 
-Application times exclude selection, extraction, controls and the two
-subsequent replays for export and summary.
+Application times exclude selection, extraction, controls and subsequent
+replays for example export, summary and per-profile counts.
 
 ## Selection
 
@@ -151,6 +159,9 @@ one=(--model "$dest/first/$control.hmm" --output "$dest/control")
 "${scan[@]}" "${one[@]}" --verify --examples > "$dest/control.tsv"
 "${scan[@]}" "${one[@]}" --verify --summarize "$dest/control.tsv"
 grep -F "$control" "data/methods/$group-pfam-examples.tsv" | cmp - <(tail -n +2 "$dest/control.tsv")
+"${scan[@]}" "${one[@]}" --verify --counts "$dest/control.tsv" > "$dest/control-counts.tsv"
+test "$(wc -l < "$dest/control-counts.tsv")" -eq 2
+grep -F "$control" "data/methods/$group-pfam-counts.tsv" | cmp - <(tail -1 "$dest/control-counts.tsv")
 ```
 
 ```bash
@@ -164,4 +175,6 @@ for profile in "$dest"/profiles/*.hmm; do batch+=(--model "$profile"); done
 "${scan[@]}" "${batch[@]}" --verify --examples > "$dest/examples.tsv"
 cmp "data/methods/$group-pfam-examples.tsv" "$dest/examples.tsv"
 "${scan[@]}" "${batch[@]}" --verify --summarize "$dest/examples.tsv"
+"${scan[@]}" "${batch[@]}" --verify --counts "$dest/examples.tsv" > "$dest/counts.tsv"
+cmp "data/methods/$group-pfam-counts.tsv" "$dest/counts.tsv"
 ```
