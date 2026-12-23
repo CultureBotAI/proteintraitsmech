@@ -49,10 +49,13 @@ def check_traits(candidates, records):
 def describe(keys, proteins, taxa):
     pairs = sum(len(proteins[k]) for k in keys)
     distinct = {p for k in keys for p in proteins[k]}
+    by_profile = [{taxa[p] for p in proteins[k]} for k in keys]
+    represented = {taxa[p] for p in distinct}
     return dict(profiles=len(keys), lead_pairs=pairs, distinct_proteins=len(distinct),
-                distinct_taxa=len({taxa[p] for p in distinct}),
+                distinct_taxa_overall=len(represented), distinct_reference_taxa=len(represented & REFERENCE),
                 reference_pairs=sum(taxa[p] in REFERENCE for k in keys for p in proteins[k]),
-                multiple_taxa=sum(len({taxa[p] for p in proteins[k]}) > 1 for k in keys))
+                multiple_taxa_overall=sum(len(group) > 1 for group in by_profile),
+                multiple_reference_taxa=sum(len(group & REFERENCE) > 1 for group in by_profile))
 
 
 def audit(candidates, taxa, priority, wider):
