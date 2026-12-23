@@ -325,6 +325,8 @@ The [all-taxa screen](../../research/all-taxa-pfam-expansion.md) selects 100 mor
 
 The [two follow-up screens](../../research/human-mouse-pfam-expansion.md) use independent catalogues. The [human and mouse table](human-mouse-pfam-examples.tsv) has one row per requested species per model. The [model organism table](model-organism-pfam-examples.tsv) has one row per model. Both exports require full replay. The scanner checks the entire table again before summarizing the run.
 
+The [remaining multi-lead profiles](../../research/pfam-multiple-lead-backlog.md) are grouped by the number of proteins from the 13 reference taxa. The [yeast and maize examples](yeast-maize-pfam-examples.tsv) and [wider cellular examples](cellular-pfam-examples.tsv) each have one row per selected profile. The [queue audit](pfam-multiple-lead-backlog.json) counts cross-references separately from measured hits.
+
 To replay the first control, use the pinned ENO1 registry projection from the SFLD instructions above and a verified Pfam 38.2 archive. In Bash:
 
 ```bash
