@@ -146,11 +146,26 @@ REFERENCE_MODELS = _catalogue(
     REFERENCE_CATALOGUE_SHA256, ORIGINAL_MODELS.union(PLANT_MODELS, STRUCTURE_MODELS, ALL_TAXA_MODELS, PAIRED_MODELS),
 )
 EXPANSION_MODELS = PLANT_MODELS | STRUCTURE_MODELS | ALL_TAXA_MODELS | PAIRED_MODELS | REFERENCE_MODELS
+YEAST_MAIZE_CATALOGUE = "data/methods/yeast-maize-pfam-expansion.tsv"
+YEAST_MAIZE_CATALOGUE_SHA256 = "d6691899d3bc1494cf393a26990fb2c204964a0afe08c253645d6907ed879834"
+YEAST_MAIZE_MODELS = _catalogue(
+    _catalogue_bytes(Path(__file__).resolve().parents[1], YEAST_MAIZE_CATALOGUE),
+    YEAST_MAIZE_CATALOGUE_SHA256, ORIGINAL_MODELS.union(EXPANSION_MODELS),
+)
+CELLULAR_CATALOGUE = "data/methods/cellular-pfam-expansion.tsv"
+CELLULAR_CATALOGUE_SHA256 = "7f0cf377fd764973072cfa8b5b083f8bcdac2259be82c4f523e652d2e5c6c5e9"
+CELLULAR_MODELS = _catalogue(
+    _catalogue_bytes(Path(__file__).resolve().parents[1], CELLULAR_CATALOGUE),
+    CELLULAR_CATALOGUE_SHA256, ORIGINAL_MODELS.union(EXPANSION_MODELS, YEAST_MAIZE_MODELS),
+)
+EXPANSION_MODELS.update(YEAST_MAIZE_MODELS | CELLULAR_MODELS)
 # Keep historical run names and plan keys stable when adding a new batch.
 SUMMARY_COHORTS = {
     "all-taxa": ("all_taxa_catalogue_sha256", ALL_TAXA_CATALOGUE_SHA256, ALL_TAXA_MODELS),
     "human-mouse": ("paired_catalogue_sha256", PAIRED_CATALOGUE_SHA256, PAIRED_MODELS),
     "model-organism": ("reference_catalogue_sha256", REFERENCE_CATALOGUE_SHA256, REFERENCE_MODELS),
+    "yeast-maize": ("yeast_maize_catalogue_sha256", YEAST_MAIZE_CATALOGUE_SHA256, YEAST_MAIZE_MODELS),
+    "cellular": ("cellular_catalogue_sha256", CELLULAR_CATALOGUE_SHA256, CELLULAR_MODELS),
 }
 PILOT_MODELS.update({acc: (row["slug"], row["model_sha256"]) for acc, row in EXPANSION_MODELS.items()})
 FAMILY_MODELS = FAMILY_MODELS.union(acc for acc, row in EXPANSION_MODELS.items() if row["category"] == "family")

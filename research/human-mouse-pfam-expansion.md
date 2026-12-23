@@ -3,8 +3,10 @@
 **Both screens yielded 312 verified ISA examples for 206 previously empty
 traits.** The examples cover 271 Swiss-Prot proteins from 19 taxa. All 106
 paired profiles had a measured example in both human and mouse. The other
-100 profiles each have one selected example. The scanner now supports 391
-Pfam profiles, up from 185.
+100 profiles each have one selected example. At the two-cohort checkpoint
+`1c4783c9acfbd2a0e6348fc1b84c0dc6c75c256d` the scanner supported 391
+Pfam profiles, up from 185. The [subsequent two screens](pfam-multiple-lead-backlog.md)
+bring the combined total to 419.
 
 | Measurement | Human and mouse selection | Other model organism selection | Total |
 | --- | ---: | ---: | ---: |
@@ -29,9 +31,8 @@ a reviewed hit (`isa_pairs` above zero).
 HMMER found 109 reviewed pairs beyond the original cross-references.
 Those pairs may already be known to UniProt. The review tables contain
 a selection of the measured alignments. Discovery results stay separate
-from Swiss-Prot ISA evidence. To extend coverage, the next small group
-to review is the 33 unselected profiles with multiple leads in the
-reference taxa.
+from Swiss-Prot ISA evidence. The follow-up audit started with the 33
+unselected profiles with multiple leads in the reference taxa.
 
 ## Controls and cost
 
@@ -94,9 +95,9 @@ then domain score, accession and residue coordinates. All alignments come
 from native HMMER 3.4 searches of the same 1,006,274 distinct sequences at
 Pfam 38.2 sequence and domain gathering thresholds.
 
-After both screens, 1,748 multi-lead profiles remain unscreened. Of these,
-33 have multiple leads in the 13 reference taxa, 66 have one lead in that
-set and 1,649 have none in that set. An additional 1,875 profiles had only
+At this checkpoint, 1,748 multi-lead profiles remained unscreened. Of these,
+33 had multiple leads in the 13 reference taxa, 66 had one lead in that
+set and 1,649 had none in that set. An additional 1,875 profiles had only
 one eligible lead across the entire panel. These numbers track profiles
 screened. ISA results leave canonical examples unchanged. The yield in these
 two selected cohorts cannot predict yield for profiles without known leads.
@@ -145,7 +146,7 @@ else
 fi
 build=(uv run python scripts/adhoc/build_plant_pfam_catalogue.py --cohort all-taxa "$LEADS" "$PFAM")
 "${build[@]}" "${control%.*}" > "$dest/control-catalogue.tsv"
-grep -F "$control" "$catalogue" | cmp - <(tail -1 "$dest/control-catalogue.tsv")
+awk -F '\t' -v id="$control" '$1 == id' "$catalogue" | cmp - <(tail -1 "$dest/control-catalogue.tsv")
 ids=()
 while IFS= read -r id; do ids+=("$id"); done < "$dest/ids"
 "${build[@]}" "${ids[@]}" > "$dest/catalogue.tsv"
@@ -158,10 +159,10 @@ one=(--model "$dest/first/$control.hmm" --output "$dest/control")
 "${scan[@]}" "${one[@]}" --apply
 "${scan[@]}" "${one[@]}" --verify --examples > "$dest/control.tsv"
 "${scan[@]}" "${one[@]}" --verify --summarize "$dest/control.tsv"
-grep -F "$control" "data/methods/$group-pfam-examples.tsv" | cmp - <(tail -n +2 "$dest/control.tsv")
+awk -F '\t' -v id="$control" '$2 == id' "data/methods/$group-pfam-examples.tsv" | cmp - <(tail -n +2 "$dest/control.tsv")
 "${scan[@]}" "${one[@]}" --verify --counts "$dest/control.tsv" > "$dest/control-counts.tsv"
 test "$(wc -l < "$dest/control-counts.tsv")" -eq 2
-grep -F "$control" "data/methods/$group-pfam-counts.tsv" | cmp - <(tail -1 "$dest/control-counts.tsv")
+awk -F '\t' -v id="$control" '$1 == id' "data/methods/$group-pfam-counts.tsv" | cmp - <(tail -1 "$dest/control-counts.tsv")
 ```
 
 ```bash
