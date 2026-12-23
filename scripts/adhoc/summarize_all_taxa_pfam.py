@@ -96,8 +96,8 @@ def summarize(root, summary, verified, rows, *, records):
             raise ValueError("unmatched example")
         if paired:
             check_species(group, lead_ids.intersection(pairs), records)
-            counts.update(paired_traits=selected == 2, single_species_traits=selected == 1,
-                          traits_without_paired_leads=selected == 0)
+            counts.update(paired_traits=int(selected == 2), single_species_traits=int(selected == 1),
+                          traits_without_paired_leads=int(selected == 0))
         elif selected != int(recovered > 0):
             raise ValueError("expected one example per profile with a recovered lead")
         stats = dict(lead_pairs=len(lead_ids), recovered_pairs=recovered, isa_pairs=len(pairs),
