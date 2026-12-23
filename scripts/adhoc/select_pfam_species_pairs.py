@@ -1,7 +1,7 @@
-"""Rank the unscreened #1865 Pfam leads for a human/mouse panel, 2026-12-22.
+"""Rank the unscreened #1865 Pfam leads for two disjoint panels, 2026-12-22.
 
 Read the private, frozen all-taxa census and 2026_04 accession ledger plus
-the first catalogue from Git. Print counts and paired profile names only.
+the first catalogue from Git. Print counts and eligible profile names only.
 This selects controls. It never assigns coordinates or creates examples.
 """
 
@@ -66,6 +66,19 @@ def followup(candidates, taxa, selected):
     return dict(remaining=len(remaining), groups=counts)
 
 
+def reference_models(candidates, taxa, selected):
+    """Other profiles with at least two distinct leads in the 13 reference taxa."""
+    members = set.union(*GROUPS.values())
+    result = []
+    for key, candidate in candidates.items():
+        if key in selected:
+            continue
+        ids = {p for p in candidate["proteins"] if taxa[p] in members}
+        if len(ids) >= 2:
+            result.append(dict(key=key, name=candidate["name"], leads=len(ids), taxa=len({taxa[p] for p in ids})))
+    return sorted(result, key=lambda row: (-row["taxa"], -row["leads"], row["key"]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--leads", type=Path, required=True)
@@ -96,9 +109,14 @@ def main():
         subset = {args.only: queue[args.only]} if args.only else queue
         taxa = lead_taxa(subset, accession_rows(ledger, digest))
         models = paired(subset, taxa)
-        if args.only and not models:
-            raise ValueError("control lacks a lead in both species")
-        plan.update(paired=len(models), models=models, followup=followup(subset, taxa, {m["key"] for m in models}))
+        chosen = {m["key"] for m in models}
+        reference = reference_models(subset, taxa, chosen)
+        if args.only and not (models or reference):
+            raise ValueError("control is outside both panels")
+        rest = followup(subset, taxa, chosen)
+        if len(reference) != rest["groups"]["union"]["multiple_proteins"]:
+            raise ValueError("reference cohort size differs from the census")
+        plan.update(paired=len(models), models=models, followup=rest, reference=reference)
     print(json.dumps(plan, sort_keys=True))
 
 

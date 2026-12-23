@@ -46,6 +46,9 @@ def test_followup_deduplicates_overlapping_groups_and_distinguishes_proteins_fro
     assert result["remaining"] == 3
     assert result["groups"]["animals"] == dict(any_lead=2, multiple_proteins=1, multiple_taxa=0)
     assert result["groups"]["union"] == dict(any_lead=3, multiple_proteins=3, multiple_taxa=2)
+    profiles = {k: dict(v, name=k) for k, v in candidates.items()}
+    profiles["duplicate"] = dict(name="dup", proteins=["1", "1"])
+    assert [m["key"] for m in select.reference_models(profiles, taxa, {"a"})] == ["b", "d", "c"]
 
 
 @pytest.mark.parametrize("mode", [[], ["--plan"]])
