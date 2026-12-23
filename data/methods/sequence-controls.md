@@ -323,6 +323,8 @@ The [cell architecture screen](../../research/structure-pfam-expansion.md) appli
 
 The [all-taxa screen](../../research/all-taxa-pfam-expansion.md) selects 100 more families and domains from reconciled Swiss-Prot leads. Its [review table](all-taxa-pfam-examples.tsv) reports one measured example per trait. Run this cohort separately to preserve the catalogue and execution identity.
 
+The [two follow-up screens](../../research/human-mouse-pfam-expansion.md) use independent catalogues. The [human and mouse table](human-mouse-pfam-examples.tsv) has one row per requested species per model. The [model organism table](model-organism-pfam-examples.tsv) has one row per model. Both exports require full replay. The scanner checks the entire table again before summarizing the run.
+
 To replay the first control, use the pinned ENO1 registry projection from the SFLD instructions above and a verified Pfam 38.2 archive. In Bash:
 
 ```bash

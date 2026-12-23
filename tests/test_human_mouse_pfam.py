@@ -1,5 +1,6 @@
 """Offline tests for the paired human/mouse follow-up to #1865, 2026-12-22."""
 
+import csv
 import json
 from pathlib import Path
 import subprocess
@@ -74,15 +75,34 @@ def test_catalogue_is_disjoint_and_bound_to_the_first_panel():
         inputs._catalogue(raw, inputs.PAIRED_CATALOGUE_SHA256, prior.union({"PF30674.2"}))
 
 
+def test_reference_catalogue_is_disjoint_and_uses_its_own_plan():
+    raw = (ROOT / inputs.REFERENCE_CATALOGUE).read_bytes()
+    prior = inputs.ORIGINAL_MODELS.union(inputs.PLANT_MODELS, inputs.STRUCTURE_MODELS,
+                                         inputs.ALL_TAXA_MODELS, inputs.PAIRED_MODELS)
+    assert inputs._catalogue(raw, inputs.REFERENCE_CATALOGUE_SHA256, prior) == inputs.REFERENCE_MODELS
+    assert len(inputs.REFERENCE_MODELS) == 100
+    assert sum(row["category"] == "family" for row in inputs.REFERENCE_MODELS.values()) == 31
+    for acc, row in inputs.REFERENCE_MODELS.items():
+        assert len(set(row["lead_ids"])) >= 2
+        assert (acc in inputs.FAMILY_MODELS) == (row["category"] == "family")
+    models = [({"model_accession": "PF28897.1"}, b"")]
+    pins = panel.catalogue_pins(models)
+    assert pins == {"reference_catalogue_sha256": inputs.REFERENCE_CATALOGUE_SHA256}
+    assert panel.cohort_name(pins) == "model-organism"
+    with pytest.raises(ValueError, match="separately"):
+        panel.catalogue_pins(models + [(MAPPING, b"")])
+
+
 @pytest.mark.parametrize("revision", [select.BASE, panel.REVISION])
 def test_empty_traits_still_agree_at_selector_and_scanner_revisions(revision):
     if subprocess.run(["git", "--no-replace-objects", "cat-file", "-e", revision],
                       cwd=ROOT, capture_output=True).returncode:
         pytest.skip(f"Fetch original PTM commit {revision} for historical byte verification")
-    keys = {k.split(".")[0] for k in inputs.PAIRED_MODELS}
+    catalogues = inputs.PAIRED_MODELS | inputs.REFERENCE_MODELS
+    keys = {k.split(".")[0] for k in catalogues}
     records = dict(original.traits(keys, revision))
     assert records.keys() == keys
-    for acc, row in inputs.PAIRED_MODELS.items():
+    for acc, row in catalogues.items():
         rec = records[acc.split(".")[0]]
         assert rec["sha256"] == row["trait_sha256"]
         assert rec["path"] == f"data/traits/sequence/{row['category']}/pfam/{row['slug']}.yaml"
@@ -146,3 +166,62 @@ def test_summary_counts_a_model_once_and_rejects_an_edited_table(tmp_path, monke
     path.write_text(panel.example_tsv([rows[0], dict(rows[1], target_taxon_id=HUMAN)]))
     with pytest.raises(ValueError, match="differs from reconstruction"):
         panel.execute(*args, verify=True, report=[], summarize_from=path)
+
+
+def verified_rows(path, digest, catalogue):
+    path = ROOT / path
+    assert panel.sha(path.read_bytes()) == digest
+    with path.open(encoding="ascii", newline="") as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    ids = set()
+    for row in rows:
+        acc = row["model_accession"]
+        assert row["trait_id"] == "Pfam:" + acc.split(".")[0]
+        assert row["protein_id"] in catalogue[acc]["lead_ids"]
+        assert row["evidence_class"] == "ISA" and row["uniprot_release"] == "2026_04"
+        assert panel.TAXON_RE.fullmatch(row["taxon_id"]) and int(row["sequence_version"]) > 0
+        assert inputs.SHA256_RE.fullmatch(row["sequence_sha256"])
+        assert row["occurrence_id"].startswith("ptm-isa:") and row["occurrence_id"] not in ids
+        ids.add(row["occurrence_id"])
+        assert 1 <= int(row["alignment_from"]) <= int(row["alignment_to"]) <= int(row["sequence_length"])
+        assert 1 <= int(row["hmm_from"]) <= int(row["hmm_to"]) <= int(row["model_length"])
+    return rows
+
+
+def test_verified_human_mouse_examples():
+    rows = verified_rows("data/methods/human-mouse-pfam-examples.tsv",
+                         "f888b0190fb0b4e7cdbe41af16c75fdd407446898b357bb4d8fde4aa791a4486", inputs.PAIRED_MODELS)
+    assert [(r["model_accession"], r["target_taxon_id"]) for r in rows] == [
+        (key, taxon) for key in sorted(inputs.PAIRED_MODELS) for taxon in (HUMAN, MOUSE)]
+    assert all(r["target_taxon_id"] == r["taxon_id"] for r in rows)
+    proteins = {r["protein_id"] for r in rows}
+    assert len(proteins) == 176
+    assert len({(r["protein_id"], r["taxon_id"], r["sequence_sha256"]) for r in rows}) == len(proteins)
+    assert sum(len(entry["lead_ids"]) for entry in inputs.PAIRED_MODELS.values()) == 350
+    assert [(r["alignment_from"], r["alignment_to"], r["domain_score_bits"]) for r in rows
+            if r["model_accession"] == CONTROL] == [("233", "446", "118.4"), ("279", "465", "115.4")]
+
+
+def test_verified_reference_examples_and_combined_counts():
+    rows = verified_rows("data/methods/model-organism-pfam-examples.tsv",
+                         "36976dbdada454f5ddaa739a825eda20bc252e5fd33a716ab9e99e33b4d61ea5", inputs.REFERENCE_MODELS)
+    assert [r["model_accession"] for r in rows] == sorted(inputs.REFERENCE_MODELS)
+    for row in rows:
+        leads = inputs.REFERENCE_MODELS[row["model_accession"]]["lead_ids"]
+        assert row["missing_lead_ids"] == ""
+        assert int(row["lead_pairs"]) == int(row["recovered_pairs"]) == len(leads)
+        assert len(leads) <= int(row["isa_pairs"]) <= int(row["isa_occurrences"])
+    for key, total in dict(lead_pairs=296, recovered_pairs=296, isa_pairs=388, isa_occurrences=404,
+                           discovery_alignments=404).items():
+        assert sum(int(row[key]) for row in rows) == total
+    assert len({r["protein_id"] for r in rows}) == 95
+    reference_taxa = set.union(*select.GROUPS.values())
+    assert sum(r["taxon_id"] not in reference_taxa for r in rows) == 7
+    control, = (r for r in rows if r["model_accession"] == "PF28897.1")
+    assert (control["alignment_from"], control["alignment_to"], control["domain_score_bits"]) == ("3", "53", "54.2")
+    with (ROOT / "data/methods/human-mouse-pfam-examples.tsv").open(encoding="ascii", newline="") as stream:
+        rows.extend(csv.DictReader(stream, delimiter="\t"))
+    assert len({r["occurrence_id"] for r in rows}) == len(rows) == 312
+    assert len({r["trait_id"] for r in rows}) == 206
+    assert len({r["protein_id"] for r in rows}) == 271
+    assert len({r["taxon_id"] for r in rows}) == 19
