@@ -51,7 +51,7 @@ def entries(raw):
 
 
 def leads(records, selected, cohort="plant"):
-    pattern = {"plant": PLANT, "structure": STRUCTURE}[cohort]
+    pattern = {"plant": PLANT, "structure": STRUCTURE, "all-taxa": None}[cohort]
     by_protein = {}
     for record in records:
         if b"\nDR   Pfam; " not in record:
@@ -64,8 +64,10 @@ def leads(records, selected, cohort="plant"):
         profiles = set(re.findall(rb"^DR   Pfam; (PF\d{5});", annotations, re.M))
         if selected:
             profiles &= selected
+        if not profiles:
+            continue
         description = b" ".join(re.findall(rb"^DE   (.*)$", annotations, re.M))
-        if not profiles or not pattern.search(description) or re.search(rb"\bFlags:.*\bFragments?;", description):
+        if (pattern and not pattern.search(description)) or re.search(rb"\bFlags:.*\bFragments?;", description):
             continue
         pid = "UniProtKB:" + annotations.partition(b"\nAC   ")[2].partition(b";")[0].decode("ascii")
         version, = re.findall(rb"^DT   \S+, sequence version (\d+)\.$", annotations, re.M)
@@ -100,13 +102,13 @@ def git(*args, data=None):
     return subprocess.check_output(["git", "--no-replace-objects", *args], input=data, cwd=ROOT)
 
 
-def traits(ids, revision=BASE):
+def traits(ids, revision=BASE, *, include_unnamed=False):
     """Read only the candidate blobs, including from a sparse checkout."""
     paths = git("ls-tree", "-r", "--name-only", revision, "--", "data/traits/sequence").decode().splitlines()
     names = {}
     for path in paths:
         match = re.fullmatch(r"data/traits/sequence/(family|domain)/pfam/[^/]+-(pf\d{5})\.yaml", path)
-        if match and match[2].upper() in ids:
+        if match and (ids is None or match[2].upper() in ids):
             key = match[2].upper()
             if key in names:
                 raise ValueError(f"duplicate trait path for {key}")
@@ -124,7 +126,7 @@ def traits(ids, revision=BASE):
         if not trait.get("canonical_examples"):
             names_for_trait = [s["synonym_text"] for s in trait.get("synonyms", [])
                                if s["synonym_type"] == "EXACT_SYNONYM"]
-            if names_for_trait:
+            if names_for_trait or include_unnamed:
                 yield key, {"path": path, "label": trait["label"], "names": names_for_trait, "sha256": sha(raw)}
 
 

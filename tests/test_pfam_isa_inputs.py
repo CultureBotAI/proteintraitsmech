@@ -26,6 +26,7 @@ def test_documented_archive_members_match_scanner_allowlist():
     members = re.findall(r"\bPF\d{5}\.\d+\b", paragraph)
     assert "(plant-pfam-expansion.tsv)" in paragraph
     assert "(structure-pfam-expansion.tsv)" in paragraph
+    assert "(all-taxa-pfam-expansion.tsv)" in paragraph
     assert sorted(members + list(inputs.EXPANSION_MODELS)) == sorted(inputs.PILOT_MODELS)
 
 

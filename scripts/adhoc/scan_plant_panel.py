@@ -9,6 +9,7 @@ import argparse
 from collections import Counter, defaultdict
 import csv
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
@@ -20,10 +21,12 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from adhoc.plant_panel_inputs import MANIFEST, SWISS as SWISS, accession_rows, eligible, swiss  # noqa: E402
+from adhoc.summarize_all_taxa_pfam import summarize  # noqa: E402
 from adhoc.verify_pfam_isa_control import control  # noqa: E402
 from pfam_isa_hmmer import replay_search, run_search  # noqa: E402
 from pfam_isa_inputs import (  # noqa: E402
-    EXPANSION_MODELS, PLANT_CATALOGUE_SHA256, PLANT_MODELS, STRUCTURE_CATALOGUE_SHA256,
+    ALL_TAXA_CATALOGUE_SHA256, ALL_TAXA_MODELS, EXPANSION_MODELS,
+    PLANT_CATALOGUE_SHA256, PLANT_MODELS, STRUCTURE_CATALOGUE_SHA256,
     STRUCTURE_MODELS, _git_blob, load_models, publication_lock,
 )
 from scan_pfam_isa import (  # noqa: E402
@@ -228,8 +231,12 @@ def example_row(mapping, info, tables, records, *, include_metadata=False):
 
 
 def catalogue_pins(models):
-    """Keep the historical panel runs and their two export formats separate."""
+    """Keep each new cohort separate and preserve the historical plant runs."""
     accessions = {mapping["model_accession"] for mapping, _ in models}
+    if accessions.intersection(ALL_TAXA_MODELS):
+        if not accessions.issubset(ALL_TAXA_MODELS):
+            raise ValueError("run all-taxa models separately from other cohorts")
+        return {"all_taxa_catalogue_sha256": ALL_TAXA_CATALOGUE_SHA256}
     if accessions.intersection(STRUCTURE_MODELS):
         if not accessions.issubset(STRUCTURE_MODELS):
             raise ValueError("run cell architecture models separately from plant models and controls")
@@ -239,11 +246,25 @@ def catalogue_pins(models):
     return {}
 
 
-def execute(root, source, models, targets, plan, pins, executable, verify, report=None):
+def example_tsv(report):
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream, fieldnames=list(report[0]), delimiter="\t", lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(report)
+    return stream.getvalue()
+
+
+def execute(root, source, models, targets, plan, pins, executable, verify, report=None, summarize_from=None):
     catalogues = catalogue_pins(models)
     if {k: v for k, v in plan.items() if k.endswith("_catalogue_sha256")} != catalogues:
         raise ValueError("panel catalogue pins disagree with the selected models")
-    structure = "structure_catalogue_sha256" in catalogues
+    cohort = "plant"
+    if "structure_catalogue_sha256" in catalogues:
+        cohort = "structure"
+    elif "all_taxa_catalogue_sha256" in catalogues:
+        cohort = "all-taxa"
+    if summarize_from is not None and (not verify or cohort != "all-taxa" or report is None):
+        raise ValueError("summary requires all-taxa verification and a reconstructed report")
 
     def save(path, data):
         if verify:
@@ -278,16 +299,19 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
     summaries = {}
     plan_hash = value_sha256(plan)
     receipts = {acc: search for acc, (_, _, search) in measurements.items()}
-    prefix = "structure-panel:" if structure else "plant-panel:"
+    prefix = f"{cohort}-panel:"
     run_id = prefix + value_sha256({"plan_sha256": plan_hash, "receipts": receipts})
+    verified = {}
     for acc, (mapping, hits, search) in measurements.items():
         info, tables = partition(mapping, hits, search, records, run_id)
         if acc in pins:
             info["control"] = verify_control(pins[acc], hits, records)
         for key, rows in tables.items():
             result_table(root / acc / f"{key}.jsonl.gz", rows, verify)
+        if summarize_from is not None:
+            verified[acc] = (search, tables)
         if report is not None:
-            report.append(example_row(mapping, info, tables, records, include_metadata=structure))
+            report.append(example_row(mapping, info, tables, records, include_metadata=cohort != "plant"))
         summaries[acc] = info
     summary = {
         "run_id": run_id, "plan_sha256": plan_hash,
@@ -299,6 +323,9 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
                                            if v["sequences"] and v["additional_sequences"] == v["sequences"]),
     }
     save(root / "summary.json", summary)
+    if summarize_from is not None:
+        compare(summarize_from, example_tsv(report).encode("ascii"))
+        return summarize(root, summary, verified, report)
     return summary
 
 
@@ -333,8 +360,11 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--verify", action="store_true")
-    parser.add_argument("--examples", action="store_true",
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--examples", action="store_true",
                         help="with --verify, print a TSV of representative leads after full replay")
+    output.add_argument("--summarize", type=Path, metavar="EXAMPLES_TSV",
+                        help="with --verify, check the entire all-taxa TSV and summarize the replay")
     args = parser.parse_args()
     pins = controls()
     models = load_models(ROOT, REVISION, args.model)
@@ -344,6 +374,8 @@ def main():
         parser.error(str(exc))
     if args.examples and (not args.verify or any(m["model_accession"] not in EXPANSION_MODELS for m, _ in models)):
         parser.error("--examples requires --verify with only expansion models")
+    if args.summarize and (not args.verify or "all_taxa_catalogue_sha256" not in catalogues):
+        parser.error("--summarize requires --verify with only all-taxa models")
     for mapping, _ in models:
         acc = mapping["model_accession"]
         if acc not in pins and acc not in NEW and acc not in EXPANSION_MODELS:
@@ -369,11 +401,12 @@ def main():
     if args.examples:
         report = []
         execute(dest, *inputs, verify=True, report=report)
-        writer = csv.DictWriter(sys.stdout, fieldnames=list(report[0]), delimiter="\t", lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(report)
+        sys.stdout.write(example_tsv(report))
         return
-    summary = publish(dest, inputs) if args.apply else execute(dest, *inputs, verify=True)
+    if args.summarize:
+        summary = execute(dest, *inputs, verify=True, report=[], summarize_from=args.summarize)
+    else:
+        summary = publish(dest, inputs) if args.apply else execute(dest, *inputs, verify=True)
     print(json.dumps(summary, indent=2, sort_keys=True))
 
 

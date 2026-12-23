@@ -127,7 +127,13 @@ STRUCTURE_MODELS = _catalogue(
     _catalogue_bytes(Path(__file__).resolve().parents[1], STRUCTURE_CATALOGUE),
     STRUCTURE_CATALOGUE_SHA256, ORIGINAL_MODELS.union(PLANT_MODELS),
 )
-EXPANSION_MODELS = PLANT_MODELS | STRUCTURE_MODELS
+ALL_TAXA_CATALOGUE = "data/methods/all-taxa-pfam-expansion.tsv"
+ALL_TAXA_CATALOGUE_SHA256 = "fe54c9e5f4f5c6574d06402b6434f31dbbbe197ded9b2f04f8b67f1afa010f33"
+ALL_TAXA_MODELS = _catalogue(
+    _catalogue_bytes(Path(__file__).resolve().parents[1], ALL_TAXA_CATALOGUE),
+    ALL_TAXA_CATALOGUE_SHA256, ORIGINAL_MODELS.union(PLANT_MODELS, STRUCTURE_MODELS),
+)
+EXPANSION_MODELS = PLANT_MODELS | STRUCTURE_MODELS | ALL_TAXA_MODELS
 PILOT_MODELS.update({acc: (row["slug"], row["model_sha256"]) for acc, row in EXPANSION_MODELS.items()})
 FAMILY_MODELS = FAMILY_MODELS.union(acc for acc, row in EXPANSION_MODELS.items() if row["category"] == "family")
 
