@@ -21,9 +21,14 @@ from adhoc.select_plant_pfam import git  # noqa: E402
 BASE = "1f171a93ac1fe1370407ae91f8db40f768670ee9"
 CATALOGUE = "data/methods/all-taxa-pfam-expansion.tsv"
 PAIR = {"NCBITaxon:9606", "NCBITaxon:10090"}
+GROUPS = {
+    "animals": PAIR | {"NCBITaxon:10116", "NCBITaxon:7227", "NCBITaxon:6239", "NCBITaxon:7955"},
+    "yeasts": {"NCBITaxon:559292", "NCBITaxon:284812"},
+    "plants": {"NCBITaxon:3702", "NCBITaxon:4577", "NCBITaxon:4558", "NCBITaxon:39947", "NCBITaxon:39946"},
+}
 
 
-def paired(candidates, rows):
+def lead_taxa(candidates, rows):
     wanted = {p for c in candidates.values() for p in c["proteins"]}
     taxa = {}
     for row in rows:
@@ -36,6 +41,10 @@ def paired(candidates, rows):
         taxa[pid] = row["taxon_id"]
     if taxa.keys() != wanted:
         raise ValueError("missing prior lead in panel ledger")
+    return taxa
+
+
+def paired(candidates, taxa):
     result = []
     for key, candidate in candidates.items():
         proteins = set(candidate["proteins"])
@@ -43,6 +52,18 @@ def paired(candidates, rows):
         if PAIR <= species:
             result.append(dict(key=key, name=candidate["name"], leads=len(proteins), taxa=len(species)))
     return sorted(result, key=lambda row: (-row["taxa"], -row["leads"], row["key"]))
+
+
+def followup(candidates, taxa, selected):
+    """Count overlapping groups independently and compute the union once per profile."""
+    remaining = [set(c["proteins"]) for k, c in candidates.items() if k not in selected]
+    counts = {}
+    for group, members in {**GROUPS, "union": set.union(*GROUPS.values())}.items():
+        observed = [[taxa[p] for p in proteins if taxa[p] in members] for proteins in remaining]
+        counts[group] = dict(any_lead=sum(bool(row) for row in observed),
+                             multiple_proteins=sum(len(row) > 1 for row in observed),
+                             multiple_taxa=sum(len(set(row)) > 1 for row in observed))
+    return dict(remaining=len(remaining), groups=counts)
 
 
 def main():
@@ -73,10 +94,11 @@ def main():
             raise ValueError("unexpected accession ledger")
     else:
         subset = {args.only: queue[args.only]} if args.only else queue
-        models = paired(subset, accession_rows(ledger, digest))
+        taxa = lead_taxa(subset, accession_rows(ledger, digest))
+        models = paired(subset, taxa)
         if args.only and not models:
             raise ValueError("control lacks a lead in both species")
-        plan.update(paired=len(models), models=models)
+        plan.update(paired=len(models), models=models, followup=followup(subset, taxa, {m["key"] for m in models}))
     print(json.dumps(plan, sort_keys=True))
 
 
