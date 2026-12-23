@@ -139,7 +139,19 @@ PAIRED_MODELS = _catalogue(
     _catalogue_bytes(Path(__file__).resolve().parents[1], PAIRED_CATALOGUE),
     PAIRED_CATALOGUE_SHA256, ORIGINAL_MODELS.union(PLANT_MODELS, STRUCTURE_MODELS, ALL_TAXA_MODELS),
 )
-EXPANSION_MODELS = PLANT_MODELS | STRUCTURE_MODELS | ALL_TAXA_MODELS | PAIRED_MODELS
+REFERENCE_CATALOGUE = "data/methods/model-organism-pfam-expansion.tsv"
+REFERENCE_CATALOGUE_SHA256 = "aec248b6802439fb57dfb7594c406d9ce323350a71a4a7d6fb964dd4a06d0742"
+REFERENCE_MODELS = _catalogue(
+    _catalogue_bytes(Path(__file__).resolve().parents[1], REFERENCE_CATALOGUE),
+    REFERENCE_CATALOGUE_SHA256, ORIGINAL_MODELS.union(PLANT_MODELS, STRUCTURE_MODELS, ALL_TAXA_MODELS, PAIRED_MODELS),
+)
+EXPANSION_MODELS = PLANT_MODELS | STRUCTURE_MODELS | ALL_TAXA_MODELS | PAIRED_MODELS | REFERENCE_MODELS
+# Keep historical run names and plan keys stable when adding a new batch.
+SUMMARY_COHORTS = {
+    "all-taxa": ("all_taxa_catalogue_sha256", ALL_TAXA_CATALOGUE_SHA256, ALL_TAXA_MODELS),
+    "human-mouse": ("paired_catalogue_sha256", PAIRED_CATALOGUE_SHA256, PAIRED_MODELS),
+    "model-organism": ("reference_catalogue_sha256", REFERENCE_CATALOGUE_SHA256, REFERENCE_MODELS),
+}
 PILOT_MODELS.update({acc: (row["slug"], row["model_sha256"]) for acc, row in EXPANSION_MODELS.items()})
 FAMILY_MODELS = FAMILY_MODELS.union(acc for acc, row in EXPANSION_MODELS.items() if row["category"] == "family")
 

@@ -10,7 +10,7 @@ from datetime import datetime
 import hashlib
 from statistics import median
 
-from pfam_isa_inputs import ALL_TAXA_MODELS, PAIRED_MODELS
+from pfam_isa_inputs import EXPANSION_MODELS, SUMMARY_COHORTS
 
 PAIRED_TAXA = ("NCBITaxon:9606", "NCBITaxon:10090")
 
@@ -25,12 +25,11 @@ def check_example(row, occurrence, evidence, lines):
                                           "alignment_from", "alignment_to")]
     if [fields[i] for i in (0, 2, 3, 4, 5, 13, 15, 16, 17, 18)] != expected:
         raise ValueError("example differs from native alignment")
-    catalogue = PAIRED_MODELS if "target_taxon_id" in row else ALL_TAXA_MODELS
     if (any(str(row[k]) != str(occurrence[k]) for k in ("protein_id", "trait_id", "sequence_version",
                                                        "sequence_sha256", "uniprot_release", "occurrence_id"))
             or occurrence["intervals"] != [{"start": int(row["alignment_from"]), "end": int(row["alignment_to"])}]
             or row["occurrence_id"] != evidence["occurrence_id"] or row["protein_id"] not in
-            catalogue[row["model_accession"]]["lead_ids"]):
+            EXPANSION_MODELS[row["model_accession"]]["lead_ids"]):
         raise ValueError("example differs from the measured lead")
 
 
@@ -54,10 +53,13 @@ def check_species(rows, recovered, records):
 
 def summarize(root, summary, verified, rows, *, records):
     models = summary["models"]
-    paired = summary["run_id"].startswith("human-mouse-panel:")
-    catalogue = PAIRED_MODELS if paired else ALL_TAXA_MODELS
+    cohort, separator, _ = summary["run_id"].partition("-panel:")
+    if not separator or cohort not in SUMMARY_COHORTS:
+        raise ValueError("unexpected run identity")
+    paired = cohort == "human-mouse"
+    _, _, catalogue = SUMMARY_COHORTS[cohort]
     targets = PAIRED_TAXA if paired else (None,)
-    if (not (paired or summary["run_id"].startswith("all-taxa-panel:")) or verified.keys() != models.keys()
+    if (verified.keys() != models.keys()
             or not models or not models.keys() <= catalogue.keys()
             or [(r["model_accession"], r.get("target_taxon_id")) for r in rows]
             != [(acc, taxon) for acc in sorted(models) for taxon in targets]):

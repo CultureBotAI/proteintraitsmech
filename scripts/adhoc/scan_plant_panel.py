@@ -25,10 +25,8 @@ from adhoc.summarize_all_taxa_pfam import PAIRED_TAXA, summarize  # noqa: E402
 from adhoc.verify_pfam_isa_control import control  # noqa: E402
 from pfam_isa_hmmer import replay_search, run_search  # noqa: E402
 from pfam_isa_inputs import (  # noqa: E402
-    ALL_TAXA_CATALOGUE_SHA256, ALL_TAXA_MODELS, EXPANSION_MODELS,
-    PAIRED_CATALOGUE_SHA256, PAIRED_MODELS,
-    PLANT_CATALOGUE_SHA256, PLANT_MODELS, STRUCTURE_CATALOGUE_SHA256,
-    STRUCTURE_MODELS, _git_blob, load_models, publication_lock,
+    EXPANSION_MODELS, PLANT_CATALOGUE_SHA256, PLANT_MODELS, STRUCTURE_CATALOGUE_SHA256,
+    STRUCTURE_MODELS, SUMMARY_COHORTS, _git_blob, load_models, publication_lock,
 )
 from scan_pfam_isa import (  # noqa: E402
     checked_bytes, compare, json_bytes, normalized_tables, result_table, sha, value_sha256,
@@ -243,14 +241,11 @@ def example_row(mapping, info, tables, records, *, include_metadata=False, targe
 def catalogue_pins(models):
     """Keep each new cohort separate and preserve the historical plant runs."""
     accessions = {mapping["model_accession"] for mapping, _ in models}
-    if accessions.intersection(PAIRED_MODELS):
-        if not accessions.issubset(PAIRED_MODELS):
-            raise ValueError("run human and mouse models separately from other cohorts")
-        return {"paired_catalogue_sha256": PAIRED_CATALOGUE_SHA256}
-    if accessions.intersection(ALL_TAXA_MODELS):
-        if not accessions.issubset(ALL_TAXA_MODELS):
-            raise ValueError("run all-taxa models separately from other cohorts")
-        return {"all_taxa_catalogue_sha256": ALL_TAXA_CATALOGUE_SHA256}
+    for cohort, (key, checksum, catalogue) in SUMMARY_COHORTS.items():
+        if accessions.intersection(catalogue):
+            if not accessions.issubset(catalogue):
+                raise ValueError(f"run {cohort} models separately from other cohorts")
+            return {key: checksum}
     if accessions.intersection(STRUCTURE_MODELS):
         if not accessions.issubset(STRUCTURE_MODELS):
             raise ValueError("run cell architecture models separately from plant models and controls")
@@ -258,6 +253,13 @@ def catalogue_pins(models):
     if accessions.intersection(PLANT_MODELS):
         return {"plant_catalogue_sha256": PLANT_CATALOGUE_SHA256}
     return {}
+
+
+def cohort_name(catalogues):
+    for name, (key, _, _) in SUMMARY_COHORTS.items():
+        if key in catalogues:
+            return name
+    return "structure" if "structure_catalogue_sha256" in catalogues else "plant"
 
 
 def example_tsv(report):
@@ -272,15 +274,9 @@ def execute(root, source, models, targets, plan, pins, executable, verify, repor
     catalogues = catalogue_pins(models)
     if {k: v for k, v in plan.items() if k.endswith("_catalogue_sha256")} != catalogues:
         raise ValueError("panel catalogue pins disagree with the selected models")
-    cohort = "plant"
-    if "structure_catalogue_sha256" in catalogues:
-        cohort = "structure"
-    elif "all_taxa_catalogue_sha256" in catalogues:
-        cohort = "all-taxa"
-    elif "paired_catalogue_sha256" in catalogues:
-        cohort = "human-mouse"
-    if summarize_from is not None and (not verify or cohort not in ("all-taxa", "human-mouse") or report is None):
-        raise ValueError("summary requires verified all-taxa or paired examples")
+    cohort = cohort_name(catalogues)
+    if summarize_from is not None and (not verify or cohort not in SUMMARY_COHORTS or report is None):
+        raise ValueError("summary requires verified examples from a supported cohort")
 
     def save(path, data):
         if verify:
@@ -382,7 +378,7 @@ def main():
     output.add_argument("--examples", action="store_true",
                         help="with --verify, print a TSV of representative leads after full replay")
     output.add_argument("--summarize", type=Path, metavar="EXAMPLES_TSV",
-                        help="with --verify, check the entire all-taxa or human and mouse TSV and summarize the replay")
+                        help="with --verify, check the entire example TSV and summarize the replay")
     args = parser.parse_args()
     pins = controls()
     models = load_models(ROOT, REVISION, args.model)
@@ -392,8 +388,8 @@ def main():
         parser.error(str(exc))
     if args.examples and (not args.verify or any(m["model_accession"] not in EXPANSION_MODELS for m, _ in models)):
         parser.error("--examples requires --verify with only expansion models")
-    if args.summarize and (not args.verify or not {"all_taxa_catalogue_sha256", "paired_catalogue_sha256"} & catalogues.keys()):
-        parser.error("--summarize requires --verify with all-taxa or human and mouse models")
+    if args.summarize and (not args.verify or cohort_name(catalogues) not in SUMMARY_COHORTS):
+        parser.error("--summarize requires --verify with all-taxa, paired or model organism profiles")
     for mapping, _ in models:
         acc = mapping["model_accession"]
         if acc not in pins and acc not in NEW and acc not in EXPANSION_MODELS:
