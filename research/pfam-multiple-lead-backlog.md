@@ -1,4 +1,4 @@
-# Pfam profiles with multiple Swiss-Prot leads after #1869
+# Pfam profiles with multiple Swiss-Prot leads after the two-cohort checkpoint
 
 **The two M5 screens yielded 28 ISA examples for 28 previously empty traits.**
 The selected examples cover 28 distinct proteins in 24 taxa. There are
@@ -9,7 +9,9 @@ group are different from the 28 measured here.
 
 The [audit](../data/methods/pfam-multiple-lead-backlog.json) starts from
 the [two previous screens](human-mouse-pfam-expansion.md) at
-`1c4783c9acfbd2a0e6348fc1b84c0dc6c75c256d`. Each of the 1,748 profiles had
+`1c4783c9acfbd2a0e6348fc1b84c0dc6c75c256d`, the 391-profile checkpoint
+in #1869 before #1871. The combined stack covers 419 profiles.
+Each of the 1,748 profiles at the checkpoint had
 at least two distinct leads in Swiss-Prot overall. The following groups
 count how many of those proteins come from the
 [13 reference taxa](human-mouse-pfam-expansion.md#selection).
@@ -45,7 +47,7 @@ leads outside the reference taxa. Single-lead profiles are outside this audit.
 The [audit code](../scripts/adhoc/audit_pfam_backlog.py) binds the three
 previous catalogues to the frozen census by versioned model, trait digest
 and complete lead list. It checks every remaining multi-lead trait for
-unchanged bytes and empty canonical examples at the #1869 revision. It
+unchanged bytes and empty canonical examples at that checkpoint. It
 rechecks the unique, nonfragment Swiss-Prot representatives and their taxa
 against the pinned 2026_04 ledger. Cross-release sequence identity comes
 from the [original reconciliation](all-taxa-pfam-expansion.md).
@@ -89,10 +91,18 @@ the 38.2 archive and `OUT` to a fresh private directory. Keep the ledgers,
 sequences, native files and receipts private. The aggregate audit can be
 replayed without running any sequence searches.
 
+Use a full-history checkout. A squash on `main` preserves the content but
+can omit the intermediate commits. Fetch the complete pull-request histories
+below and check that the historical scanner and audit commits are available.
+A depth-one fetch of the final head can omit the two-cohort checkpoint.
+The counts describe those frozen inputs even when later trait records change.
+
 ```bash
 set -euo pipefail
 umask 077
 git fetch --no-tags origin refs/pull/1838/head refs/pull/1869/head
+git --no-replace-objects cat-file -e '4fa1e9424e3fd5c0cc7dc8f5e1738ce64a870c6c^{commit}'
+git --no-replace-objects cat-file -e '1c4783c9acfbd2a0e6348fc1b84c0dc6c75c256d^{commit}'
 audit=(uv run python scripts/adhoc/audit_pfam_backlog.py --leads "$LEADS" --panel "$PANEL")
 "${audit[@]}" --control yeast-maize --plan
 "${audit[@]}" --control yeast-maize > "$OUT/yeast-maize.json"
@@ -118,7 +128,7 @@ catalogue="data/methods/$group-pfam-expansion.tsv"
 cut -f1 "$catalogue" | tail -n +2 | cut -d. -f1 > "$dest/ids"
 build=(uv run python scripts/adhoc/build_plant_pfam_catalogue.py --cohort all-taxa "$LEADS" "$PFAM")
 "${build[@]}" "${control%.*}" > "$dest/control-catalogue.tsv"
-grep -F "$control" "$catalogue" | cmp - <(tail -1 "$dest/control-catalogue.tsv")
+awk -F '\t' -v id="$control" '$1 == id' "$catalogue" | cmp - <(tail -1 "$dest/control-catalogue.tsv")
 ids=()
 while IFS= read -r id; do ids+=("$id"); done < "$dest/ids"
 "${build[@]}" "${ids[@]}" > "$dest/catalogue.tsv"

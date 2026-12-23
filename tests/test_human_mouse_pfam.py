@@ -136,6 +136,11 @@ def test_do_not_transfer_evidence_to_another_species():
         report.check_species([human, dict(human, target_taxon_id=MOUSE)], {P1, P2}, records)
     with pytest.raises(ValueError, match="without a measured"):
         report.check_species([human, dict(mouse, protein_id=P2)], {P1}, records)
+    metadata = {"trait_id", "model_accession", "model_name", "model_length", "target_taxon_id"}
+    assert mouse.keys() - metadata == set(report.MEASURED_FIELDS)
+    for field in mouse.keys() - metadata:
+        with pytest.raises(ValueError, match="without a measured"):
+            report.check_species([human, {**mouse, field: human[field]}], {P1}, records)
 
 
 def test_profile_counts_require_replay(monkeypatch, capsys):

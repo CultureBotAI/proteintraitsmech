@@ -1,4 +1,4 @@
-"""Reconcile the queue left by #1869, 2026-12-23.
+"""Reconcile the queue at the two-cohort checkpoint in #1869, 2026-12-23.
 
 Inputs are the pinned private census, accession ledger and Git trait blobs.
 Print aggregate counts only. This does not inspect sequences or assign ISA.
@@ -18,6 +18,7 @@ from pfam_isa_inputs import (  # noqa: E402
     ALL_TAXA_MODELS, CELLULAR_MODELS, PAIRED_MODELS, REFERENCE_MODELS, YEAST_MAIZE_MODELS,
 )
 
+# Before the #1871 follow-up. Keep this historical audit independent of the moving PR head.
 BASE = "1c4783c9acfbd2a0e6348fc1b84c0dc6c75c256d"
 REFERENCE = frozenset().union(*GROUPS.values())
 CONTROLS = {"yeast-maize": "PF17114", "cellular": "PF02429"}

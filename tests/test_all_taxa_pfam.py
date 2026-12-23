@@ -183,6 +183,35 @@ def test_independent_example_check_rejects_wrong_line_or_identity():
         report.check_example(row, occurrence, dict(evidence, occurrence_id="other"), [fields])
 
 
+def test_direct_single_summary_requires_the_observed_nonfragment_taxon(tmp_path):
+    leads = inputs.ALL_TAXA_MODELS[CONTROL]["lead_ids"]
+    pid = leads[0]
+    rep = dict(protein_id=pid, representative_id=pid, taxon_id="NCBITaxon:559292", fragment="0",
+               database="sp", sequence_version="1", source_files=panel.SWISS)
+    raw = f"{pid} - 300 MDM34_C {CONTROL} 46 - - - - - - - 91.7 - 1 46 234 279\n".encode()
+    (tmp_path / CONTROL).mkdir()
+    (tmp_path / CONTROL / "hits.domtblout").write_bytes(raw)
+    stats = dict(lead_pairs=len(leads), recovered_pairs=1, isa_pairs=1, isa_occurrences=1, discovery_alignments=0)
+    summary = dict(models={CONTROL: stats}, run_id="all-taxa-panel:test", distinct_hit_sequences=1,
+                   traits_gained_over_swiss=[])
+    row = dict(stats, protein_id=pid, taxon_id=rep["taxon_id"], sequence_length=300, model_name="MDM34_C",
+               model_accession=CONTROL, model_length=46, domain_score_bits="91.7", hmm_from=1, hmm_to=46,
+               alignment_from=234, alignment_to=279, trait_id="Pfam:PF28355", sequence_version=1,
+               sequence_sha256="a" * 64, uniprot_release="2026_04", occurrence_id="test-id", evidence_class="ISA")
+    search = dict(started_at="2026-12-20T01:00:00+00:00", finished_at="2026-12-20T01:00:02+00:00",
+                  domtblout_sha256=panel.sha(raw), hit_count=1)
+    occurrence = dict(row, intervals=[{"start": 234, "end": 279}])
+    evidence = dict(line=1, occurrence_id="test-id", run_id=summary["run_id"], raw_sha256=panel.sha(raw))
+    tables = dict(occurrences=[occurrence], evidence=[evidence], discovery=[])
+    args = tmp_path, summary, {CONTROL: (search, tables)}
+    assert report.summarize(*args, [row], records={pid: [rep]})["examples"] == 1
+    with pytest.raises(ValueError, match="example taxon"):
+        report.summarize(*args, [dict(row, taxon_id="NCBITaxon:9606")], records={pid: [rep]})
+    for bad in ([], [rep, rep], [dict(rep, fragment="1")], [dict(rep, database="tr")]):
+        with pytest.raises(ValueError, match="unique nonfragment"):
+            report.summarize(*args, [row], records={pid: bad})
+
+
 def test_verified_table_covers_each_selected_model_once():
     path = ROOT / "data/methods/all-taxa-pfam-examples.tsv"
     assert panel.sha(path.read_bytes()) == "b4ca6d8a4c7a40e0319ecb8764a25ae5bfa58ef2ad0651be42fa2dc4744a8458"

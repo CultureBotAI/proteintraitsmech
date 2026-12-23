@@ -161,3 +161,32 @@ def test_combined_examples():
         assert len({row[field] for row in rows}) == len(rows) == 28
     assert len({row["taxon_id"] for row in rows}) == 24
     assert sum(r["taxon_id"] in audit.REFERENCE for r in rows) == 6
+
+
+def test_replay_guide_names_the_historical_checkpoint():
+    guide = (ROOT / "research/pfam-multiple-lead-backlog.md").read_text(encoding="utf-8")
+    assert "git fetch --no-tags origin refs/pull/1838/head refs/pull/1869/head" in guide
+    for revision in (audit.BASE, panel.REVISION):
+        assert f"git --no-replace-objects cat-file -e '{revision}^{{commit}}'" in guide
+
+
+@pytest.mark.parametrize("column,filename", [
+    (1, '"$catalogue"'),
+    (1, '"data/methods/$group-pfam-counts.tsv"'),
+    (2, '"data/methods/$group-pfam-examples.tsv"'),
+])
+def test_replay_guide_matches_exact_version_in_correct_column(column, filename):
+    program = f"${column} == id"
+    command = f"""awk -F '\\t' -v id="$control" '{program}' {filename} | cmp"""
+    guides = ["human-mouse-pfam-expansion.md"]
+    if filename == '"$catalogue"':
+        guides.append("pfam-multiple-lead-backlog.md")
+    for guide in guides:
+        assert command in (ROOT / "research" / guide).read_text(encoding="utf-8")
+    control = "PF30674.1"
+    match = f"{control}\tother\n" if column == 1 else f"other\t{control}\n"
+    wrong = "\t".join(reversed(match.rstrip().split("\t"))) + "\n"
+    sample = wrong + match.replace(control, control + "0") + match
+    result = subprocess.run(["awk", "-F", r"\t", "-v", f"id={control}", program], input=sample,
+                            capture_output=True, text=True, check=True)
+    assert result.stdout == match

@@ -10,9 +10,15 @@ from datetime import datetime
 import hashlib
 from statistics import median
 
+from adhoc.plant_panel_inputs import eligible
 from pfam_isa_inputs import EXPANSION_MODELS, SUMMARY_COHORTS
 
 PAIRED_TAXA = ("NCBITaxon:9606", "NCBITaxon:10090")
+MEASURED_FIELDS = (
+    "taxon_id", "sequence_sha256", "evidence_class", "protein_id", "uniprot_release",
+    "sequence_version", "sequence_length", "alignment_from", "alignment_to", "hmm_from",
+    "hmm_to", "domain_score_bits", "occurrence_id",
+)
 
 
 def check_example(row, occurrence, evidence, lines):
@@ -33,22 +39,30 @@ def check_example(row, occurrence, evidence, lines):
         raise ValueError("example differs from the measured lead")
 
 
+def lead_taxon(pid, records):
+    matches = [r for r in records.get(pid, ()) if r["protein_id"] == r["representative_id"] == pid]
+    if len(matches) != 1 or matches[0]["fragment"] != "0" or not eligible(matches[0]):
+        raise ValueError("expected a unique nonfragment Swiss-Prot representative")
+    return matches[0]["taxon_id"]
+
+
+def check_blank(row):
+    # An unmeasured row has only profile metadata and (for pairs) the requested species.
+    if any(row.get(k) != "" for k in MEASURED_FIELDS):
+        raise ValueError("example without a measured lead")
+
+
 def check_species(rows, recovered, records):
     """Each taxon with a measured lead must contribute exactly one example."""
-    taxa = {}
-    for pid in recovered:
-        rep, = (r for r in records[pid] if r["protein_id"] == r["representative_id"] == pid)
-        if rep["fragment"] != "0":
-            raise ValueError("fragment in paired leads")
-        taxa[pid] = rep["taxon_id"]
+    taxa = {pid: lead_taxon(pid, records) for pid in recovered}
     for row in rows:
         target = row["target_taxon_id"]
         if target in taxa.values():
             if (not row["occurrence_id"] or row["taxon_id"] != target
                     or taxa.get(row["protein_id"]) != target):
                 raise ValueError("expected one measured lead from the requested species")
-        elif any(row[k] for k in ("occurrence_id", "protein_id", "taxon_id", "evidence_class")):
-            raise ValueError("example without a measured lead in the requested species")
+        else:
+            check_blank(row)
 
 
 def summarize(root, summary, verified, rows, *, records, per_model=False):
@@ -103,6 +117,11 @@ def summarize(root, summary, verified, rows, *, records, per_model=False):
                           traits_without_paired_leads=int(selected == 0))
         elif selected != int(recovered > 0):
             raise ValueError("expected one example per profile with a recovered lead")
+        elif selected:
+            if group[0]["taxon_id"] != lead_taxon(group[0]["protein_id"], records):
+                raise ValueError("example taxon differs from the Swiss-Prot representative")
+        else:
+            check_blank(group[0])
         stats = dict(lead_pairs=len(lead_ids), recovered_pairs=recovered, isa_pairs=len(pairs),
                      isa_occurrences=sum(pairs.values()), discovery_alignments=sum(other.values()))
         if (any(models[acc][k] != v or (not paired and int(group[0][k]) != v) for k, v in stats.items())
