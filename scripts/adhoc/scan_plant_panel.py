@@ -397,7 +397,7 @@ def main():
     if args.examples and (not args.verify or any(m["model_accession"] not in EXPANSION_MODELS for m, _ in models)):
         parser.error("--examples requires --verify with only expansion models")
     if examples_path and cohort_name(catalogues) not in SUMMARY_COHORTS:
-        parser.error("--summarize and --counts require all-taxa, paired or model organism profiles")
+        parser.error("--summarize and --counts require one of these cohorts: " + ", ".join(SUMMARY_COHORTS))
     for mapping, _ in models:
         acc = mapping["model_accession"]
         if acc not in pins and acc not in NEW and acc not in EXPANSION_MODELS:
