@@ -1,5 +1,7 @@
 # Arabidopsis photosynthesis registry cohort
 
+Before reproducing the historical selection or first installation, [fetch and verify the full registry replay history](registry-replay-history.md).
+
 The [cohort](../data/methods/plant-photosynthesis-registry-cohort.tsv) selects 26 existing trait examples on 19 Arabidopsis proteins for sequence-identity reconciliation. The input snapshot is the [seven-example pilot revision](https://github.com/CultureBotAI/proteintraitsmech/commit/c46193af8f07f131c389f169f302a4fe7d724812).
 
 ## Selection
