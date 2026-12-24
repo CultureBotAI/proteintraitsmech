@@ -17,6 +17,7 @@ import subprocess
 import plant_registry_source_index as sources
 from plant_registry_coverage import sequence_backed
 from reconcile_plant_registry_batch import read_record
+from suggest_canonical_examples import _CLASSIFICATION_PREFIXES, _MAX_CLASSIFICATIONS
 from validate_uniprot_grounding import validate_protein_reference
 from verify_plant_carbon_evidence import HASHES, canonical_fasta
 import verify_plant_sequence_links as pilot
@@ -124,6 +125,17 @@ def select(blobs, links, references, limit):
     return choices
 
 
+def classification_evidence(trait, example, profile):
+    """Compare the importer output without treating free text as a structured assertion (#1885)."""
+    families = sorted(t for t in set(profile["traits"]) if t.partition(":")[0] in _CLASSIFICATION_PREFIXES)
+    note = example.get("note")
+    return {
+        "matches_capped_list": (trait in families[_MAX_CLASSIFICATIONS:]
+                                and example.get("family_classifications") == families[:_MAX_CLASSIFICATIONS]),
+        "note_names_trait": isinstance(note, str) and f"carrier of {trait} (" in note,
+    }
+
+
 def evaluate(choices, refs, profiles, dat, fasta):
     """Bind the evidence for each selected pair or preserve the specific reason to hold it."""
     rows = []
@@ -149,6 +161,8 @@ def evaluate(choices, refs, profiles, dat, fasta):
         missing = [key for key, values in memberships.items() if not pilot.has_membership(values, trait)]
         if missing:
             row.update(status="held", reason="membership missing", missing_membership=missing)
+            if "historical_example" in missing:
+                row.update(classification_evidence(trait, example, source.profile))
             continue
         try:
             pilot.verify_example(record, "unlinked", source.reference, source.profile,
@@ -164,13 +178,16 @@ def evaluate(choices, refs, profiles, dat, fasta):
     return rows
 
 
-def preview(revision, profiles, dat_gz, limit, *, fasta_gz=None):
+def preview(revision, profiles, dat_gz, limit, *, fasta_gz=None, trait=None):
     pilot.require(1 <= limit <= 1000, "limit must be between 1 and 1000")
     pilot.require(bool(dat_gz) == bool(fasta_gz), "both DAT and FASTA are required for verification")
     commit = git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode().strip()
     refs = registry(git("cat-file", "blob", f"{commit}:{REGISTRY}"))
     links, profile_rows = associations(refs, profiles)
     paths = candidates(commit, links)
+    if trait is not None:
+        pilot.require(limit == 1 and trait in paths, "select one known trait for a control")
+        paths = {trait: paths[trait]}
     choices = select(read_blobs(commit, paths), links, {p: r[0] for p, r in refs.items()}, limit)
     pilot.require(choices, "no matching accession-only traits")
     proteins = {item[1] for item in choices}
@@ -192,6 +209,7 @@ if __name__ == "__main__":
     parser.add_argument("--revision", default="HEAD")
     parser.add_argument("--profiles", type=Path, required=True)
     parser.add_argument("--limit", type=int, default=1)
+    parser.add_argument("--trait", help="restrict a one-record control to a selected trait")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true", help="select candidates without opening the DAT")
     mode.add_argument("--dat-gz", type=Path, help="verify against the retained DAT.gz")
@@ -199,5 +217,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if bool(args.dat_gz) != bool(args.fasta_gz):
         parser.error("supply both --dat-gz and --fasta-gz, or only --plan")
-    report = preview(args.revision, args.profiles, args.dat_gz, args.limit, fasta_gz=args.fasta_gz)
+    report = preview(args.revision, args.profiles, args.dat_gz, args.limit, fasta_gz=args.fasta_gz, trait=args.trait)
     print(json.dumps(report, sort_keys=True, indent=2))

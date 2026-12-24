@@ -65,6 +65,19 @@ def test_membership_disagreement_stays_visible():
     assert evaluate(dat=DAT.replace(b"IPR012345", b"IPR012346"))["missing_membership"] == ["release"]
 
 
+def test_exact_capped_classification_is_still_a_hold():
+    earlier = [f"InterPro:IPR{i:06d}" for i in range(12)]
+    example = dict(EXAMPLE, family_classifications=earlier, note=f"observed carrier of {TRAIT} (rank 1)")
+    profile = dict(PROFILE, traits=[TRAIT, "GO:0000001", *earlier, TRAIT])
+    row, = review.evaluate(choose(example), {PID: (REF, 1, "a")}, {PID: (profile, 1, "b")},
+                           {PID: DAT}, {PID: ("MAA", 1)})
+    assert row["status"] == "held" and row["matches_capped_list"] and row["note_names_trait"]
+    other = dict(example, family_classifications=earlier[::-1], note=f"carrier of {TRAIT}0 (rank 2)")
+    assert review.classification_evidence(TRAIT, other, profile) == {
+        "matches_capped_list": False, "note_names_trait": False,
+    }
+
+
 def test_cross_species_preview_and_historical_default():
     assert evaluate(dat=None)["status"] == "planned"
     verified = evaluate()
