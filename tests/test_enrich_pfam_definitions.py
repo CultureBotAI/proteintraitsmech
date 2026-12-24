@@ -19,6 +19,8 @@ from __future__ import annotations
 import pathlib
 import sys
 
+import yaml
+
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 
@@ -83,3 +85,38 @@ def test_the_caller_passes_the_source_not_just_the_text():
         "while holding InterPro's prose")
     assert 'definition_source: "InterPro:IPR007647 abstract' in out
     assert "  the InterPro abstract\n" in out
+
+
+def test_petm_seed_and_enrichment_keep_the_family_identity(tmp_path, monkeypatch):
+    import enrich_pfam_definitions as enrich
+    import seed_pfam
+
+    trait = pathlib.Path("sequence/family/pfam/petm-pf08041.yaml")
+    installed = yaml.safe_load((REPO / "data/traits" / trait).read_text())
+    seeded = seed_pfam.build_yaml(
+        "PF08041", "PetM", "PetM family of cytochrome b6f complex subunit 7", "",
+        "Family", "SEQUENCE", "SEQ_FAMILY",
+        ["GO:0009512"], "IPR012595",
+    )
+    fresh = yaml.safe_load(seeded)
+    assert "subunit 7" in fresh["definition"]
+    assert "PF08041.17" in fresh["definition_source"]
+    assert "1Q90 entity 8" in fresh["definition_source"]
+    assert installed["definition"] == fresh["definition"]
+    assert installed["definition_source"] == fresh["definition_source"]
+
+    # Exercise the installed-record repair with the historical borrowed source.
+    wrong = "This family consists of the PetM family of cytochrome b6f complex subunit IV."
+    path = tmp_path / "traits" / trait
+    path.parent.mkdir(parents=True)
+    path.write_text(set_definition(seeded, wrong, borrowed_source("IPR012595", "PF08041")))
+    monkeypatch.setattr(enrich, "TRAITS", tmp_path / "traits")
+    monkeypatch.setattr(enrich, "XML_GZ", tmp_path)
+    monkeypatch.setattr(enrich, "load_pf2ipr", lambda: {"PF08041": "IPR012595"})
+    monkeypatch.setattr(enrich, "load_ipr_abstracts", lambda wanted: ({"IPR012595": wrong}, set()))
+    monkeypatch.setattr(sys, "argv", ["enrich_pfam_definitions.py", "--apply"])
+    assert enrich.main() == 0
+    repaired = path.read_bytes()
+    assert yaml.safe_load(repaired) == fresh
+    assert enrich.main() == 0
+    assert path.read_bytes() == repaired
