@@ -1,7 +1,7 @@
 """Preview legacy registry links for the #1569 follow-up, 2026-12-23.
 
-Inputs are the committed PTM records and registry, archived profile JSONL and
-Swiss-Prot DAT.gz. Emit a private review ledger on stdout. No record writes.
+Inputs are the committed PTM records and registry, archived profile JSONL,
+Swiss-Prot DAT.gz and canonical FASTA.gz. Emit a private review ledger on stdout.
 """
 
 import argparse
@@ -18,6 +18,7 @@ import plant_registry_source_index as sources
 from plant_registry_coverage import sequence_backed
 from reconcile_plant_registry_batch import read_record
 from validate_uniprot_grounding import validate_protein_reference
+from verify_plant_carbon_evidence import HASHES, canonical_fasta
 import verify_plant_sequence_links as pilot
 
 # Restrict this first review to model eukaryotes and ordinary cell components.
@@ -123,7 +124,7 @@ def select(blobs, links, references, limit):
     return choices
 
 
-def evaluate(choices, refs, profiles, dat):
+def evaluate(choices, refs, profiles, dat, fasta):
     """Bind the evidence for each selected pair or preserve the specific reason to hold it."""
     rows = []
     for trait, protein, path, record_sha, record in choices:
@@ -139,6 +140,16 @@ def evaluate(choices, refs, profiles, dat):
         if isinstance(source, str):
             row.update(status="held", reason=source)
             continue
+        if fasta.get(protein) != (source.reference["sequence"], source.reference["sequence_version"]):
+            row.update(status="held", reason="missing or inconsistent canonical FASTA")
+            continue
+        example, = [e for e in record["canonical_examples"] if e["protein_id"] == protein]
+        memberships = {"historical_example": example.get("family_classifications"),
+                       "profile": source.profile.get("traits"), "release": source.entry.family_curies}
+        missing = [key for key, values in memberships.items() if not pilot.has_membership(values, trait)]
+        if missing:
+            row.update(status="held", reason="membership missing", missing_membership=missing)
+            continue
         try:
             pilot.verify_example(record, "unlinked", source.reference, source.profile,
                                  source.entry, source.version_date)
@@ -153,8 +164,9 @@ def evaluate(choices, refs, profiles, dat):
     return rows
 
 
-def preview(revision, profiles, dat_gz, limit):
+def preview(revision, profiles, dat_gz, limit, *, fasta_gz=None):
     pilot.require(1 <= limit <= 1000, "limit must be between 1 and 1000")
+    pilot.require(bool(dat_gz) == bool(fasta_gz), "both DAT and FASTA are required for verification")
     commit = git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode().strip()
     refs = registry(git("cat-file", "blob", f"{commit}:{REGISTRY}"))
     links, profile_rows = associations(refs, profiles)
@@ -163,9 +175,12 @@ def preview(revision, profiles, dat_gz, limit):
     pilot.require(choices, "no matching accession-only traits")
     proteins = {item[1] for item in choices}
     dat = sources._index_dat(dat_gz, proteins) if dat_gz else None
-    rows = evaluate(choices, refs, profile_rows, dat)
+    taxa = {p: refs[p][0]["taxon_id"] for p in proteins}
+    fasta = canonical_fasta(fasta_gz, proteins, HASHES["fasta"], taxa=taxa) if fasta_gz else None
+    rows = evaluate(choices, refs, profile_rows, dat, fasta)
     verified = [r for r in rows if r["status"] == "verified_identity"]
     return {"commit": commit, "registry_sha256": sources.REGISTRY_HASH,
+            "fasta_gz_sha256": HASHES["fasta"] if fasta_gz else None,
             "profiles_sha256": pilot.PROFILE_HASH, "dat_gz_sha256": pilot.DAT_HASH if dat_gz else None,
             "requested": limit, "selected": len(rows), "counts": dict(Counter(r["status"] for r in rows)),
             "verified_proteins": len({r["protein_id"] for r in verified}),
@@ -180,5 +195,9 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true", help="select candidates without opening the DAT")
     mode.add_argument("--dat-gz", type=Path, help="verify against the retained DAT.gz")
+    parser.add_argument("--fasta-gz", type=Path, help="canonical FASTA.gz from the same release")
     args = parser.parse_args()
-    print(json.dumps(preview(args.revision, args.profiles, args.dat_gz, args.limit), sort_keys=True, indent=2))
+    if bool(args.dat_gz) != bool(args.fasta_gz):
+        parser.error("supply both --dat-gz and --fasta-gz, or only --plan")
+    report = preview(args.revision, args.profiles, args.dat_gz, args.limit, fasta_gz=args.fasta_gz)
+    print(json.dumps(report, sort_keys=True, indent=2))

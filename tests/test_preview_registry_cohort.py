@@ -1,5 +1,6 @@
 """Offline checks of the read-only multi-organism pilot for #1569, 2026-12-23."""
 
+import gzip
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -41,9 +42,27 @@ def choose(*examples):
     return review.select([record(*examples)], {TRAIT: {PID}}, {PID: REF}, 1)
 
 
-def evaluate(example=EXAMPLE, dat=DAT):
+def evaluate(example=EXAMPLE, dat=DAT, fasta=("MAA", 1)):
     return review.evaluate(choose(example), {PID: (REF, 1, "a" * 64)}, {PID: (PROFILE, 2, "b" * 64)},
-                           None if dat is None else {PID: dat})[0]
+                           None if dat is None else {PID: dat}, {PID: fasta})[0]
+
+
+def test_independent_fasta_verification(tmp_path):
+    path = tmp_path / "canonical.fa.gz"
+    path.write_bytes(gzip.compress(b">sp|P12345|ACT_YEAST OX=559292 SV=1\nMAA\n"))
+    digest = sha256(path.read_bytes()).hexdigest()
+    assert review.canonical_fasta(path, {PID}, digest, taxa={PID: TAXON}) == {PID: ("MAA", 1)}
+    with pytest.raises(ValueError, match="taxonomy"):
+        review.canonical_fasta(path, {PID}, digest)
+    for conflict in (None, ("MAA", 2), ("MAQ", 1)):
+        assert evaluate(fasta=conflict)["status"] == "held"
+    with pytest.raises(ValueError, match="DAT and FASTA"):
+        review.preview("HEAD", None, path, 1)
+
+
+def test_membership_disagreement_stays_visible():
+    assert evaluate(dict(EXAMPLE, family_classifications=[]))["missing_membership"] == ["historical_example"]
+    assert evaluate(dat=DAT.replace(b"IPR012345", b"IPR012346"))["missing_membership"] == ["release"]
 
 
 def test_cross_species_preview_and_historical_default():

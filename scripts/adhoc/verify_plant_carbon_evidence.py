@@ -107,7 +107,7 @@ def indexed_lines(file, key, ids, expected):
     return rows
 
 
-def canonical_fasta(path, ids, expected):
+def canonical_fasta(path, ids, expected, *, taxa=None):
     result = {}
     target = None
     with verified_stream(path, expected) as raw, gzip.open(raw, "rt", encoding="ascii") as stream:
@@ -117,7 +117,8 @@ def canonical_fasta(path, ids, expected):
                 target = "UniProtKB:" + accession
                 if target in ids:
                     check(target not in result and prefix == ">sp", f"{target}: nonunique/unreviewed FASTA")
-                    check(" OX=3702 " in detail, f"{target}: FASTA taxonomy")
+                    taxid = "3702" if taxa is None else taxa[target].removeprefix("NCBITaxon:")
+                    check(f" OX={taxid} " in detail, f"{target}: FASTA taxonomy")
                     result[target] = ([], int(detail.rsplit(" SV=", 1)[1]))
                 else:
                     target = None
