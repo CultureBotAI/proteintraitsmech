@@ -1,4 +1,4 @@
-"""Regressions for competing Pfam sequence reconciliation and seeding (#1627)."""
+"""Regressions for competing Pfam and InterPro writes (#1627, #1876)."""
 
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
@@ -22,9 +22,15 @@ def probe_lock(directory):
         os.close(descriptor)
 
 
-def test_competing_checked_pfam_writes_install_once(tmp_path, monkeypatch):
-    target = tmp_path / "pfam" / "cp12-pf02672.yaml"
+@pytest.fixture(params=["pfam", "interpro"])
+def target(tmp_path, request):
+    filename = "cp12-pf02672.yaml" if request.param == "pfam" else "pilot-ipr024680.yaml"
+    target = tmp_path / request.param / filename
     target.parent.mkdir()
+    return target
+
+
+def test_competing_checked_writes_install_once(target, monkeypatch):
     original = b"original\n"
     target.write_bytes(original)
     first_publishing = Event()
@@ -63,9 +69,7 @@ def test_competing_checked_pfam_writes_install_once(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("validate", [False, True])
-def test_pfam_seeder_locks_merge_and_supports_nested_validated_write(tmp_path, monkeypatch, validate):
-    target = tmp_path / "pfam" / "cp12-pf02672.yaml"
-    target.parent.mkdir()
+def test_seeder_locks_merge_and_supports_nested_validated_write(target, monkeypatch, validate):
     target.write_text("old\n")
 
     def merge(old, fresh):

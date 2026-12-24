@@ -1,5 +1,7 @@
 # Arabidopsis InterPro sequence links
 
+Before reproducing the historical selection or first installation, [fetch and verify the full registry replay history](registry-replay-history.md).
+
 At the [26-example photosynthesis revision](https://github.com/CultureBotAI/proteintraitsmech/commit/9c9fd3b605c3fc7585cd99f561af71f75102a303), 47 reviewed Arabidopsis proteins had original Swiss-Prot profile associations to 78 InterPro sequence traits. The [selector](../scripts/adhoc/select_plant_carbon_registry_cohort.py) included carriers from the preceding pilot and batch, plus reviewed registry proteins named for photosynthesis and carbohydrate synthesis. Across those 78 traits, 44 already had a sequence-backed example and 12 lacked a matching existing example on the selected proteins. The other **22 traits on 15 proteins** form the [cohort](../data/methods/plant-carbon-registry-cohort.tsv).
 
 Each of the 22 existing examples gained the UniProt release, sequence version and SHA-256 of the canonical protein sequence. Each retains its legacy qualification. The original profile asserts class membership and supplies no residue coordinates. Even for a binding-site trait, this reconciliation establishes the identity of the carrier sequence only.
