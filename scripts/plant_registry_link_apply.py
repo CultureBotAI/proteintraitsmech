@@ -20,6 +20,11 @@ RECEIPT_REFERENCE = re.compile(
 )
 
 
+def has_membership(values, trait):
+    """Membership needs the exact identifier in a structured list of identifiers."""
+    return isinstance(values, list) and all(isinstance(v, str) for v in values) and trait in values
+
+
 def render_link(before, trait, protein, pins):
     """Render only the three registry identity fields for the original batch."""
     return _render_link(before, trait, protein, pins, reference=None)
@@ -29,13 +34,8 @@ def render_dated_api_link(before, trait, protein, pins, reference):
     """Render a frozen registry identity and the independently dated API receipt."""
     if not isinstance(reference, str) or not RECEIPT_REFERENCE.fullmatch(reference):
         raise ValueError(f"{trait}: expected an immutable PTM receipt blob URL")
-    if (not re.fullmatch(r"Pfam:PF[0-9]{5}", trait)
-            or not isinstance(pins.get("uniprot_release"), str)
-            or not re.fullmatch(r"[0-9]{4}_[0-9]{2}", pins["uniprot_release"])
-            or type(pins.get("sequence_version")) is not int or pins["sequence_version"] < 1
-            or not isinstance(pins.get("sequence_sha256"), str)
-            or not re.fullmatch(r"[0-9a-f]{64}", pins["sequence_sha256"])):
-        raise ValueError(f"{trait}: expected an exact Pfam identifier and typed sequence pins")
+    if not re.fullmatch(r"Pfam:PF[0-9]{5}", trait):
+        raise ValueError(f"{trait}: expected an exact Pfam identifier")
     return _render_link(before, trait, protein, pins, reference=reference)
 
 
@@ -43,17 +43,26 @@ def _render_link(before, trait, protein, pins, reference):
     record = yaml.safe_load(before)
     if record["identifier"] != trait or set(pins) != set(PIN_FIELDS):
         raise ValueError(f"{trait}: record or sequence identity fields differ")
+    if (not isinstance(pins["uniprot_release"], str)
+            or not re.fullmatch(r"[0-9]{4}_[0-9]{2}", pins["uniprot_release"])
+            or type(pins["sequence_version"]) is not int or pins["sequence_version"] < 1
+            or not isinstance(pins["sequence_sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", pins["sequence_sha256"])):
+        raise ValueError(f"{trait}: expected typed sequence pins")
     examples = [e for e in record["canonical_examples"] if e["protein_id"] == protein]
     if len(examples) != 1 or any(key in examples[0] for key in PIN_FIELDS):
         raise ValueError(f"{trait}: expected one accession-only example for {protein}")
     fields = {key: pins[key] for key in PIN_FIELDS}
+    example = examples[0]
+    source = "SWISSPROT_PROFILE" if reference is None else "UNIPROTKB_API"
+    if (example.get("source") != source
+            or example.get("qualification_status", "LEGACY_UNVERIFIED") != "LEGACY_UNVERIFIED"
+            or not has_membership(example.get("family_classifications"), trait)
+            or any(key in example for key in ("sequence", "features", "trait_occurrences"))
+            or (reference is not None and "reference" in example)):
+        kind = "a legacy profile" if reference is None else "an uncited legacy API"
+        raise ValueError(f"{trait}: expected {kind} family example for {protein}")
     if reference is not None:
-        example = examples[0]
-        if ("reference" in example or example.get("source") != "UNIPROTKB_API"
-                or example.get("qualification_status", "LEGACY_UNVERIFIED") != "LEGACY_UNVERIFIED"
-                or trait not in example.get("family_classifications", [])
-                or any(key in example for key in ("sequence", "features", "trait_occurrences"))):
-            raise ValueError(f"{trait}: expected an uncited legacy API family example for {protein}")
         fields["reference"] = reference
 
     original = before.decode("utf-8")
@@ -73,6 +82,8 @@ def _render_link(before, trait, protein, pins, reference):
 
 
 def _install(path, before, text):
+    if path.absolute() != path.resolve() or not path.is_file():
+        raise ValueError(f"{path}: expected a regular record path")
     write_validated_record(path, text, expected_bytes=before)
     after = path.read_bytes()
     if after != text.encode("utf-8"):
@@ -97,8 +108,10 @@ def apply_eligible(rows, root):
         if row["status"] != "eligible":
             continue
         trait, protein = row["trait_id"], row["protein_id"]
-        path = (root / row["record_path"]).resolve()
-        if not path.is_relative_to((root / "data/traits/sequence").resolve()) or path in changes:
+        relative = Path(row["record_path"])
+        path = (root / relative).absolute()
+        if (relative.is_absolute() or path != path.resolve() or not path.is_file()
+                or not path.is_relative_to((root / "data/traits/sequence").resolve()) or path in changes):
             raise ValueError(f"{trait}: unexpected or repeated record path")
         before = path.read_bytes()
         if hashlib.sha256(before).hexdigest() != row["record_sha256"]:

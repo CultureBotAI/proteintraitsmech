@@ -56,7 +56,7 @@ def test_receipt_identifies_the_three_distinct_records(inputs):
 
 
 @pytest.mark.parametrize("target", ["body", "headers", "registry"])
-def test_hashes_cover_raw_bytes(inputs, target):
+def test_hashes_cover_raw_bytes(inputs, target, monkeypatch):
     body, headers, registry = inputs
     if target == "body":
         body += b"\n"
@@ -64,8 +64,45 @@ def test_hashes_cover_raw_bytes(inputs, target):
         headers += b"\r\n"
     else:
         registry.write_bytes(registry.read_bytes() + b'{"protein_id":"unselected"}\n')
+        # An unrelated addition is legal only in the live registry.
+        monkeypatch.setattr(cp12, "_frozen_registry_bytes", registry.read_bytes)
     with pytest.raises(ValueError, match="SHA-256|hash differs"):
         cp12.build_receipt(body, headers, registry)
+
+
+def test_registry_growth_keeps_the_exact_historical_receipt(inputs, monkeypatch):
+    body, headers, registry = inputs
+    original = registry.read_bytes()
+    first = cp12.receipt_bytes(cp12.build_receipt(*inputs))
+    monkeypatch.setattr(cp12, "_frozen_registry_bytes", lambda: original)
+    unrelated = dict(json.loads(original), protein_id="UniProtKB:O22915")
+    registry.write_bytes(json.dumps(unrelated).encode() + b"\n" + original)
+    live = cp12.registry_carriers(registry.read_bytes(), {"UniProtKB:O22914"})
+    assert live["UniProtKB:O22914"][1] == 2
+    replay = cp12.build_receipt(body, headers, registry)
+    assert replay["registry_reference"]["registry_line"] == 1
+    assert cp12.receipt_bytes(replay) == first
+
+
+@pytest.mark.parametrize(("mutation", "reason"), [
+    ("missing", "missing registry carriers"),
+    ("duplicate", "duplicate registry carrier"),
+    ("changed", "live registry carrier changed"),
+])
+def test_live_registry_must_keep_one_exact_carrier(inputs, monkeypatch, mutation, reason):
+    _, _, registry = inputs
+    original = registry.read_bytes()
+    monkeypatch.setattr(cp12, "_frozen_registry_bytes", lambda: original)
+    if mutation == "missing":
+        registry.write_bytes(b"")
+    elif mutation == "duplicate":
+        registry.write_bytes(original * 2)
+    else:
+        # Even metadata that the native source comparison does not use is pinned.
+        changed = dict(json.loads(original), protein_label="changed")
+        registry.write_bytes(json.dumps(changed).encode() + b"\n")
+    with pytest.raises(ValueError, match=reason):
+        cp12.build_receipt(*inputs)
 
 
 @pytest.mark.parametrize(("keys", "value", "reason"), [

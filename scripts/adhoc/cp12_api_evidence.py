@@ -1,26 +1,66 @@
 """Build dated Arabidopsis API evidence receipts for #1623 (2026-12-13).
 
-Inputs are the original UniProt JSON, saved HTTP headers and frozen PTM registry.
+Inputs are the original UniProt JSON, saved HTTP headers and live PTM registry.
+After registry growth, replay uses the frozen registry blob for source line numbers.
 The public receipt identifies the native response, existing example and reference
 sequence without copying the complete provider entry.
 """
 
 from email.parser import BytesHeaderParser
+from io import BytesIO
 import json
 from pathlib import Path
+import subprocess
 
 from dated_pfam_manifest import load_manifest
-from verify_plant_carbon_evidence import check, digest, equal_json, indexed_lines
+from verify_plant_carbon_evidence import check, digest, equal_json
 
 
 TRAIT_ID = "Pfam:PF02672"  # Preserve the original CLI and API default.
 REGISTRY_SHA256 = "beca7bd5768ef4727a42bb0e33eeb288dfc835feb00a44041bb2196a96f3d4db"
+REGISTRY_BLOB = "b7abfb05fa814047be0535ec759e9c4c3e72046b"
 CAPTURES, TARGETS = load_manifest()
 
 
 def receipt_bytes(receipt: dict) -> bytes:
     """Stable, readable JSON encoding used for both the file and its content digest."""
     return (json.dumps(receipt, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def registry_carriers(raw: bytes, proteins: set[str]) -> dict:
+    """Require one row per requested accession and retain its exact JSONL digest."""
+    found = {}
+    for number, line in enumerate(BytesIO(raw), 1):
+        row = json.loads(line)
+        protein = row["protein_id"]
+        if protein in proteins:
+            check(protein not in found, f"{protein}: duplicate registry carrier")
+            found[protein] = (row, number, digest(line))
+    check(found.keys() == proteins, f"missing registry carriers: {sorted(proteins - found.keys())}")
+    return found
+
+
+def _frozen_registry_bytes() -> bytes:
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        ["git", "--no-replace-objects", "-C", str(root), "cat-file", "blob", REGISTRY_BLOB],
+        capture_output=True,
+    )
+    check(result.returncode == 0, f"native replay needs frozen registry blob {REGISTRY_BLOB} from full history")
+    return result.stdout
+
+
+def _receipt_carrier(path: Path, protein: str):
+    """Keep the original line number and digest while checking the live carrier (#1880)."""
+    live = path.read_bytes()
+    current = registry_carriers(live, {protein})[protein]
+    if digest(live) == REGISTRY_SHA256:
+        return current
+    frozen = _frozen_registry_bytes()
+    check(digest(frozen) == REGISTRY_SHA256, "frozen registry hash differs")
+    original = registry_carriers(frozen, {protein})[protein]
+    check(current[2] == original[2], f"{protein}: live registry carrier changed")
+    return original
 
 
 def build_receipt(body: bytes, headers: bytes, registry_path: Path, trait: str = TRAIT_ID) -> dict:
@@ -58,9 +98,7 @@ def build_receipt(body: bytes, headers: bytes, registry_path: Path, trait: str =
               if xref["database"] == "Pfam" and xref["id"] == family_id]
     check(len(family) == 1, f"expected exactly one Pfam {family_id} cross-reference")
 
-    indexed = indexed_lines(registry_path, "protein_id", {capture.protein_id}, REGISTRY_SHA256)
-    check(capture.protein_id in indexed, f"{capture.protein_id} absent from frozen registry")
-    ref, line, row_hash = indexed[capture.protein_id]
+    ref, line, row_hash = _receipt_carrier(registry_path, capture.protein_id)
     expected = {"protein_id": capture.protein_id, "reviewed": True, "taxon_id": "NCBITaxon:3702",
                 "uniprot_release": "2026_03", "sequence_version": audit["sequenceVersion"],
                 "sequence_length": sequence["length"], "sequence_sha256": capture.sequence_sha256}

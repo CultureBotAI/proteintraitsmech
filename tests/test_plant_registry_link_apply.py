@@ -57,6 +57,19 @@ def test_stale_record_or_duplicate_prevents_earlier_writes(tmp_path):
     assert path.read_bytes() == before + b"\n"
 
 
+def test_registry_writer_refuses_alias_and_noninteger_pin(tmp_path):
+    row, path, before = original_row(tmp_path)
+    alias = path.with_name("alias.yaml")
+    alias.symlink_to(path)
+    with pytest.raises(ValueError, match="record path"):
+        apply_eligible([dict(row, record_path=str(alias.relative_to(tmp_path)))], tmp_path)
+    assert alias.is_symlink()
+    row["pins"]["sequence_version"] = True
+    with pytest.raises(ValueError, match="typed sequence pins"):
+        apply_eligible([row], tmp_path)
+    assert path.read_bytes() == before
+
+
 TRAIT = "Pfam:PF02672"
 PROTEIN = "UniProtKB:O22914"
 REFERENCE = "https://api.github.com/repos/CultureBotAI/proteintraitsmech/git/blobs/" + "1" * 40
@@ -138,5 +151,7 @@ def test_dated_api_refuses_ambiguous_or_unverified_input():
         render_dated_api_link(before.replace(b"UNIPROTKB_API", b"SWISSPROT_PROFILE"), TRAIT, PROTEIN, PINS, REFERENCE)
     with pytest.raises(ValueError, match="uncited legacy API"):
         render_dated_api_link(before.replace(b"- Pfam:PF02672", b"- Pfam:PF00001"), TRAIT, PROTEIN, PINS, REFERENCE)
+    with pytest.raises(ValueError, match="uncited legacy API"):
+        render_dated_api_link(before.replace(b"\n  - Pfam:PF02672", b" Pfam:PF026720"), TRAIT, PROTEIN, PINS, REFERENCE)
     with pytest.raises(ValueError, match="identity fields"):
         render_link(before, TRAIT, PROTEIN, dict(PINS, reference=REFERENCE))

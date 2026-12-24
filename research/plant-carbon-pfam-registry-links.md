@@ -1,5 +1,7 @@
 # Arabidopsis Pfam sequence links
 
+Before reproducing the historical selection or first installation, [fetch and verify the full registry replay history](registry-replay-history.md).
+
 The 47 reviewed Arabidopsis carriers from the preceding [InterPro cohort](plant-carbon-registry-links.md) had original Swiss-Prot profile associations to 53 distinct Pfam families or domains in PTM. Seven traits already had a sequence-backed example. Another 11 had canonical examples but lacked a matching historical example on these carriers. The remaining **35 traits on 33 proteins** make up the [reconciliation cohort](../data/methods/plant-carbon-pfam-registry-cohort.tsv).
 
 The [selector](../scripts/adhoc/select_plant_carbon_registry_cohort.py) uses exact Pfam family accessions on the profile and sequence-axis trait records. It uses the same fixed source tree and carrier list as the InterPro cohort. The Pfam record and registry bytes agree between that snapshot and the [22-link InterPro revision](https://github.com/CultureBotAI/proteintraitsmech/commit/85d41ee2a3a58bd91a2d4a7f18cf3cf21cf3c86b). When multiple selected proteins already occur on a trait, the first matching accession in lexical order represents it.

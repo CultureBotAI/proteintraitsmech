@@ -747,7 +747,7 @@ def ncbifam_writer_lock(directory: Path):
 
 
 @contextmanager
-def _record_writer_lock(directory: Path, *, families=("ncbifam", "pfam")):
+def _record_writer_lock(directory: Path, *, families=("ncbifam", "pfam", "interpro")):
     """Hold one directory-inode lock across the preimage check and publication."""
     if directory.name not in families:
         yield

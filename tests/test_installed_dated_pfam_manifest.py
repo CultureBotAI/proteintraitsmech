@@ -11,9 +11,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/adhoc"))
-from cp12_api_evidence import REGISTRY_SHA256  # noqa: E402
+from cp12_api_evidence import REGISTRY_SHA256, registry_carriers  # noqa: E402
 from dated_pfam_manifest import load_manifest  # noqa: E402
-from verify_plant_carbon_evidence import indexed_lines  # noqa: E402
 
 
 CAPTURES, TARGETS = load_manifest()
@@ -23,7 +22,7 @@ RECEIPTS = json.loads((ROOT / "tests/fixtures/dated_pfam_receipts.json").read_by
 @pytest.fixture(scope="module")
 def registry_rows():
     proteins = {capture.protein_id for capture in CAPTURES.values()}
-    return indexed_lines(ROOT / "data/grounding/protein_registry.jsonl", "protein_id", proteins, REGISTRY_SHA256)
+    return registry_carriers((ROOT / "data/grounding/protein_registry.jsonl").read_bytes(), proteins)
 
 
 def test_all_manifest_targets_have_reviewed_receipts():
@@ -70,9 +69,11 @@ def test_installed_manifest_observation(trait, registry_rows):
         assert source[field] == getattr(capture, field)
     assert source["sequence_length"] == capture.length
     assert source["uniprot_release"] == "2026_04"
-    row, line, row_sha = registry_rows[capture.protein_id]
-    assert (ref["registry_sha256"], ref["registry_line"], ref["registry_row_sha256"]) == (
-        REGISTRY_SHA256, line, row_sha)
+    # The reviewed receipt hash pins the historical line. The carrier may move in
+    # the live registry, including in a shallow checkout without the old blob.
+    row, _, row_sha = registry_rows[capture.protein_id]
+    assert ref["registry_sha256"] == REGISTRY_SHA256
+    assert ref["registry_row_sha256"] == row_sha
     assert ref["uniprot_release"] == "2026_03"
     for field in ("sequence_sha256", "sequence_version", "sequence_length", "uniprot_release", "taxon_id", "reviewed"):
         assert example[field] == row[field] == ref[field]
