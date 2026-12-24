@@ -143,6 +143,8 @@ BYPASS = {
 # explicit review gate.  The audit verifies the call structurally and rejects stale or
 # overlapping entries.
 VALIDATED_WRITERS = {
+    "plant_registry_link_apply": "attaches verified sequence identity fields to existing legacy Arabidopsis "
+                                 "examples, with an immutable citation for separately dated API evidence",
     "repair_tigrfams_attribution": "corrects historical TIGRFAMs license and credit "
                                    "after matching the original PGAP source inventory",
     "ground_uniprot_examples": "review-bound UniProt grounding promotion; every applied "
