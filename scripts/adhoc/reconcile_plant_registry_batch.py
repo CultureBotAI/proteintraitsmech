@@ -98,7 +98,7 @@ def assess(trait, protein, relative_path, record, record_hash, source, reference
     return row
 
 
-def read_record(data):
+def read_record(data, *, allow_absent_examples=False):
     """Return a vetted record and its carrier IDs, or a record-specific hold reason."""
     try:
         record = yaml.safe_load(data)
@@ -108,7 +108,7 @@ def read_record(data):
         return f"invalid YAML{location} ({type(err).__name__})", set()
     if not isinstance(record, dict):
         return "trait record must be a mapping", set()
-    examples = record.get("canonical_examples")
+    examples = record.get("canonical_examples", [] if allow_absent_examples else None)
     if not isinstance(examples, list):
         return "canonical_examples must be a list", set()
     proteins = set()
