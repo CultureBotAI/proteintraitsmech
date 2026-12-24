@@ -7,10 +7,13 @@ Use --trait for a one-trait canary before supplying the full frozen manifest.
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import csv
+from dataclasses import dataclass
 from datetime import date, datetime
 import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -23,6 +26,28 @@ ROOT = Path(__file__).resolve().parents[2]
 BASE = "9c9fd3b605c3fc7585cd99f561af71f75102a303"
 MANIFEST = ROOT / "data/methods/plant-carbon-registry-cohort.tsv"
 MANIFEST_SHA256 = "8cf8239c8e0de362776ba9c92fbb312b727335b5d12b483821c5aa2a05221e47"
+PFAM_BASE = "987baf8d79042eeb4003b4665769bf2dbef0c329"
+PFAM_MANIFEST = ROOT / "data/methods/plant-carbon-pfam-registry-cohort.tsv"
+PFAM_MANIFEST_SHA256 = "988630a07b17237dfd90de0edaa954d8ecb855c723848aebb2a151fbbc66fc35"
+PFAM_HOLD = ("Pfam:PF08472", "UniProtKB:Q93WU4")
+
+
+@dataclass(frozen=True)
+class Cohort:
+    base: str
+    manifest: Path
+    sha256: str
+    holds: frozenset = frozenset()
+
+
+COHORTS = {
+    "plant-carbon": Cohort(BASE, MANIFEST, MANIFEST_SHA256),
+    "plant-carbon-pfam": Cohort(PFAM_BASE, PFAM_MANIFEST, PFAM_MANIFEST_SHA256, frozenset({PFAM_HOLD})),
+    "oleosin-pfam": Cohort("0c385ecd239d018aa5ff4f04dbbfd985c055754f",
+                           ROOT / "data/methods/oleosin-pfam-registry-cohort.tsv",
+                           "1fc435b50f3fd6c4cfb93fc3a3f02948837b97034dde4b19054d0542b29a70a7"),
+}
+
 RELEASE = "2026_03"
 HASHES = {
     "registry": "beca7bd5768ef4727a42bb0e33eeb288dfc835feb00a44041bb2196a96f3d4db",
@@ -46,17 +71,34 @@ def equal_json(actual, expected):
     return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
 
 
-def input_hash(path):
-    hasher = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            hasher.update(block)
-    return hasher.hexdigest()
+class _HashingReader(io.RawIOBase):
+    """Hash the exact bytes fed to the buffered JSONL or gzip reader."""
+
+    def __init__(self, source):
+        self.source = source
+        self.hasher = hashlib.sha256()
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        count = self.source.readinto(buffer)
+        self.hasher.update(memoryview(buffer)[:count])
+        return count
 
 
-def indexed_lines(file, key, ids):
+@contextmanager
+def verified_stream(path, expected):
+    with path.open("rb") as source:
+        reader = _HashingReader(source)
+        with io.BufferedReader(reader, buffer_size=1024 * 1024) as stream:
+            yield stream
+            check(stream.read(1) == b"" and reader.hasher.hexdigest() == expected, f"{path.name}: input hash differs")
+
+
+def indexed_lines(file, key, ids, expected):
     rows = {}
-    with file.open("rb") as stream:
+    with verified_stream(file, expected) as stream:
         for number, raw in enumerate(stream, 1):
             row = json.loads(raw)
             if row[key] in ids:
@@ -65,10 +107,10 @@ def indexed_lines(file, key, ids):
     return rows
 
 
-def canonical_fasta(path, ids):
+def canonical_fasta(path, ids, expected):
     result = {}
     target = None
-    with gzip.open(path, "rt", encoding="ascii") as stream:
+    with verified_stream(path, expected) as raw, gzip.open(raw, "rt", encoding="ascii") as stream:
         for line in stream:
             if line.startswith(">"):
                 prefix, accession, detail = line.rstrip().split("|", 2)
@@ -84,9 +126,9 @@ def canonical_fasta(path, ids):
     return {key: ("".join(seq), sv) for key, (seq, sv) in result.items()}
 
 
-def dat_entries(path, ids):
+def dat_entries(path, ids, expected):
     result = {}
-    with gzip.open(path, "rb") as stream:
+    with verified_stream(path, expected) as raw_source, gzip.open(raw_source, "rb") as stream:
         pending = b""
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             *complete, pending = (pending + block).split(b"\n//\n")
@@ -115,8 +157,9 @@ def check_source(row, source, ref, profile, fasta, example):
           f"{pid}: DAT/FASTA/registry residues")
     check(re.fullmatch(r"[A-Z]+", seq) and reference["sequence_length"] == original["length"] == len(seq),
           f"{pid}: full-length residues")
-    headers = [refline for refline in lines if refline.startswith("DR   InterPro; ")]
-    check(any(refline.split("; ")[1] == trait.split(":", 1)[1] for refline in headers)
+    provider, family_id = trait.split(":", 1)
+    headers = [refline for refline in lines if refline.startswith(f"DR   {provider}; ")]
+    check(any(refline.split("; ")[1] == family_id for refline in headers)
           and trait in original["traits"], f"{pid}: source membership for {trait}")
     stamp, version = re.search(r"^DT   ([\dA-Z-]+), sequence version (\d+)\.$",
                                source.decode("utf-8"), re.M).groups()
@@ -140,6 +183,12 @@ def check_source(row, source, ref, profile, fasta, example):
                             "coordinate_claims": 0, "qualification": "LEGACY_UNVERIFIED", "state": "unlinked"}]}
     # The caller already bound these four fields to the manifest and baseline record.
     expected = {k: row[k] for k in ("trait_id", "protein_id", "record_path", "record_sha256")}
+    if (trait, pid) == PFAM_HOLD:
+        check(trait not in example["family_classifications"] and trait in example["note"],
+              f"{trait}: expected omission from original example classifications")
+        expected.update(sequence_backed_before=False, status="held", reason=f"{trait}: membership missing from a source")
+        check(equal_json(row, expected), f"{trait}: unexplained hold or unexpected provenance")
+        return changed, pins
     expected.update(sequence_backed_before=False, status="eligible", source="SWISSPROT_PROFILE",
                     coordinate_disposition="no_asserted_coordinates", pins=pins, dat_row_sha256=digest(source),
                     registry_line=registry_line, profile_line=profile_line, legacy_receipt=receipt)
@@ -147,8 +196,9 @@ def check_source(row, source, ref, profile, fasta, example):
     return changed, pins
 
 
-def checked_rows(report, manifest, manifest_hash, trait):
-    check(manifest_hash == MANIFEST_SHA256, "unexpected frozen manifest SHA-256")
+def checked_rows(report, manifest, manifest_hash, trait, cohort="plant-carbon"):
+    specification = COHORTS[cohort]
+    check(manifest_hash == specification.sha256, "unexpected frozen manifest SHA-256")
     rows = report["rows"]
     wanted = [item for item in manifest if not trait or item["trait_id"] == trait]
     check(wanted and len({i["trait_id"] for i in manifest}) == len(manifest), "empty or duplicate manifest")
@@ -156,13 +206,15 @@ def checked_rows(report, manifest, manifest_hash, trait):
     fields = ("trait_id", "protein_id", "record_path")
     check([tuple(r[k] for k in fields) for r in rows] == [tuple(r[k] for k in fields) for r in selection],
           "dry-run and manifest rows differ")
-    check(all(row["status"] == "eligible" for row in rows),
-          "certification requires eligible rows; held rows require separate source review")
+    dispositions = ["held" if (r["trait_id"], r["protein_id"]) in specification.holds else "eligible" for r in rows]
+    check([r["status"] for r in rows] == dispositions, "unexpected cohort disposition")
     n = len(selection)
-    header = {"mode": "cohort", "release": RELEASE, "cohort_sha256": MANIFEST_SHA256,
+    held = dispositions.count("held")
+    header = {"mode": "cohort", "release": RELEASE, "cohort_sha256": specification.sha256,
               "registry_sha256": HASHES["registry"], "dat_gz_sha256": HASHES["dat"],
-              "profile_matrix_sha256": HASHES["profiles"], "summary": {"eligible": n, "held": 0, "already_linked": 0,
-                  "selected_pairs": n, "selected_traits": n, "newly_sequence_backed_traits_if_linked": n}}
+              "profile_matrix_sha256": HASHES["profiles"], "summary": {"eligible": n - held, "held": held,
+                  "already_linked": 0, "selected_pairs": n, "selected_traits": n,
+                  "newly_sequence_backed_traits_if_linked": n - held}}
     check(equal_json({k: v for k, v in report.items() if k != "rows"}, header),
           "unexpected run identity, summary, or input hashes")
     return [row for row in rows if not trait or row["trait_id"] == trait]
@@ -173,25 +225,41 @@ def audit(args):
              "registry": ROOT / "data/grounding/protein_registry.jsonl"}
     receipt_bytes = args.receipt.read_bytes()
     report = json.loads(receipt_bytes)
-    manifest_bytes = MANIFEST.read_bytes()
+    base_commit = COHORTS[args.cohort].base
+    manifest_bytes = COHORTS[args.cohort].manifest.read_bytes()
     manifest = list(csv.DictReader(manifest_bytes.decode("utf-8").splitlines(), delimiter="\t"))
-    rows = checked_rows(report, manifest, digest(manifest_bytes), args.trait)
-    for name, path in files.items():
-        check(input_hash(path) == HASHES[name], f"{name}: input hash differs")
+    rows = checked_rows(report, manifest, digest(manifest_bytes), args.trait, args.cohort)
     ids = {r["protein_id"] for r in rows}
-    registry = indexed_lines(files["registry"], "protein_id", ids)
-    profiles = indexed_lines(files["profiles"], "accession", ids)
-    fasta = canonical_fasta(files["fasta"], ids)
-    entries = dat_entries(files["dat"], ids)
-    check(set(fasta) == set(entries) == set(registry) == set(profiles) == ids, "missing source records")
+    originals = {}
+    registry_ids = ids.copy()
+    evidence = {}
+    for row in rows:
+        path = row["record_path"]
+        base = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{base_commit}:{path}"])
+        check(digest(base) == row["record_sha256"], f"{row['trait_id']}: pre-link snapshot")
+        old = yaml.safe_load(base)
+        originals[path] = (base, old)
+        if args.include_historical_examples:
+            registry_ids.update(e["protein_id"] for e in old["canonical_examples"])
+    registry = indexed_lines(files["registry"], "protein_id", registry_ids, HASHES["registry"])
+    profiles = indexed_lines(files["profiles"], "accession", ids, HASHES["profiles"])
+    fasta = canonical_fasta(files["fasta"], ids, HASHES["fasta"])
+    entries = dat_entries(files["dat"], ids, HASHES["dat"])
+    check(set(fasta) == set(entries) == set(profiles) == ids and ids <= registry.keys(), "missing source records")
     total_examples = 0
     statuses = Counter()
     for row in rows:
         trait, pid, path = row["trait_id"], row["protein_id"], row["record_path"]
-        base = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{BASE}:{path}"])
+        held = row["status"] == "held"
+        base, old = originals[path]
         current = (ROOT / path).read_bytes()
-        check(digest(base) == row["record_sha256"], f"{trait}: pre-link snapshot")
-        old = yaml.safe_load(base)
+        if args.include_historical_examples:
+            examples = old["canonical_examples"]
+            accessions = [e["protein_id"] for e in examples]
+            normalized = json.dumps(examples, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            evidence[trait] = {"protein_ids": accessions, "registry_matches": sorted(registry.keys() & set(accessions)),
+                               "original_examples_sha256": digest(normalized), "record_path": path,
+                               "original_record_sha256": digest(base), "installed_record_sha256": digest(current)}
         total_examples += len(old["canonical_examples"])
         statuses[row["status"]] += 1
         old_example, = [e for e in old["canonical_examples"] if e["protein_id"] == pid]
@@ -200,7 +268,7 @@ def audit(args):
             check(example.get("qualification_status", "LEGACY_UNVERIFIED") == "LEGACY_UNVERIFIED"
                   and not (set(pins) | {"sequence"}) & example.keys(),
                   f"{trait}: a sibling already has a sequence claim or snapshot")
-        check(old["identifier"] == trait and trait in old_example["family_classifications"]
+        check(old["identifier"] == trait and (trait in old_example["family_classifications"]) == (not held)
               and old_example["source"] == "SWISSPROT_PROFILE" and old_example["reviewed"] is True
               and old_example["taxon_id"] == "NCBITaxon:3702" and old_example["sequence_length"] == len(fasta[pid][0])
               and old_example.get("qualification_status", "LEGACY_UNVERIFIED") == "LEGACY_UNVERIFIED"
@@ -208,15 +276,22 @@ def audit(args):
               f"{trait}: original legacy association")
         check(changed <= date.fromisoformat(old_example["fetched_at"]) <= date(2026, 9, 2),
               f"{trait}: historical sequence continuity")
+        if held:
+            check(current == base, f"{trait}: held record bytes changed")
+            continue
         new = yaml.safe_load(current)
         new_example, = [e for e in new["canonical_examples"] if e["protein_id"] == pid]
         check({k: new_example.pop(k) for k in pins} == pins and new == old, f"{trait}: semantic delta")
         inserted = "".join(f"    {k}: {json.dumps(v)}\n" for k, v in pins.items()).encode()
         check(current.count(inserted) == 1 and current.replace(inserted, b"", 1) == base,
               f"{trait}: affected bytes beyond the three identity fields")
-    return {"traits": len(rows), "proteins_with_verified_links": len(ids), "all_original_examples": total_examples,
-            "dispositions": dict(statuses), "cohort_sha256": digest(manifest_bytes), "source_sha256": HASHES,
-            "dry_run_sha256": digest(receipt_bytes), "baseline": BASE}
+    linked = {r["protein_id"] for r in rows if r["status"] == "eligible"}
+    result = {"traits": len(rows), "proteins_with_verified_links": len(linked), "all_original_examples": total_examples,
+              "dispositions": dict(statuses), "cohort_sha256": digest(manifest_bytes), "source_sha256": HASHES,
+              "dry_run_sha256": digest(receipt_bytes), "baseline": base_commit}
+    if args.include_historical_examples:
+        result["historical_examples"] = evidence
+    return result
 
 
 if __name__ == "__main__":
@@ -224,4 +299,10 @@ if __name__ == "__main__":
     for name in ("profiles", "dat", "fasta", "receipt"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--trait", help="verify one selected trait")
+    parser.add_argument("--include-historical-examples", action="store_true",
+                        help="also report the original example list, all registry matches and installation hashes")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--cohort-name", dest="cohort", choices=COHORTS, default="plant-carbon")
+    selection.add_argument("--pfam", action="store_const", dest="cohort", const="plant-carbon-pfam",
+                           help="verify the original plant-carbon Pfam cohort and its historical hold")
     print(json.dumps(audit(parser.parse_args()), indent=2, sort_keys=True))

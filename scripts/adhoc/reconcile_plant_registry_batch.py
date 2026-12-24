@@ -25,6 +25,10 @@ COHORTS = {
                      "cf796323623586e06a49699d0f27f3ca6c6ddb54a91532e65a064e8b5f8163de"),
     "plant-carbon": ("plant-carbon-registry-cohort.tsv",
                      "8cf8239c8e0de362776ba9c92fbb312b727335b5d12b483821c5aa2a05221e47"),
+    "plant-carbon-pfam": ("plant-carbon-pfam-registry-cohort.tsv",
+                          "988630a07b17237dfd90de0edaa954d8ecb855c723848aebb2a151fbbc66fc35"),
+    "oleosin-pfam": ("oleosin-pfam-registry-cohort.tsv",
+                     "1fc435b50f3fd6c4cfb93fc3a3f02948837b97034dde4b19054d0542b29a70a7"),
 }
 PINS = ("uniprot_release", "sequence_version", "sequence_sha256")
 

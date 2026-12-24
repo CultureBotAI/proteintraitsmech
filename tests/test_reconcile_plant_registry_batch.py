@@ -52,6 +52,37 @@ def test_held_example_explains_reason(carrier, change, reason):
     assert "pins" not in row
 
 
+@pytest.mark.parametrize(("key", "bad"), [
+    ("sequence_version", True), ("sequence_version", 1.0),
+    ("reviewed", 1), ("sequence_length", 1.0),
+])
+def test_numeric_alias_is_neither_linked_nor_backed(carrier, key, bad):
+    trait, protein, path, record, src = carrier
+    example = record["canonical_examples"][0]
+    example["sequence_version"] = src.reference["sequence_version"] = 1
+    example[key] = float(example[key]) if key == "sequence_length" else bad
+    assert example[key] == src.reference[key]  # Ordinary Python equality misses this type error.
+    row = batch.assess(trait, protein, str(path), record, "sha", src, {protein: src.reference})
+    assert row["status"] == "held" and not row["sequence_backed_before"]
+    assert "pins" not in row
+
+
+@pytest.mark.parametrize("location", ["example", "profile", "entry"])
+@pytest.mark.parametrize("malformation", ["substring", "mapping", "mixed"])
+def test_membership_requires_a_list_of_exact_identifiers(carrier, location, malformation):
+    trait, protein, path, record, src = carrier
+    bad = {"substring": trait + "0", "mapping": {trait: True}, "mixed": [trait, False]}[malformation]
+    if location == "example":
+        record["canonical_examples"][0]["family_classifications"] = bad
+    elif location == "profile":
+        src.profile["traits"] = bad
+    else:
+        src.entry.family_curies = bad
+    row = batch.assess(trait, protein, str(path), record, "sha", src, {protein: src.reference})
+    assert row["status"] == "held" and "membership missing" in row["reason"]
+    assert "pins" not in row
+
+
 @pytest.mark.parametrize(("sibling_mode", "new_traits"), [
     ("accession_only", 1), ("inline", 0), ("pinned", 0), ("mismatched_pin", 1),
 ])
@@ -147,7 +178,7 @@ def test_only_pinned_cohort_members_can_be_selected(tmp_path, monkeypatch):
         batch.select_rows(None, False, None)
 
 
-@pytest.mark.parametrize("cohort", [batch.DEFAULT_COHORT, "plant-carbon"])
+@pytest.mark.parametrize("cohort", batch.COHORTS)
 def test_cli_reports_selected_manifest(cohort, monkeypatch, capsys):
     import json
 
