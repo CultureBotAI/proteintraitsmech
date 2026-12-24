@@ -89,11 +89,21 @@ def test_reused_identity(monkeypatch, field, error):
         ledger.tables("HEAD", False)
 
 
+@pytest.mark.parametrize("broken", [{}, {"protein_id": "UniProtKB:OTHER"}, {"protein_id": 1}])
+def test_bad_canonical_accession_cannot_supply_coverage(broken):
+    models, rows, _ = ledger.tables("HEAD", True)
+    model, raw = next(ledger.read_traits("HEAD", models))
+    record = yaml.safe_load(raw)
+    record["canonical_examples"] = [{"protein_id": rows[0]["protein_id"]}, broken]
+    with pytest.raises(ValueError, match="invalid canonical protein_id"):
+        ledger.summarize(models, rows, [(model, yaml.safe_dump(record).encode())])
+
+
 def test_changed_canonical_record_and_exact_overlap():
     models, rows, _ = ledger.tables("HEAD", True)
     model, raw = next(ledger.read_traits("HEAD", models))
     record = yaml.safe_load(raw)
-    record["canonical_examples"] = [{"protein_id": "UniProtKB:OTHER"}]
+    record["canonical_examples"] = [{"protein_id": rows[0]["protein_id"] + "-2"}]
     stats = ledger.summarize(models, rows, [(model, yaml.safe_dump(record).encode())])
     assert stats["traits_with_canonical_examples"] == stats["traits_changed_since_catalogue"] == 1
     assert stats["pairs_in_canonical_examples"] == stats["traits_without_canonical_examples"] == 0

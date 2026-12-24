@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import pfam_isa_inputs as inputs  # noqa: E402
 from adhoc.plant_panel_inputs import sha  # noqa: E402
 from adhoc.summarize_all_taxa_pfam import PAIRED_TAXA  # noqa: E402
-from validate_uniprot_grounding import SHA256_RE, TAXON_RE  # noqa: E402
+from validate_uniprot_grounding import SHA256_RE, TAXON_RE, UNIPROT_RE  # noqa: E402
 
 # The public excerpts lack the complete payload for recomputing occurrence IDs.
 # Bind the exact reviewed bytes and leave native replay to the cohort verifiers.
@@ -130,9 +130,12 @@ def summarize(models, rows, blobs):
         examples = record.get("canonical_examples", [])
         if not isinstance(examples, list) or not all(isinstance(e, dict) for e in examples):
             raise ValueError("malformed canonical example list")
-        if examples:
+        for example in examples:
+            protein = example.get("protein_id")
+            if not isinstance(protein, str) or not UNIPROT_RE.fullmatch(protein):
+                raise ValueError(f"{key}: invalid canonical protein_id")
             populated.add(key)
-            canonical.update((key, e["protein_id"]) for e in examples if e.get("protein_id"))
+            canonical.add((key, protein))
     if seen != models.keys():
         raise ValueError("missing trait data")
     pairs = {(r["trait_id"], r["protein_id"]) for r in rows}
