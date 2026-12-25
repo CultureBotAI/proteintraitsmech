@@ -102,11 +102,12 @@ git archive HEAD -- scripts/adhoc/m5_registry_1884_control.py \
   scripts/adhoc/m5_registry_batch_qa.py scripts/adhoc/m5_registry_post_install.py |
   tar -xf - -C "$qa"
 test "$(git -C "$qa" rev-parse HEAD)" = "$base"
-git -C "$qa" --no-replace-objects diff --exit-code --no-ext-diff --no-textconv "$base" -- scripts src schema
-uv run python "$qa/scripts/adhoc/m5_registry_1884_control.py" --dry-run
+git -C "$qa" --no-replace-objects diff --exit-code --no-ext-diff --no-textconv "$base" \
+  -- scripts src schema pyproject.toml uv.lock
+uv --directory "$qa" run --frozen python scripts/adhoc/m5_registry_1884_control.py --dry-run
 ```
 
-The control creates `.temp/registry-1884.json` and refuses to replace it.
+The control creates `$qa/.temp/registry-1884.json` and refuses to replace it.
 Check the saved row before continuing. Repeat the dependency diff above
 before each batch or installation audit. The batch helper is itself
 pinned by the historical receipt. Its `check` stage uses the original

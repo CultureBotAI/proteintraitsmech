@@ -153,12 +153,11 @@ def compare_ledgers(row, hashes):
 def check_checkout():
     check(git("rev-parse", "HEAD").decode().strip() == PIN, "unexpected checkout")
     changed = git("diff", "--no-ext-diff", "--no-textconv", "--name-only", PIN,
-                  "--", "scripts", "src", "schema")
+                  "--", "scripts", "src", "schema", "pyproject.toml", "uv.lock")
     check(not changed, "modified audit dependencies")
 
 
-def control():
-    check_checkout()
+def _control():
     raw, record_oid = blob(RECORD)
     registry, registry_oid = blob(REGISTRY)
     check(digest(registry) == HASHES["registry"], "wrong registry digest")
@@ -220,11 +219,12 @@ def control():
 
 
 def write_receipt():
+    check_checkout()
     # Reject stale output and aliases before scanning either archive.
     check(OUTPUT.parent.resolve() == ROOT / ".temp", "unexpected receipt directory")
     OUTPUT.parent.mkdir(mode=0o700, exist_ok=True)
     check(not OUTPUT.is_symlink() and not OUTPUT.exists(), "receipt already exists")
-    receipt = control()
+    receipt = _control()
     payload = (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode()
     check(OUTPUT.parent.resolve() == ROOT / ".temp", "unexpected receipt directory")
     with OUTPUT.open("xb") as handle:

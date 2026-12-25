@@ -10,16 +10,27 @@ import m5_registry_1884_control as yeast  # noqa: E402
 import m5_registry_post_install as audit  # noqa: E402
 
 
+def test_wrong_checkout_leaves_no_directory(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    monkeypatch.setattr(yeast, "ROOT", root)
+    monkeypatch.setattr(yeast, "OUTPUT", root / ".temp/registry-1884.json")
+    monkeypatch.setattr(yeast, "git", lambda *args: b"wrong revision\n")
+    with pytest.raises(ValueError, match="unexpected checkout"):
+        yeast.write_receipt()
+    assert not (root / ".temp").exists()
+
+
 def test_yeast_receipt_preflight(tmp_path, monkeypatch):
     root = tmp_path.resolve()
     path = root / ".temp/registry-1884.json"
     monkeypatch.setattr(yeast, "ROOT", root)
     monkeypatch.setattr(yeast, "OUTPUT", path)
-    monkeypatch.setattr(yeast, "control", lambda: {"rows": [{}]})
+    monkeypatch.setattr(yeast, "check_checkout", lambda: None)
+    monkeypatch.setattr(yeast, "_control", lambda: {"rows": [{}]})
     yeast.write_receipt()
     original = path.read_bytes()
     assert original
-    monkeypatch.setattr(yeast, "control", lambda: pytest.fail("unexpected archive scan"))
+    monkeypatch.setattr(yeast, "_control", lambda: pytest.fail("unexpected archive scan"))
     with pytest.raises(ValueError, match="receipt already exists"):
         yeast.write_receipt()
     assert path.read_bytes() == original
@@ -29,14 +40,15 @@ def test_yeast_receipt_preflight(tmp_path, monkeypatch):
         yeast.write_receipt()
 
 
-def test_yeast_rejects_changed_dependencies(tmp_path, monkeypatch):
+@pytest.mark.parametrize("dependency", ["scripts/validator.py", "pyproject.toml", "uv.lock"])
+def test_yeast_rejects_changed_dependencies(tmp_path, monkeypatch, dependency):
     root = tmp_path.resolve()
     monkeypatch.setattr(yeast, "ROOT", root)
     audit.git(root, "init", "-q")
-    module = root / "scripts/validator.py"
-    module.parent.mkdir()
+    module = root / dependency
+    module.parent.mkdir(exist_ok=True)
     module.write_text("version = 1\n")
-    audit.git(root, "add", "scripts")
+    audit.git(root, "add", dependency)
     # A tree object suffices for the diff. Supply just the revision lookup.
     pin = yeast.git("write-tree").decode().strip()
     monkeypatch.setattr(yeast, "PIN", pin)
