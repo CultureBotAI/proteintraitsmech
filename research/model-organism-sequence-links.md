@@ -77,4 +77,24 @@ are atomic per record. After an interruption, repeat the dry run before
 resuming. Completed links are skipped. The final repeat application in this
 run wrote zero files.
 
+## Independent M5 checks
+
+Three read-only helpers preserve the checks run separately from the installer.
+They depend on the private M5 evidence layout, including the original preview
+and exact receipts. The batch and post-install checks record per-pair results
+in a private directory. Keep the helper files unchanged when verifying those
+receipts because the plans include the helper digests.
+
+Use a separate checkout at the pinned base and copy the three helpers into
+its `scripts/adhoc/` directory. They check that checkout's HEAD before
+reading any original records. The separate installation directory contains
+the edited records. See the [registry replay instructions](registry-replay-history.md)
+for the historical commit and the module headers for the input paths and gates.
+
+| Helper | Scope |
+| --- | --- |
+| [Yeast control](../scripts/adhoc/m5_registry_1884_control.py) | Compare the original profile, registry, DAT, FASTA and historical observations for P32521. |
+| [Cohort audit](../scripts/adhoc/m5_registry_batch_qa.py) | Reconstruct the 310 decisions, check all 1,808 examples and project the eligible edits in memory. |
+| [Installation audit](../scripts/adhoc/m5_registry_post_install.py) | Compare the 257 edited files and 53 holds with those projections, then check coverage, the grounding files and the validation logs. |
+
 Sequence data from the UniProt Consortium, licensed under CC BY 4.0.
