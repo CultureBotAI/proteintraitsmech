@@ -22,6 +22,14 @@ subsumption** relationships that the equivalence operator alone does not
 capture. Equivalence answers "are these the same trait?" (→ merge or
 `close_match`); containment answers "is X a special case or a part of Y?" (→
 `narrow_match`/`broad_match`, `subclass_of`, `part_of`/`has_part`, `member_of`)
+
+> **Correction (2026-12-25).** Where this document writes "narrower → broader |
+> `biolink:narrow_match`", the predicate is wrong for that direction: `A narrow_match B`
+> asserts that **B** is the narrower term (biolink-model: "Narrower terms are typically
+> shown as children", `exact_mappings: skos:narrowMatch`, `inverse: broad match`). With
+> the narrower term as subject the correct predicate is **`biolink:broad_match`**. See
+> the fuller note in `equivalence-cutoffs-structure.md` §SKOS. Cutoffs are unaffected.
+
 — a relation that is **never a merge**.
 
 The FUNCTION operators and their ontology anchors (from `skill.md` /

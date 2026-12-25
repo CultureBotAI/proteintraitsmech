@@ -174,6 +174,14 @@ i.e. **core is the narrower / stricter subset**; the looser band is the broader 
 superset of core; as the Roary *exclusive* band 95–99% it is disjoint from core. State which.)
 So the subsumption direction is: a **stricter-cutoff trait `narrow_match`/`subclass_of` a
 looser-cutoff trait of the same taxon**; the looser one is `broad_match` of the stricter.
+
+> **Correction (2026-12-25).** Where this document writes "narrower → broader |
+> `biolink:narrow_match`", the predicate is wrong for that direction: `A narrow_match B`
+> asserts that **B** is the narrower term (biolink-model: "Narrower terms are typically
+> shown as children", `exact_mappings: skos:narrowMatch`, `inverse: broad match`). With
+> the narrower term as subject the correct predicate is **`biolink:broad_match`**. See
+> the fuller note in `equivalence-cutoffs-structure.md` §SKOS. Cutoffs are unaffected.
+
 Same trait at two different thresholds is therefore a **broader/narrower (containment)
 relationship, never equivalence.**
 

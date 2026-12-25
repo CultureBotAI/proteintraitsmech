@@ -316,6 +316,19 @@ https://biolink.github.io/biolink-model/predicate/ .
 Biolink match predicates are subproperties of `biolink:related_to` and mirror
 SKOS mapping granularity (`close_match`↔skos:closeMatch, `narrow_match`↔
 skos:narrowMatch, `broad_match`↔skos:broadMatch, `exact_match`↔skos:exactMatch).
+
+> **Correction (2026-12-25).** Where this document and its siblings write
+> "narrower → broader | `biolink:narrow_match`", the PREDICATE is wrong for that
+> direction, though the arrow is not. `A biolink:narrow_match B` asserts that **B** is
+> the narrower term — biolink-model describes `narrow match` as "terms … that have a
+> narrower, more specific meaning. Narrower terms are typically shown as children", maps
+> it exactly to `skos:narrowMatch` (a subproperty of `skos:narrower`, whose values are
+> the narrower concepts), and gives it `inverse: broad match`. With the narrower term as
+> subject the correct predicate is therefore **`biolink:broad_match`**, which is what
+> `build_member_overlap.py` and `build_secondary_structure_equivalence.py` now emit, and
+> `build_docs_index.load_equivalence` inverts it when presenting the reverse direction.
+> Read every "narrower → broader | `narrow_match`" row below as
+> "narrower → broader | `broad_match`"; the operators, cutoffs and tiers are unaffected.
 - **Same trait, cross-source, per the axis operator** → `biolink:close_match`
   (review-then-merge; not auto).
 - **One subsumes the other (is-a within a classification)** → `biolink:subclass_of`

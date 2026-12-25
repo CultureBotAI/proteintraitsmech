@@ -16,7 +16,7 @@ linked, sharing ≥1 member) we compute:
     containment  C = |A∩B| / min(|A|,|B|)
 
 scoring each pair (J≥--merge-j → MERGE candidate; --close-j≤J → close_match;
-C≥--contain-c → narrow_match / containment).
+C≥--contain-c → broad_match / containment, subject = the contained set).
 
 IMPORTANT — localized-feature caveat. Most member-queryable sources here
 (Pfam/InterPro/PROSITE/CATH) describe LOCALIZED features (a domain/site/motif
@@ -246,13 +246,17 @@ def main() -> int:
             pred, metric = "biolink:close_match", f"j{J:.2f}"
             tier = "close_match — needs Tier-2 region check" if localized else "close_match"
         elif C >= args.contain_c:
-            pred, metric = "biolink:narrow_match", f"c{C:.2f}"
-            tier = "narrow_match (containment) — needs Tier-2 region check" if localized else "narrow_match"
+            pred, metric = "biolink:broad_match", f"c{C:.2f}"
+            tier = "broad_match (containment) — needs Tier-2 region check" if localized else "broad_match"
         else:
             continue
-        # narrow_match points the smaller (more specific) set at the larger.
+        # Containment points the smaller (more specific) set at the larger, and says so
+        # with `broad_match` -- the OBJECT of broad_match is the broader term
+        # (biolink-model: "Broader terms are typically shown as parents",
+        # exact_mappings: skos:broadMatch). The previous `narrow_match` with the same
+        # subject ordering asserted the containing set was the narrower one.
         subj, obj = (a, b)
-        if pred == "biolink:narrow_match" and len(A) > len(B):
+        if pred == "biolink:broad_match" and len(A) > len(B):
             subj, obj = b, a
         scored.append({
             "subject": subj, "object": obj, "predicate": pred,

@@ -154,6 +154,18 @@ VALIDATED_WRITERS = {
                                        "historical hard debt and writes repaired records "
                                        "through write_validated_record in one rollback-capable "
                                        "durable-registry transaction",
+    # Not BYPASS, and the audit said so: BYPASS is for a RAW in-place write, and this
+    # script has none -- every record goes through write_validated_record with an
+    # expected_bytes preimage, so a schema error leaves the record byte-identical. It is a
+    # repair rather than a promoter, but the contract this list enforces (validated atomic
+    # replacement, no seed/merge) is exactly the one it needs: merge_on_reseed rule 1
+    # restores every key the fresh record omits, so a --force re-seed would put the stale
+    # parent_traits block back on every run.
+    "repair_prints_sibling_parents": "removes the PRINTS parent_traits that "
+                                     "seed_interpro_members.prints_parents() disowned as "
+                                     "sibling relations misread as a tree; writes each "
+                                     "record through write_validated_record against a "
+                                     "read-immediately-before preimage",
 }
 
 

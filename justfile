@@ -454,6 +454,14 @@ select-duf-review-batch batch_id *args:
 sources-check:
     uv run python scripts/check_sources.py
 
+# Integrity audit of the corpus's own parent_traits graph: fails on a parent cycle and on
+# a parent in a corpus-minted prefix that resolves to no record; reports cross-category
+# parent edges without failing. Nothing read parent_traits before this (#1886), which is
+# how 233 cyclic PRINTS pairs outlived the seeder fix that stopped producing them.
+# Full-corpus by construction -- a cycle is not visible in a scoped slice. ~7s.
+audit-hierarchy *args:
+    uv run python scripts/audit_hierarchy.py {{args}}
+
 # Structural-integrity audit of causal graphs
 audit-graphs *args:
     uv run python scripts/audit_causal_graphs.py {{args}}
@@ -1906,6 +1914,19 @@ repair-beta-lactam-notes *args:
 # Dry-run by default.
 repair-self-referential-notes *args:
     uv run python scripts/repair_self_referential_notes.py {{args}}
+
+# Strip the PRINTS parent_traits that seed_interpro_members.prints_parents() disowned.
+# A --force re-seed cannot do this: merge_on_reseed rule 1 restores any key the fresh
+# record omits, so the stale block would come back every run. Dry-run unless --apply.
+repair-prints-sibling-parents *args:
+    uv run python scripts/repair_prints_sibling_parents.py {{args}}
+
+# Re-derive ComplexPortal parent_traits by GO aspect + GO:0032991 ancestry, replacing the
+# substring-on-the-label rule that gave 67 complexes a process/function parent and sent
+# 338 to the generic root. Candidates are {existing parent} | xrefs -- xrefs alone is
+# truncated at 8 and would discard 68 correct specific parents. Dry-run unless --apply.
+repair-complexportal-complex-parents *args:
+    uv run python scripts/repair_complexportal_complex_parents.py {{args}}
 
 # Which already-curated records would no config accept today (#267)
 # LOCAL ONLY -- reads data/raw/aro/aro.obo, which is gitignored; run `just fetch-aro`

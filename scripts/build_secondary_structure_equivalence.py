@@ -12,7 +12,15 @@ Operators (Biolink-typed, conservative):
     → biolink:close_match
   * one topology is a proper specialization of another (equal after stripping a
     parenthetical qualifier, e.g. `H-loop(Ca)-H` ⊂ `H-loop-H`) → the more
-    specific → biolink:narrow_match the general
+    specific → biolink:broad_match the general.
+    The PREDICATE here is `broad_match`, not `narrow_match`, and the subject is still the
+    specific term: in biolink-model (and SKOS, which it maps to exactly) the OBJECT of
+    `narrow_match` is the narrower term -- "Narrower terms are typically shown as
+    children", `exact_mappings: skos:narrowMatch`, `inverse: broad match`. Emitting
+    `specific narrow_match general` therefore said the general term was the narrower one.
+    `specific broad_match general` says what was meant, keeps the subject on the specific
+    end, and lets `build_docs_index.load_equivalence` mirror it as
+    `general narrow_match specific`.
 Parent/child pairs already linked via `parent_traits` are skipped (no redundant
 edges). Same-source pairs are withheld by default (the current 2° taxonomy is a
 single curated source, so cross-source edges appear only once DSSP/STRIDE/PDBsum
@@ -100,10 +108,12 @@ def main() -> int:
             for tb in b["topos"]:
                 if ta == tb:
                     continue
+                # `broad_match`: the subject is the SPECIFIC term and the object the
+                # general one, which is what `broad_match` asserts. See the docstring.
                 if QUAL.sub("", ta) == tb:      # a is more specific
-                    edges.append((a["id"], "biolink:narrow_match", b["id"], "ss-topology-specialization"))
+                    edges.append((a["id"], "biolink:broad_match", b["id"], "ss-topology-specialization"))
                 elif QUAL.sub("", tb) == ta:    # b is more specific
-                    edges.append((b["id"], "biolink:narrow_match", a["id"], "ss-topology-specialization"))
+                    edges.append((b["id"], "biolink:broad_match", a["id"], "ss-topology-specialization"))
 
     seen, uniq = set(), []
     for s, p, o, rs in sorted(edges):

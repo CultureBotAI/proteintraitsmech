@@ -348,6 +348,30 @@ def load_go_chebi() -> None:
         GO_CHEBI[gid] = chebis.split(";")
 
 
+# Overlay predicates whose meaning depends on which end you read from, with the predicate
+# that states the SAME fact from the other end. Everything else in the overlays
+# (`close_match`, declared `symmetric: true` in biolink-model; `overlaps`; `related_to`)
+# means the same thing both ways and is mirrored unchanged.
+#
+# Why this table has to exist: the loader presents every overlay row from both ends, and
+# `A biolink:narrow_match B` asserts that B is the NARROWER term -- biolink-model's own
+# description is "terms ... that have a narrower, more specific meaning. Narrower terms are
+# typically shown as children", with `exact_mappings: skos:narrowMatch` and
+# `inverse: broad match`. Mirroring it verbatim therefore published "B is narrower than A"
+# AND "A is narrower than B" for the same pair, and browse.js renders the stored predicate
+# as-is, so one of the two record pages was always wrong.
+_INVERSE_PREDICATE = {
+    "biolink:narrow_match": "biolink:broad_match",
+    "biolink:broad_match": "biolink:narrow_match",
+    "biolink:subclass_of": "biolink:superclass_of",
+    "biolink:superclass_of": "biolink:subclass_of",
+    "biolink:part_of": "biolink:has_part",
+    "biolink:has_part": "biolink:part_of",
+    "biolink:member_of": "biolink:has_member",
+    "biolink:has_member": "biolink:member_of",
+}
+
+
 def load_equivalence() -> None:
     eq_dir = REPO_ROOT / "data" / "equivalence"
     if not eq_dir.is_dir():
@@ -362,12 +386,13 @@ def load_equivalence() -> None:
             if len(c) < 4 or not c[1].startswith("biolink:"):
                 continue  # skip non-edge tsvs (e.g. structural_reps manifest)
             subj, pred, obj, src = c[0], c[1], c[2], c[3]
-            for a, b in ((subj, obj), (obj, subj)):
-                key = (a, b, pred)
+            mirrored = _INVERSE_PREDICATE.get(pred, pred)
+            for a, b, p in ((subj, obj, pred), (obj, subj, mirrored)):
+                key = (a, b, p)
                 if key in seen:
                     continue
                 seen.add(key)
-                EQUIV.setdefault(a, []).append([b, pred, src])
+                EQUIV.setdefault(a, []).append([b, p, src])
                 n_edges += 1
     if EQUIV:
         print(f"equivalence overlays: {len(EQUIV):,} records, "

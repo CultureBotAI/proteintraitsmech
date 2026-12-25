@@ -289,6 +289,10 @@ _SYNONYM_RE = re.compile(
 _XREF_RE = re.compile(r"^([A-Za-z][A-Za-z0-9._-]*):\s*(.*?)\s*$")
 _CURIE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9._-]+$")
 
+# The id prefixes this module seeds, read from SOURCES so the two cannot drift. Used by
+# `normalise_source` to tell a term reference from a curator credit in the same namespace.
+_SEEDED_ID_PREFIXES = {source.id_prefix for source in SOURCES.values()}
+
 
 def parse_def(raw: str) -> tuple[str, list[str]]:
     m = _DEF_RE.match(raw or "")
@@ -322,6 +326,16 @@ def normalise_source(token: str) -> str | None:
         return f"DOI:{_unescape_obo(local)}"
     # Drop free-text / URL / internal-note sources.
     if low in {"url", "http", "https", "omo"}:
+        return None
+    # A token in a SEEDED ontology's own namespace whose local part is not a term id is a
+    # curator credit, not a cross-reference. GO writes contributor initials into the same
+    # `def:` source brackets as real references -- `GO:bc`, `GO:hjd`, `GO:dos` -- and they
+    # are CURIE-shaped, so the pattern check below passes them through and they reach
+    # `xrefs` looking like GO terms (the browser renders them as term links). Every
+    # ontology configured in SOURCES uses all-numeric local ids, so the test is exact
+    # rather than a guess, and it is derived from that configuration rather than a
+    # hand-list that would drift from it.
+    if f"{prefix}:" in _SEEDED_ID_PREFIXES and not local.isdigit():
         return None
     curie = f"{prefix}:{local}"
     return curie if _CURIE_RE.match(curie) else None

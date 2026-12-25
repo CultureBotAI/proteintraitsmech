@@ -139,8 +139,23 @@ _ITEM = re.compile(r"^(\s*)- (.+?)\s*$")
 _TOP_KEY = re.compile(r"^[A-Za-z_]")
 
 
+# A `GO:` local that is not a term id. GO terms are seven digits; `GO:bc`, `GO:hjd`,
+# `GO:dos` are CURATOR INITIALS, which GO puts in the same `def:` source brackets as real
+# cross-references and `seed_obo.normalise_source` passed through because they are
+# CURIE-SHAPED. They are not non-CURIEs, so `CURIE.match` above cannot see them -- and
+# unlike `GOC:aruk`, which at least declares a different namespace, these render in the
+# browser as links to a GO term that does not exist. 19 records on disk; dropped, because
+# a curator's initials are not a cross-reference and there is nowhere to move them to.
+#
+# Restricted to `GO:` ON PURPOSE. That is the prefix this defect was measured on; widening
+# the rule to every numeric-id ontology without measuring first is how the other detectors
+# in this repo acquired their false positives.
+_GO_NON_TERM = re.compile(r"^GO:(?!\d{7}$)")
+
+
 def offenders(lines: list[str]) -> list[int]:
-    """Indices of `xrefs:` list items whose value is not a CURIE."""
+    """Indices of `xrefs:` items that are not cross-references: not a CURIE at all, or a
+    `GO:` value that is not a GO term id."""
     out, inx = [], False
     for i, ln in enumerate(lines):
         if ln.startswith("xrefs:"):
@@ -153,7 +168,8 @@ def offenders(lines: list[str]) -> list[int]:
             if ln.strip() and _TOP_KEY.match(ln):
                 inx = False
             continue
-        if not CURIE.match(m.group(2).strip().strip("\"'")):
+        value = m.group(2).strip().strip("\"'")
+        if not CURIE.match(value) or _GO_NON_TERM.match(value):
             out.append(i)
     return out
 
