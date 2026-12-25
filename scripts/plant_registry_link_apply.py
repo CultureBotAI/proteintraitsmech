@@ -1,4 +1,4 @@
-"""Install verified Arabidopsis carrier sequence identities (#1569 and #1623).
+"""Install verified legacy carrier sequence identities (#1569, #1623 and #1884).
 
 The profile batch adds three identity fields. The separately dated API route
 also cites its immutable observation receipt. Each write checks its original bytes.
