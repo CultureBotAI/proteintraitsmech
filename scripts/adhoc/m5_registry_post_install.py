@@ -180,9 +180,10 @@ def patch(root, rows):
     # No --exclude-standard: include ignored files and allow only the transient validation lock.
     others = git(work, "ls-files", "--others", "-z", "--", "data/traits", "data/grounding")
     extra = sorted(p.decode() for p in others.split(b"\0") if p)
-    check(set(extra) <= {"data/grounding/.grounding-registries.lock"}, f"extra data files: {extra}")
+    unexpected = [p for p in extra if p != "data/grounding/.grounding-registries.lock"]
+    check(not unexpected, f"extra data files: {unexpected}")
     return {"files": len(stats), "additions": 3 * len(stats), "deletions": 0,
-            "sha256": digest(diff), "untracked_including_ignored": extra}
+            "sha256": digest(diff), "unexpected_untracked_including_ignored": unexpected}
 
 
 def strict_indices(record, path, refs):

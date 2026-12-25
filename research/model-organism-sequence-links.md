@@ -85,10 +85,33 @@ and exact receipts. The batch and post-install checks record per-pair results
 in a private directory. Keep the helper files unchanged when verifying those
 receipts because the plans include the helper digests.
 
-Use a separate checkout at the pinned base and copy the three helpers into
-its `scripts/adhoc/` directory. They check that checkout's HEAD before
-reading any original records. The separate installation directory contains
-the edited records. See the [registry replay instructions](registry-replay-history.md)
+Run the helpers in a separate checkout at the exact base. A later checkout
+can have different validation rules. Keep the installed files in the
+integration directory. From the reviewed revision, use a fresh path under
+the private `OUT` directory and the original M5 input layout.
+
+```bash
+set -euo pipefail
+umask 077
+base=43bcadc0d42e1f1b1f6c8e33c3294fe9cd528072
+qa="$OUT/independent"
+git worktree add --detach --no-checkout "$qa" "$base"
+git -C "$qa" sparse-checkout set --cone scripts src schema
+git -C "$qa" checkout --quiet
+git archive HEAD -- scripts/adhoc/m5_registry_1884_control.py \
+  scripts/adhoc/m5_registry_batch_qa.py scripts/adhoc/m5_registry_post_install.py |
+  tar -xf - -C "$qa"
+test "$(git -C "$qa" rev-parse HEAD)" = "$base"
+git -C "$qa" --no-replace-objects diff --exit-code --no-ext-diff --no-textconv "$base" -- scripts src schema
+uv run python "$qa/scripts/adhoc/m5_registry_1884_control.py" --dry-run
+```
+
+The control creates `.temp/registry-1884.json` and refuses to replace it.
+Check the saved row before continuing. Repeat the dependency diff above
+before each batch or installation audit. The batch helper is itself
+pinned by the historical receipt. Its `check` stage uses the original
+paths and plans. Use fresh output directories for new runs.
+See the [registry replay instructions](registry-replay-history.md)
 for the historical commit and the module headers for the input paths and gates.
 
 | Helper | Scope |

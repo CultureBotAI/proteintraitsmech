@@ -150,8 +150,15 @@ def compare_ledgers(row, hashes):
     return results
 
 
-def control():
+def check_checkout():
     check(git("rev-parse", "HEAD").decode().strip() == PIN, "unexpected checkout")
+    changed = git("diff", "--no-ext-diff", "--no-textconv", "--name-only", PIN,
+                  "--", "scripts", "src", "schema")
+    check(not changed, "modified audit dependencies")
+
+
+def control():
+    check_checkout()
     raw, record_oid = blob(RECORD)
     registry, registry_oid = blob(REGISTRY)
     check(digest(registry) == HASHES["registry"], "wrong registry digest")
@@ -212,15 +219,24 @@ def control():
                        "links_applied": 0, "gaps_closed": 0, "qualifications": 0}}
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dry-run", required=True, action="store_true")
-    parser.parse_args()
+def write_receipt():
+    # Reject stale output and aliases before scanning either archive.
+    check(OUTPUT.parent.resolve() == ROOT / ".temp", "unexpected receipt directory")
+    OUTPUT.parent.mkdir(mode=0o700, exist_ok=True)
+    check(not OUTPUT.is_symlink() and not OUTPUT.exists(), "receipt already exists")
     receipt = control()
     payload = (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode()
+    check(OUTPUT.parent.resolve() == ROOT / ".temp", "unexpected receipt directory")
     with OUTPUT.open("xb") as handle:
         handle.write(payload)
     saved = OUTPUT.read_bytes()
     check(saved == payload and equal_json(json.loads(saved), receipt) and len(receipt["rows"]) == 1,
           "receipt readback mismatch")
     print(OUTPUT.relative_to(ROOT), digest(saved), "verified one dry-run row")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", required=True, action="store_true")
+    parser.parse_args()
+    write_receipt()

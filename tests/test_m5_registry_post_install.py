@@ -6,7 +6,46 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/adhoc"))
+import m5_registry_1884_control as yeast  # noqa: E402
 import m5_registry_post_install as audit  # noqa: E402
+
+
+def test_yeast_receipt_preflight(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    path = root / ".temp/registry-1884.json"
+    monkeypatch.setattr(yeast, "ROOT", root)
+    monkeypatch.setattr(yeast, "OUTPUT", path)
+    monkeypatch.setattr(yeast, "control", lambda: {"rows": [{}]})
+    yeast.write_receipt()
+    original = path.read_bytes()
+    assert original
+    monkeypatch.setattr(yeast, "control", lambda: pytest.fail("unexpected archive scan"))
+    with pytest.raises(ValueError, match="receipt already exists"):
+        yeast.write_receipt()
+    assert path.read_bytes() == original
+    saved = path.parent.rename(root / "saved")
+    path.parent.symlink_to(saved, target_is_directory=True)
+    with pytest.raises(ValueError, match="unexpected receipt directory"):
+        yeast.write_receipt()
+
+
+def test_yeast_rejects_changed_dependencies(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    monkeypatch.setattr(yeast, "ROOT", root)
+    audit.git(root, "init", "-q")
+    module = root / "scripts/validator.py"
+    module.parent.mkdir()
+    module.write_text("version = 1\n")
+    audit.git(root, "add", "scripts")
+    # A tree object suffices for the diff. Supply just the revision lookup.
+    pin = yeast.git("write-tree").decode().strip()
+    monkeypatch.setattr(yeast, "PIN", pin)
+    git = yeast.git
+    monkeypatch.setattr(yeast, "git", lambda *args: pin.encode() if args == ("rev-parse", "HEAD") else git(*args))
+    yeast.check_checkout()
+    module.write_text("version = 2\n")
+    with pytest.raises(ValueError, match="modified audit dependencies"):
+        yeast.check_checkout()
 
 
 def test_patch_ignores_display_preferences_but_rejects_changed_bytes(tmp_path, monkeypatch):
@@ -34,6 +73,19 @@ def test_patch_ignores_display_preferences_but_rejects_changed_bytes(tmp_path, m
     rows = [{"path": path, "projected_sha256": audit.digest((work / path).read_bytes())} for path in paths]
     expected = audit.patch(tmp_path, rows)
     assert expected["additions"] == 6
+
+    lock = work / "data/grounding/.grounding-registries.lock"
+    lock.parent.mkdir()
+    lock.touch()
+    assert audit.patch(tmp_path, rows) == expected
+    lock.unlink()
+    assert audit.patch(tmp_path, rows) == expected
+    (work / ".gitignore").write_text("*.extra\n")
+    stray = lock.with_suffix(".extra")
+    stray.touch()
+    with pytest.raises(ValueError, match="extra data files"):
+        audit.patch(tmp_path, rows)
+    stray.unlink()
 
     (work / "reverse").write_text("data/traits/b.yaml\n")
     for key, value in (("diff.context", "0"), ("diff.noPrefix", "true"),
