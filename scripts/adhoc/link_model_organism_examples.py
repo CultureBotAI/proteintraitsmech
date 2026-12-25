@@ -38,8 +38,10 @@ def checked_input(root, ledger):
 
 def preflight(root, row):
     trait, protein = row["trait_id"], row["protein_id"]
-    path = root / row["path"]
-    if (path.resolve() != path or not path.is_file()
+    relative = Path(row["path"])
+    path = root / relative
+    if (relative.is_absolute() or relative.as_posix() != row["path"]
+            or path.resolve() != path or not path.is_file()
             or not path.is_relative_to(root / "data/traits/sequence")):
         raise ValueError(f"{trait}: unexpected record path")
     current = path.read_bytes()
@@ -67,6 +69,8 @@ def preflight(root, row):
 
 
 def reconcile(root, ledger, *, control=False, apply=False):
+    # Only normalize the trusted checkout boundary. Paths inside must be literal.
+    root = Path(root).resolve(strict=True)
     selected = checked_input(root, ledger)
     if control:
         selected = [r for r in selected if (r["trait_id"], r["protein_id"]) == CONTROL]

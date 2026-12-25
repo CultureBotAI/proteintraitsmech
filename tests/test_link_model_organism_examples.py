@@ -78,6 +78,34 @@ def test_refuse_drift_before_any_write(cohort, which, reason):
     assert target.read_bytes() == original
 
 
+def test_relative_or_aliased_checkout_root(cohort, monkeypatch):
+    root, ledger, *_ = cohort
+    expected = links.reconcile(root, ledger)
+    monkeypatch.chdir(root)
+    assert links.reconcile(Path("."), ledger) == expected
+    alias = root / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    assert links.reconcile(alias, ledger) == expected
+
+
+def test_registry_symlink_still_rejected(cohort):
+    root, ledger, target, _ = cohort
+    registry = root / links.REGISTRY
+    registry.symlink_to(registry.rename(root / "copy.jsonl"))
+    original = target.read_bytes()
+    with pytest.raises(ValueError, match="registry differs"):
+        links.reconcile(root, ledger, apply=True)
+    assert target.read_bytes() == original
+
+
+def test_require_canonical_relative_record_names(cohort):
+    root, ledger, target, _ = cohort
+    row = json.loads(ledger.read_bytes())["rows"][0]
+    for name in (str(target), "./" + row["path"], row["path"].replace("data/", "data//")):
+        with pytest.raises(ValueError, match="unexpected record path"):
+            links.preflight(root, {**row, "path": name})
+
+
 def test_reject_symlink_even_if_contents_match(cohort):
     root, ledger, target, held = cohort
     real = held.rename(root / "elsewhere.yaml")

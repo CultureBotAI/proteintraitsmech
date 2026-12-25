@@ -27,7 +27,11 @@ SUMMARY = "6f355a5de34e98bf91de29795ae8f3c43026f52fb8b0f285aa03c51dc7024edf"
 PATCH = "407c22afc20cebe3c43401dbd4c1bda4813ac9a9bfeaace0d01087172dcf23d8"
 LOGS = ("validation-one.log", "validation-257.log", "writers.log")
 RECEIPTS = ("apply-one", "recheck-one", "apply-all", "recheck-all", "repeat-apply")
-DIFF = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--abbrev=11")
+# Preserve the exact rendering and path order used by the dated receipt.
+DIFF = ("-c", "diff.suppressBlankEmpty=false", "diff", "--no-ext-diff", "--no-textconv",
+        "--no-color", "--no-renames", "--no-relative", "--abbrev=11", "-O/dev/null")
+PATCH_FORMAT = ("--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--inter-hunk-context=0",
+                "--diff-algorithm=myers", "--indent-heuristic")
 
 
 def git(work, *args, data=None):
@@ -168,7 +172,7 @@ def patch(root, rows):
     work = root / "work"
     paths = sorted(r["path"] for r in rows if r["projected_sha256"])
     check((root / "changed.txt").read_text().splitlines() == paths, "changed.txt differs")
-    diff = git(work, *DIFF, PIN, "--", "data/traits")
+    diff = git(work, *DIFF, *PATCH_FORMAT, PIN, "--", "data/traits")
     check(digest(diff) == PATCH and diff == (root / "identity.patch").read_bytes(), "live patch drift")
     stats = git(work, *DIFF, "--numstat", PIN, "--", "data/traits").decode().splitlines()
     check(stats == ["3\t0\t" + path for path in paths], "unexpected trait diff")
