@@ -31,6 +31,15 @@ def test_role_requires_affirmative_support(text):
     assert discovery.role(record(text)) == (None, "no_affirmative_housekeeping_role")
 
 
+@pytest.mark.parametrize("text", [
+    "SNARE required for retrograde vesicle fusion.",
+    "Mediates vesicular transport.",
+])
+def test_historical_exclusions_are_not_biological_negatives(text):
+    """Reproduce #1902 on the frozen launcher. A new selector needs its own review."""
+    assert discovery.role(record(text)) == (None, "no_affirmative_housekeeping_role")
+
+
 @pytest.mark.parametrize("answer", ["direct", "hold"])
 def test_decision_binds_the_entire_source_entry(tmp_path, monkeypatch, answer):
     raw = record("Mediates vesicle fusion.")

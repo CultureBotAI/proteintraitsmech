@@ -23,15 +23,32 @@ first 420 associations and all 33 logged skips. The capped run visited 2,805
 associations on 1,763 traits. The role and subject filters excluded 2,649
 associations. Of the remaining 156, 87 lacked a unique existing example,
 41 already had sequence coverage, qualification or bindings, and three had
-ambiguous or indirect role evidence. The 25 proposals require independent
-assessment before any write. This ordered prefix cannot estimate a yield
-for the rest of the corpus.
+ambiguous or indirect role evidence. Independent replay supported all
+25 proposed identities, including 16 trafficking, seven ribosomal and two
+translation factor pairs. No installation was authorized.
+
+### Selection limitations
+
+Independent QA found at least **24 additional pairs on 17 proteins** with
+relevant role descriptions among the 2,551 associations the wording filter
+missed. The filter expects an action at the start of a sentence and a
+recognized trafficking expression. It misses a role noun before the action
+and fails to recognize the adjective *vesicular*. An excluded description
+can still contain direct evidence.
+
+QA screened 703 pairs on 494 proteins within the visited prefix and checked
+selected counterexamples against the archived sources. The 24 are a lower
+bound. They have no approved projection. They are outside the 25 and the 131
+logged skips. The result establishes the order of this particular filter
+only. It cannot establish biological priority or predict yield elsewhere.
+Track the separate review of the missed pairs in
+[#1902](https://github.com/CultureBotAI/proteintraitsmech/issues/1902).
 
 The checks compare the original profile, archived cross-reference, primary
 accession, taxon, historical classification list, sequence version, dates
 and full sequence against the registry. A proposed identity link has to
 reproduce the original bytes when reversed. A reviewer checks trafficking
-roles against the archived FUNCTION text. The role decision is separate from
+roles that reach review against the archived FUNCTION text. The role decision is separate from
 the evidence needed to qualify an occurrence.
 
 ## PET54
