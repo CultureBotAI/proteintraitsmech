@@ -28,16 +28,17 @@ from types import SimpleNamespace
 
 import yaml
 
+import m5_registry_batch_qa as q
 import m5_registry_cohort_20261226 as cohort
 import m5_registry_discovery_20261226 as discovery
 import m5_registry_post_install as post
 from m5_registry_batch_qa import ROOT, check, digest, equal_json, pair, serialized
-from m5_registry_discovery_20261226 import q
 import plant_registry_link_apply as writer
 
 PRIVATE = ROOT.parent / ".temp"
 LAUNCHER = Path(__file__).resolve()
 TEST = "tests/test_m5_yeast_registry_install.py"
+WRITER = "plant_registry_link_apply.apply_eligible"
 CONTROL_PLAN = "ca7da7abc1877aba3e07ad37aae2745ee5e501ca7134a73ebf5a27dcaf96c8ef"
 REVIEW = "9e38f165d317be0bf03d8181d7002e86ada71040"
 PRIOR = "sequence-round-20261226"
@@ -123,8 +124,10 @@ def workspace(args, spec):
     check(not git("diff", "--cached", "--name-only", base)
           and not git("ls-files", "--others", "--", "data"), "staging or unexpected data")
     check(LAUNCHER == ROOT / "scripts/adhoc/m5_yeast_registry_install.py"
+          and Path(q.__file__).resolve() == ROOT / "scripts/adhoc/m5_registry_batch_qa.py"
+          and q is discovery.q
           and Path(writer.__file__).resolve() == ROOT / "scripts/plant_registry_link_apply.py",
-          "unexpected launcher or writer")
+          "unexpected launcher, QA module or writer")
     pinned(LAUNCHER, args.launcher_sha256)
     for module in (cohort, discovery, q, post, writer):
         path = Path(module.__file__).resolve()
@@ -211,7 +214,8 @@ def shared_links(reservations, rows, refs, preserve, fetch):
         linked = [e for e in doc.get("canonical_examples", []) if e["protein_id"] == pid
                   and set(writer.PIN_FIELDS).intersection(e)]
         for ex in linked:
-            check(equal_json(identity_pins(ex), pins), "shared protein link drift")
+            check(set(writer.PIN_FIELDS).issubset(ex) and equal_json(identity_pins(ex), pins),
+                  "shared protein link drift")
         if item.get("status") == q.VERIFIED or item.get("proposal") == "first_ten":
             check(len(linked) == 1 and equal_json(post.pins(item), pins), "lost prior link")
         if trait == preserve:
@@ -330,15 +334,19 @@ def check_phase(statuses, scope, installed):
           "unexpected linked ranks")
 
 
+def planned_row(row, rank, status):
+    return {"rank": rank, "trait_id": row["trait_id"], "protein_id": row["protein_id"],
+            "record_path": record_path(row), "record_sha256": row["record_sha256"],
+            "pins": row["added_fields"], "expected_sha256": row["projected_sha256"],
+            "status": status}
+
+
 def current(base, scope, rows, images, installed):
     statuses = [live_status(read(ROOT / record_path(r)), *image)
                 for r, image in zip(rows, images, strict=True)]
     check_phase(statuses, scope, installed)
     active = rows[:1] if scope == "one" else rows
-    live = [{"rank": i, "trait_id": r["trait_id"], "protein_id": r["protein_id"],
-             "record_path": record_path(r), "record_sha256": r["record_sha256"],
-             "pins": r["added_fields"], "expected_sha256": r["projected_sha256"],
-             "status": statuses[i-1]} for i, r in enumerate(active, 1)]
+    live = [planned_row(r, i, statuses[i-1]) for i, r in enumerate(active, 1)]
     paths = sorted(r["record_path"] for r in live if r["status"] == "already_linked")
     stats = git(*post.DIFF, "--numstat", base).decode().splitlines()
     check(stats == ["3\t0\t" + name for name in paths], "unexpected diff or path")
@@ -448,27 +456,54 @@ def validators(args, out, plan, run):
                                             "sha256": hashes, "snapshots": ground["snapshots"]}), run)
 
 
-def gate(out, args, first, test_sha):
+def verify_receipt(receipt, plan, patch, prior, observed, repeat):
+    """Check the writer's claims independently of the manifest that preserved them."""
+    expected = plan["rows"]
+    if repeat:
+        expected = [dict(r, status="already_linked") for r in expected]
+    check(receipt.get("writer") == WRITER and receipt["plan_sha256"] == digest(serialized(plan))
+          and receipt["patch_sha256"] == digest(patch)
+          and equal_json(receipt["metadata_after"], observed), "saved writer evidence drift")
+    check(equal_json(receipt["before"], dict(Counter(r["status"] for r in expected))),
+          "wrong writer phase")
+    before = receipt["metadata_before"]
+    changed = {record_path(r) for r in expected if r["status"] == "eligible"}
+    check(isinstance(before, dict) and before.keys() == observed.keys()
+          and {record_path(r) for r in expected} <= observed.keys(), "writer metadata paths")
+    for path, info in observed.items():
+        for stamp in (before[path], info):
+            check(isinstance(stamp, dict) and set(stamp) == {"inode", "mtime_ns", "size"}
+                  and all(type(value) is int for value in stamp.values()), "invalid writer metadata")
+        if path not in changed:
+            check(before[path] == info, "unexpected metadata change")
+    verify_write(expected, receipt["applied"], before, observed, prior, patch, repeat)
+    return receipt["applied"]["count"]
+
+
+def gate(out, args, rows, test_sha):
+    first = rows[0]
     files = verify_manifest(out, args.accepted_control_sha256, PROOF)
     plan, applied, readback, repeat = [json.loads(files[k + ".json"])
                                        for k in ("plan", "apply", "readback", "repeat")]
     check(plan["scope"] == "one" and plan["base"] == args.released_base
           and plan["launcher_sha256"] == args.launcher_sha256 and plan["test_sha256"] == test_sha
-          and plan["dry_run"] is True and plan["before"] == {"eligible": 1}
-          and len(plan["rows"]) == 1 and pair(plan["rows"][0]) == pair(first)
-          and plan["rows"][0]["expected_sha256"] == first["projected_sha256"]
-          and applied["plan_sha256"] == repeat["plan_sha256"] == digest(files["plan.json"])
-          and applied["applied"]["count"] == 1
-          and applied["applied"]["rows"][0]["record_sha256"] == first["projected_sha256"]
-          and repeat["applied"] == {"count": 0, "rows": []}
-          and repeat["before"] == {"already_linked": 1}
-          and repeat["metadata_before"] == repeat["metadata_after"] == applied["metadata_after"]
-          and repeat["metadata_after"][record_path(first)] == metadata([first])[record_path(first)]
-          and applied["patch_sha256"] == repeat["patch_sha256"] == digest(files["identity.patch"])
-          and readback["strict_gains"] == readback["reversals"] == 1
-          and readback["unchanged_siblings"] == first["unchanged_siblings"],
+          and plan["dry_run"] is True and equal_json(plan["before"], {"eligible": 1})
+          and equal_json(plan["projected_new_strict"], 1)
+          and equal_json(plan["rows"], [planned_row(first, 1, "eligible")])
+          and files["plan.json"] == serialized(plan)
+          and equal_json(readback, {"strict_gains": 1, "reversals": 1,
+                                     "unchanged_siblings": first["unchanged_siblings"],
+                                     "examples": first["prior"]["examples"],
+                                     "coordinate_changes": 0, "qualification_changes": 0}),
           "missing or stale control approval evidence")
     path = record_path(first)
+    # Later stages may have installed the remaining records. Compare their
+    # historical metadata across control receipts, and the control itself to disk.
+    observed = applied["metadata_after"]
+    check(set(observed) == {record_path(r) for r in rows}
+          and equal_json(observed[path], metadata([first])[path]), "control metadata drift")
+    verify_receipt(applied, plan, files["identity.patch"], b"", observed, False)
+    verify_receipt(repeat, plan, files["identity.patch"], files["identity.patch"], observed, True)
     check(git(*post.DIFF, *post.PATCH_FORMAT, args.released_base, "--", path) == files["identity.patch"]
           and digest(read(ROOT / path)) == first["projected_sha256"], "installed control drift")
     validators(args, out, plan, False)
@@ -481,7 +516,7 @@ def load_plan(args, spec, out, test_sha):
     check(decisions["accept-registry.md"] == cohort.DECISION, "prior decision drift")
     rows, holds, reviews, totals = frozen(prior / "registry/.temp/cohort", spec)
     if args.scope == "batch":
-        gate(PRIVATE / "one", args, rows[0], test_sha)
+        gate(PRIVATE / "one", args, rows, test_sha)
     source, grounding = load_sources(args, rows)
     reserved = exclusions(args.work_root, args.released_base, spec, rows, holds, source[0])
     images = [recheck(args.released_base, r, source, reviews) for r in rows]
@@ -518,7 +553,7 @@ def run_writer(args, out, spec, plan, rows, images, live, patch, repeat):
           "prior installation receipt")
     check(workspace(args, spec) == plan["test_sha256"], "changed tests")
     if args.scope == "batch":
-        gate(PRIVATE / "one", args, rows[0], plan["test_sha256"])
+        gate(PRIVATE / "one", args, rows, plan["test_sha256"])
     before = metadata(rows)
     check(current(args.released_base, args.scope, rows, images, repeat) == (live, patch),
           "phase changed before writer")
@@ -528,7 +563,7 @@ def run_writer(args, out, spec, plan, rows, images, live, patch, repeat):
     verify_write(live, applied, before, after, patch, new_patch, repeat)
     for r in rows[len(live):]:
         check(before[record_path(r)] == after[record_path(r)], "out-of-scope file changed")
-    result = {"plan_sha256": digest(serialized(plan)), "writer": "plant_registry_link_apply.apply_eligible",
+    result = {"plan_sha256": digest(serialized(plan)), "writer": WRITER,
               "before": dict(Counter(r["status"] for r in live)), "applied": applied,
               "patch_sha256": digest(new_patch), "metadata_before": before, "metadata_after": after}
     save(out, "identity.patch", new_patch, not repeat)
@@ -538,17 +573,8 @@ def run_writer(args, out, spec, plan, rows, images, live, patch, repeat):
 
 def check_receipt(out, plan, patch, rows, repeat):
     receipt = json.loads(read(out / ("repeat.json" if repeat else "apply.json")))
-    check(receipt["plan_sha256"] == digest(serialized(plan))
-          and receipt["patch_sha256"] == digest(patch) and receipt["metadata_after"] == metadata(rows),
-          "saved writer evidence drift")
-    expected = plan["rows"]
-    if repeat:
-        expected = [dict(r, status="already_linked") for r in expected]
-    check(receipt["before"] == dict(Counter(r["status"] for r in expected)), "wrong writer phase")
     prior = patch if repeat else (read(PRIVATE / "one/identity.patch") if plan["scope"] == "batch" else b"")
-    verify_write(expected, receipt["applied"], receipt["metadata_before"], receipt["metadata_after"],
-                 prior, patch, repeat)
-    return receipt["applied"]["count"]
+    return verify_receipt(receipt, plan, patch, prior, metadata(rows), repeat)
 
 
 def finish(out, plan, patch, active, totals, written, repeated, create):

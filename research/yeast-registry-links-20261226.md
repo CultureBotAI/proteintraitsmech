@@ -54,10 +54,11 @@ released tree.
   it resolves to `9e38f165d317be0bf03d8181d7002e86ada71040`.
   This original review commit is outside the ancestry of the merged
   tree. The installer compares the two preflight helpers at both commits.
-* Use `refs/pull/1905/head` to obtain the two files introduced here.
-  After setting up the clean replay worktree below, copy just the following blobs to the
-  same relative paths as unstaged files. Do not check out the installed
-  YAML files. Verify each SHA-256 before starting.
+* Fetch the full history of `refs/pull/1905/head`. For the **original**
+  installation, extract the following two blobs from its ancestor
+  `4b6db3b85c519a39f8e7a7da323297ecf643fe7e` into the clean replay
+  worktree below as unstaged files. Verify each SHA-256 before starting.
+  Leave the records at their pre-installation versions.
 
 | File | SHA-256 |
 | --- | --- |
@@ -82,3 +83,18 @@ rollout directory needs its original dispatch and preparation files.
   scope `batch`, retaining the first record. Compare each persisted file
   with its projection and remove only the new fields in memory to check
   exact recovery of the original bytes and typed contents.
+
+## Checking the saved receipts
+
+The reviewed installer also checks the declared writer, exact carrier,
+typed counters, complete readback and metadata of untouched records.
+Use a fresh control and its own approval for any new installation with
+that code. Keep the old receipts bound to the original helper hashes.
+
+To check consistency of the archived writer receipts without any writes,
+set `PTM_YEAST_RECEIPTS` to their private parent directory and supply
+the independently recorded manifest digests in `PTM_YEAST_ONE_SHA256`
+and `PTM_YEAST_BATCH_SHA256`. Run `pytest tests/test_yeast_registry_links.py`
+from the reviewed checkout. This compares the sealed timestamps, sizes
+and inodes across the recorded operations. It does not claim that a new
+checkout has the original file metadata.

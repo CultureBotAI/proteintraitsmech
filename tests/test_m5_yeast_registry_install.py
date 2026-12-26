@@ -128,6 +128,9 @@ def test_shared_carrier_is_allowed_only_with_identical_pins(sample):
     original["canonical_examples"][0]["sequence_version"] = True
     with pytest.raises(ValueError, match="shared protein"):
         verify()
+    del original["canonical_examples"][0]["sequence_version"]
+    with pytest.raises(ValueError, match="shared protein"):
+        verify()
 
 
 def test_no_early_expansion_or_stale_control(monkeypatch):
@@ -255,24 +258,62 @@ def test_membership_and_history_fail_closed(sample, monkeypatch, failure, reason
     assert value is None and problem == reason
 
 
-@pytest.mark.parametrize("drift", ["none", "launcher", "test", "repeat", "inode", "patch", "record"])
+@pytest.mark.parametrize("drift", [
+    "none", "launcher", "test", "repeat", "inode", "patch", "record",
+    "writer", "repeat_writer", "carrier", "extra_row", "bool_count", "bool_readback",
+    "coordinates", "qualification", "bool_before", "metadata", "sibling", "planned_carrier",
+])
 def test_approval_requires_unchanged_control_evidence(sample, monkeypatch, drift):
     row, before, installed, _ = sample
     path = task.record_path(row)
     args = SimpleNamespace(launcher_sha256="a" * 64, released_base="b" * 40,
                            accepted_control_sha256="c" * 64)
+    other = "data/traits/sequence/test/other.yaml"
+    rows = [row, {"record_path": other}]
     meta = {path: {"inode": 5, "size": len(installed), "mtime_ns": 234},
-            "other": {"inode": 6, "size": 32, "mtime_ns": 123}}
+            other: {"inode": 6, "size": 32, "mtime_ns": 123}}
     patch = b"synthetic delta"
     test_sha = "e" * 64
+    planned = {"rank": 1, "trait_id": row["trait_id"], "protein_id": row["protein_id"],
+               "record_path": path, "pins": row["added_fields"], "status": "eligible",
+               "record_sha256": row["record_sha256"], "expected_sha256": row["expected_sha256"]}
+    if drift == "planned_carrier":
+        planned["record_path"] = "data/traits/sequence/test/different.yaml"
     proof = {"scope": "one", "base": args.released_base, "launcher_sha256": args.launcher_sha256,
-             "test_sha256": test_sha, "dry_run": True, "rows": [row], "before": {"eligible": 1}}
+             "test_sha256": test_sha, "dry_run": True, "rows": [planned], "before": {"eligible": 1},
+             "projected_new_strict": 1}
     applied = {"plan_sha256": task.digest(task.serialized(proof)), "metadata_after": meta,
+               "metadata_before": deepcopy(meta), "writer": "plant_registry_link_apply.apply_eligible",
+               "before": {"eligible": 1},
                "patch_sha256": task.digest(patch),
-               "applied": {"count": 1, "rows": [{"record_sha256": row["expected_sha256"]}]}}
+               "applied": {"count": 1, "rows": [{"record_sha256": row["expected_sha256"],
+                            "trait_id": row["trait_id"], "protein_id": row["protein_id"]}]}}
     repeat = {**applied, "metadata_before": meta, "before": {"already_linked": 1},
               "applied": {"count": 0, "rows": []}}
-    comparison = {"strict_gains": 1, "unchanged_siblings": 1, "reversals": 1}
+    comparison = {"strict_gains": 1, "unchanged_siblings": 1, "reversals": 1, "examples": 2,
+                  "qualification_changes": 0, "coordinate_changes": 0}
+    if drift == "writer":
+        applied["writer"] = "unexpected"
+    if drift == "repeat_writer":
+        repeat["writer"] = "unexpected"
+    if drift == "carrier":
+        applied["applied"]["rows"][0]["protein_id"] = "Synthetic:wrong"
+    if drift == "extra_row":
+        applied["applied"]["rows"] *= 2
+    if drift == "bool_count":
+        applied["applied"]["count"] = True
+    if drift == "bool_readback":
+        comparison["strict_gains"] = True
+    if drift == "coordinates":
+        comparison["coordinate_changes"] = 1
+    if drift == "qualification":
+        comparison["qualification_changes"] = 1
+    if drift == "bool_before":
+        repeat["before"]["already_linked"] = True
+    if drift == "metadata":
+        applied["metadata_before"][path]["size"] = False
+    if drift == "sibling":
+        applied["metadata_before"][other]["inode"] += 1
     current = deepcopy(meta[path])
     if drift == "launcher":
         args.launcher_sha256 = "f" * 64
@@ -291,7 +332,7 @@ def test_approval_requires_unchanged_control_evidence(sample, monkeypatch, drift
     monkeypatch.setattr(task, "read", lambda _: before if drift == "record" else installed)
     monkeypatch.setattr(task, "validators", lambda *_: None)
     if drift == "none":
-        task.gate(Path("fixtures"), args, row, test_sha)
+        task.gate(Path("fixtures"), args, rows, test_sha)
     else:
         with pytest.raises(ValueError):
-            task.gate(Path("fixtures"), args, row, test_sha)
+            task.gate(Path("fixtures"), args, rows, test_sha)

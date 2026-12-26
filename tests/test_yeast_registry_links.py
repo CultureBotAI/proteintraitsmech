@@ -2,14 +2,17 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/adhoc"))
 from plant_registry_coverage import sequence_backed  # noqa: E402
+import m5_yeast_registry_install as rollout  # noqa: E402
 
 # Public trait and carrier identifiers only. The private review ledgers stay offline.
 LINKS = {
@@ -67,9 +70,36 @@ def test_public_yeast_links_resolve_on_the_reviewed_carrier():
         ref = refs[protein]
         assert example["taxon_id"] == ref["taxon_id"] == "NCBITaxon:559292"
         assert example["uniprot_release"] == ref["uniprot_release"] == "2026_03"
+        assert type(example["sequence_version"]) is int and type(ref["sequence_version"]) is int
         assert example["sequence_version"] == ref["sequence_version"]
+        # An intentional later evidence upgrade should revisit this expectation.
+        assert example.get("qualification_status", "LEGACY_UNVERIFIED") == "LEGACY_UNVERIFIED"
+        assert not {"sequence", "features", "trait_occurrences"}.intersection(example)
         digest = hashlib.sha256(ref["sequence"].encode("ascii")).hexdigest()
         assert example["sequence_sha256"] == ref["sequence_sha256"] == digest
         # Another example on the same trait must never mask a broken carrier.
         assert sequence_backed({**doc, "canonical_examples": [example]},
                                str(path.relative_to(ROOT)), refs), trait
+
+
+@pytest.mark.parametrize("scope,writes", [("one", 1), ("batch", 24)])
+def test_archived_writer_receipts(scope, writes):
+    """Compare the two independently pinned receipts without rerunning the writer."""
+    if "PTM_YEAST_RECEIPTS" not in os.environ:
+        pytest.skip("optional private replay")
+    root = Path(os.environ["PTM_YEAST_RECEIPTS"]).resolve()
+    control_sha = os.environ["PTM_YEAST_ONE_SHA256"]
+    files = rollout.verify_manifest(root / "one", control_sha, rollout.PROOF)
+    prior = b""
+    if scope == "batch":
+        prior = files["identity.patch"]
+        files = rollout.verify_manifest(root / scope, os.environ["PTM_YEAST_BATCH_SHA256"], rollout.PROOF)
+    plan = json.loads(files["plan.json"])
+    assert plan["scope"] == scope
+    assert plan["accepted_control_sha256"] == (control_sha if scope == "batch" else None)
+    applied, repeat = (json.loads(files[name]) for name in ("apply.json", "repeat.json"))
+    patch = files["identity.patch"]
+    # Check evidence within the sealed run. A fresh checkout has different inodes.
+    observed = repeat["metadata_after"]
+    assert rollout.verify_receipt(applied, plan, patch, prior, observed, False) == writes
+    assert rollout.verify_receipt(repeat, plan, patch, patch, observed, True) == 0
