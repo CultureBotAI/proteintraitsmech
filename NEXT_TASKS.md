@@ -6,22 +6,30 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled: **2026-12-25** for M5 sequence examples at
+_Last reconciled: **2026-12-26** for M5 sequence examples at
 [main after #1886](https://github.com/CultureBotAI/proteintraitsmech/commit/3f829ae397431b4c7fdf92f5606a72ae82527e51).
 Other sections retain their historical dates._
 
 ## M5 sequence examples
 
-**Next step — verify the ten proposed InterPro links.** The corrected
-M5 selection for #1887 covers nine yeast proteins. All ten original records
-and the registry still match the inputs reviewed before #1886. Keep the
-private selection order and start with one control. Verify the original
-bytes, source membership, registry identity and projected edit. Check
-that undoing the three added fields recovers the original record. Run
-both validators and confirm that repeating the operation writes nothing.
-Only then consider the remaining nine. Keep the eight reserve pairs and
-four unresolved pairs separate. Leave sibling examples, qualifications
-and coordinates unchanged.
+**Awaiting owner decision.** [#1903](https://github.com/CultureBotAI/proteintraitsmech/pull/1903)
+links the ten corrected InterPro examples from #1887 on nine yeast proteins.
+M5 reproduced the eL24A installation in a clean checkout before adding
+nine links. All ten changes reversed byte for byte, 68 sibling examples
+stayed unchanged and a repeat wrote nothing. The eight reserve pairs and
+four unresolved pairs remain separate. Count the ten gains only on the PR
+branch until they reach main. All ten remain legacy examples.
+
+1. **Next candidate batch.** [#1901](https://github.com/CultureBotAI/proteintraitsmech/pull/1901)
+   records 25 independently checked yeast candidates on 20 proteins,
+   covering 18 CDD and seven InterPro traits. None overlap the earlier
+   337 reserved traits. No links were installed. Before any approved
+   installation, recheck against the then-current base and verify one
+   control through the registered writer, including the zero-write repeat.
+2. **Before wider selection.** [#1902](https://github.com/CultureBotAI/proteintraitsmech/issues/1902)
+   tracks at least 24 other pairs on 17 proteins missed by the role filter.
+   Recheck the full functional descriptions separately from the 25 candidates
+   and the 131 logged skips. Do not count these leads as gains.
 
 **Canonical coverage.** The M5 census matches the merged trait tree
 `d58996cff38dcf9da0b429535e5f86e78fecad5f` and registry. Of 429,421
@@ -34,10 +42,13 @@ Use those matches to prioritize independent verification.
   including 200 InterPro and 57 Pfam traits. Keep the 53 holds separate
   until exact family membership can be established. See the
   [replay guide](https://github.com/CultureBotAI/proteintraitsmech/blob/3f829ae397431b4c7fdf92f5606a72ae82527e51/research/model-organism-sequence-links.md).
-- **Open** — Review the selector in #1884 against current main. Its base
-  is the earlier #1628 branch. Preserve the pinned selector for historical
-  replay and avoid counting the #1886 links twice. Review #1882 separately
-  to track examples inferred by sequence annotation (ISA) alongside canonical coverage.
+- **Open** — Replay only the six-file change from #1884 on current main
+  as tracked in #1900. A direct retarget includes previously merged work.
+  Keep the historical selector and avoid counting #1886 twice.
+- **Reviewed, open** — #1882 reports 508 selected pairs on 402 traits
+  and 455 proteins inferred by sequence annotation (ISA). Keep these
+  counts separate from canonical coverage. Forty historical rows lack
+  both taxon and sequence digest in the published table.
 
 ## M5 Pfam screening
 
@@ -48,10 +59,10 @@ to 419 profiles. The
 left 1,720 profiles with multiple reviewed leads, including 28 with
 at least two leads among the 13 reference taxa.
 
-1. Recheck the shortlist against current coverage and holds. Reuse the
-   existing 1,006,274-sequence panel. Start with one eligible profile
-   after model, schema and target checks. Count new ISA traits, distinct
-   pairs and measured intervals separately from canonical links.
+1. PET54 passed a one-pair feasibility check in #1901. Catalogue and
+   schema admission, a private target and execution remain pending.
+   No search ran. Recheck the existing panel and holds before extending
+   coverage. Report ISA traits, pairs and intervals separately.
 2. Resolve definition and scope questions in #1888 and #1889 before
    using those records. Retain #1850–#1852 as separate region questions,
    #1853 for the label and #1780 for the PetM definition.
