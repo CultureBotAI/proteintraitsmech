@@ -6,36 +6,33 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled: **2026-12-26** for M5 sequence examples at
-[main after #1886](https://github.com/CultureBotAI/proteintraitsmech/commit/3f829ae397431b4c7fdf92f5606a72ae82527e51).
+_Last reconciled on **2026-12-26** for M5 sequence examples at
+[main after #1864](https://github.com/CultureBotAI/proteintraitsmech/commit/e882ea3c63595a389a10d2a4614b64b2275c9aae).
 Other sections retain their historical dates._
 
 ## M5 sequence examples
 
-**Awaiting owner decision.** [#1903](https://github.com/CultureBotAI/proteintraitsmech/pull/1903)
-links the ten corrected InterPro examples from #1887 on nine yeast proteins.
-M5 reproduced the eL24A installation in a clean checkout before adding
-nine links. All ten changes reversed byte for byte, 68 sibling examples
-stayed unchanged and a repeat wrote nothing. The eight reserve pairs and
-four unresolved pairs remain separate. Count the ten gains only on the PR
-branch until they reach main. All ten remain legacy examples.
+- **Done 2026-12-26 (#1903)** — ten InterPro examples on nine yeast
+  proteins gained registry links. Eight reserves and four unresolved pairs
+  remain separate. See the [installation checks](research/yeast-interpro-sequence-links.md).
+- **Done 2026-12-26 (#1901)** — the [preflight](research/yeast-sequence-preflights-20261226.md)
+  checked 25 additional pairs on 20 yeast proteins. All 337 previously
+  reserved traits stayed outside the roster.
+- **Installation on this branch** — [25 legacy examples](research/yeast-registry-links-20261226.md)
+  across 18 CDD and seven InterPro traits gain sequence identities.
+  Count the first control once. No evidence status or coordinates change.
+- **Before wider selection** — [#1902](https://github.com/CultureBotAI/proteintraitsmech/issues/1902)
+  tracks a separate review of wording misses within the archived prefix.
+  Keep its provisional role assessments, the 131 original skips and the
+  installed identities separate. No additional link is authorized.
 
-1. **Next candidate batch.** [#1901](https://github.com/CultureBotAI/proteintraitsmech/pull/1901)
-   records 25 independently checked yeast candidates on 20 proteins,
-   covering 18 CDD and seven InterPro traits. None overlap the earlier
-   337 reserved traits. No links were installed. Before any approved
-   installation, recheck against the then-current base and verify one
-   control through the registered writer, including the zero-write repeat.
-2. **Before wider selection.** [#1902](https://github.com/CultureBotAI/proteintraitsmech/issues/1902)
-   tracks at least 24 other pairs on 17 proteins missed by the role filter.
-   Recheck the full functional descriptions separately from the 25 candidates
-   and the 131 logged skips. Do not count these leads as gains.
-
-**Canonical coverage.** The M5 census matches the merged trait tree
-`d58996cff38dcf9da0b429535e5f86e78fecad5f` and registry. Of 429,421
-traits, 29,717 have a sequence-backed canonical example and 399,704
-lack one. Among the gaps, 48,206 already have a registry accession match.
-Use those matches to prioritize independent verification.
+**Canonical coverage.** The M5 census at trait tree
+`d58996cff38dcf9da0b429535e5f86e78fecad5f` counted 29,717 of
+429,421 traits with a sequence-backed canonical example. Of the 399,704
+gaps, 48,206 had a registry accession match. Applying the verified gains
+to that baseline gives 29,727 covered and 399,694 gaps after #1903,
+then **29,752 covered and 399,669 gaps** with these 25 links.
+These counts use the changed traits and unchanged registry.
 
 - **Done 2026-12-24 (#1595)** — 95 Arabidopsis examples gained sequence links.
 - **Done 2026-12-25 (#1886)** — 257 additional links on 126 proteins,
