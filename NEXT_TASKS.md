@@ -6,7 +6,70 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled: **2026-09-01**, against `main` at `51a54b00c30` + PRs #556–#621. The
+_Last reconciled: **2026-12-26** for M5 sequence examples at
+[main after #1886](https://github.com/CultureBotAI/proteintraitsmech/commit/3f829ae397431b4c7fdf92f5606a72ae82527e51).
+Other sections retain their historical dates._
+
+## M5 sequence examples
+
+**Awaiting owner decision.** [#1903](https://github.com/CultureBotAI/proteintraitsmech/pull/1903)
+links the ten corrected InterPro examples from #1887 on nine yeast proteins.
+M5 reproduced the eL24A installation in a clean checkout before adding
+nine links. All ten changes reversed byte for byte, 68 sibling examples
+stayed unchanged and a repeat wrote nothing. The eight reserve pairs and
+four unresolved pairs remain separate. Count the ten gains only on the PR
+branch until they reach main. All ten remain legacy examples.
+
+1. **Next candidate batch.** [#1901](https://github.com/CultureBotAI/proteintraitsmech/pull/1901)
+   records 25 independently checked yeast candidates on 20 proteins,
+   covering 18 CDD and seven InterPro traits. None overlap the earlier
+   337 reserved traits. No links were installed. Before any approved
+   installation, recheck against the then-current base and verify one
+   control through the registered writer, including the zero-write repeat.
+2. **Before wider selection.** [#1902](https://github.com/CultureBotAI/proteintraitsmech/issues/1902)
+   tracks at least 24 other pairs on 17 proteins missed by the role filter.
+   Recheck the full functional descriptions separately from the 25 candidates
+   and the 131 logged skips. Do not count these leads as gains.
+
+**Canonical coverage.** The M5 census matches the merged trait tree
+`d58996cff38dcf9da0b429535e5f86e78fecad5f` and registry. Of 429,421
+traits, 29,717 have a sequence-backed canonical example and 399,704
+lack one. Among the gaps, 48,206 already have a registry accession match.
+Use those matches to prioritize independent verification.
+
+- **Done 2026-12-24 (#1595)** — 95 Arabidopsis examples gained sequence links.
+- **Done 2026-12-25 (#1886)** — 257 additional links on 126 proteins,
+  including 200 InterPro and 57 Pfam traits. Keep the 53 holds separate
+  until exact family membership can be established. See the
+  [replay guide](https://github.com/CultureBotAI/proteintraitsmech/blob/3f829ae397431b4c7fdf92f5606a72ae82527e51/research/model-organism-sequence-links.md).
+- **Open** — Replay only the six-file change from #1884 on current main
+  as tracked in #1900. A direct retarget includes previously merged work.
+  Keep the historical selector and avoid counting #1886 twice.
+- **Reviewed, open** — #1882 reports 508 selected pairs on 402 traits
+  and 455 proteins inferred by sequence annotation (ISA). Keep these
+  counts separate from canonical coverage. Forty historical rows lack
+  both taxon and sequence digest in the published table.
+
+## M5 Pfam screening
+
+**Done 2026-12-21 through 2026-12-23** — #1838 brought the panel and
+#1840 stack to main. #1865 and #1869, including #1871, extended support
+to 419 profiles. The
+[Pfam audit](https://github.com/CultureBotAI/proteintraitsmech/blob/3f829ae397431b4c7fdf92f5606a72ae82527e51/research/pfam-multiple-lead-backlog.md)
+left 1,720 profiles with multiple reviewed leads, including 28 with
+at least two leads among the 13 reference taxa.
+
+1. PET54 passed a one-pair feasibility check in #1901. Catalogue and
+   schema admission, a private target and execution remain pending.
+   No search ran. Recheck the existing panel and holds before extending
+   coverage. Report ISA traits, pairs and intervals separately.
+2. Resolve definition and scope questions in #1888 and #1889 before
+   using those records. Retain #1850–#1852 as separate region questions,
+   #1853 for the label and #1780 for the PetM definition.
+
+## Earlier backlog reconciliation
+
+_Reconciled **2026-09-01**, against `main` at `51a54b00c30` + PRs #556–#621. The
 2026-08-22 reconcile (PR #559) covered #514–#555; **24 PRs have merged since** and are
 logged in "The grounding and gate-hardening thread" below. The prior reconcile's own
 lesson repeated once more: its "Still open from this thread" list named four open PRs and
