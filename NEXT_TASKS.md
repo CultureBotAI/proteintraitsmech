@@ -6,45 +6,55 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled: **2026-12-20** for the M5 sequence-example work only.
-The other sections retain their original dates and priorities._
+_Last reconciled: **2026-12-25** for M5 sequence examples at
+[main after #1886](https://github.com/CultureBotAI/proteintraitsmech/commit/3f829ae397431b4c7fdf92f5606a72ae82527e51).
+Other sections retain their historical dates._
 
-## M5 sequence examples and Pfam screening
+## M5 sequence examples
 
-**Next decision.** Review #1840 and #1838 for owner approval. Both PRs
-were open with four passing checks each on 2026-12-20. Once approved,
-merge #1840 into #1838 and rerun checks on the updated #1838 before
-merging it into `main`.
-At `d3cbb624da9`, `main` supported 10 Pfam profiles. The
-[panel branch](https://github.com/CultureBotAI/proteintraitsmech/tree/c818d8ca89708f7e7319beeea60e3f8c6c6efbc8)
-supported 85.
+**Next step — verify the ten proposed InterPro links.** The corrected
+M5 selection for #1887 covers nine yeast proteins. All ten original records
+and the registry still match the inputs reviewed before #1886. Keep the
+private selection order and start with one control. Verify the original
+bytes, source membership, registry identity and projected edit. Check
+that undoing the three added fields recovers the original record. Run
+both validators and confirm that repeating the operation writes nothing.
+Only then consider the remaining nine. Keep the eight reserve pairs and
+four unresolved pairs separate. Leave sibling examples, qualifications
+and coordinates unchanged.
 
-**Done on the panel branch, 2026-12-20.** PRs #1845 and #1854 merged
-into #1840. The [plant](https://github.com/CultureBotAI/proteintraitsmech/blob/c818d8ca89708f7e7319beeea60e3f8c6c6efbc8/research/plant-pfam-expansion.md)
-and [cell architecture](https://github.com/CultureBotAI/proteintraitsmech/blob/c818d8ca89708f7e7319beeea60e3f8c6c6efbc8/research/structure-pfam-expansion.md)
-tables reproduced 40 and 28 distinct trait examples respectively.
-These are inferred by sequence annotation (ISA). Canonical examples did
-not change. Both cohorts were selected using reviewed leads. The extra
-proteomes added matches but no additional traits in either cohort.
+**Canonical coverage.** The M5 census matches the merged trait tree
+`d58996cff38dcf9da0b429535e5f86e78fecad5f` and registry. Of 429,421
+traits, 29,717 have a sequence-backed canonical example and 399,704
+lack one. Among the gaps, 48,206 already have a registry accession match.
+Use those matches to prioritize independent verification.
 
-1. **Refresh the candidate list across all taxa.** Use the archived
-   Swiss-Prot 2026_03 DAT and the 2026_04 accession table from #1838.
-   Only the DAT is needed from the older archive to select new leads.
-   Verify the DAT against the digest in `scripts/adhoc/select_plant_pfam.py`
-   on #1840. Generalize the selector in a separate cohort beyond the two
-   existing description filters. Recount empty traits at a pinned revision,
-   exclude supported profiles and check that each reviewed nonfragment
-   representative retains its primary accession, taxon, sequence version,
-   length and residue digest. The [earlier census](https://github.com/CultureBotAI/proteintraitsmech/blob/0f5cdd91af0240867fa2564f2bfcb9c709b99720/research/sequence-example-gap-triage.md)
-   predates these expansions.
-2. **Test more profiles on the same 1,006,274 distinct sequences.**
-   Prioritize exact Pfam mappings with multiple verified leads. Verify
-   one model end to end before a larger batch. Record measured coordinates,
-   new trait coverage and distinct protein–trait pairs. Keep discovery
-   matches separate and preserve the existing cohort manifests.
-3. **Resolve source questions separately.** Check the region descriptions
-   in #1850–#1852 before assigning those examples. Track the label typo in
-   #1853 separately. PetM depends on the definition correction in #1780.
+- **Done 2026-12-24 (#1595)** — 95 Arabidopsis examples gained sequence links.
+- **Done 2026-12-25 (#1886)** — 257 additional links on 126 proteins,
+  including 200 InterPro and 57 Pfam traits. Keep the 53 holds separate
+  until exact family membership can be established. See the
+  [replay guide](https://github.com/CultureBotAI/proteintraitsmech/blob/3f829ae397431b4c7fdf92f5606a72ae82527e51/research/model-organism-sequence-links.md).
+- **Open** — Review the selector in #1884 against current main. Its base
+  is the earlier #1628 branch. Preserve the pinned selector for historical
+  replay and avoid counting the #1886 links twice. Review #1882 separately
+  to track examples inferred by sequence annotation (ISA) alongside canonical coverage.
+
+## M5 Pfam screening
+
+**Done 2026-12-21 through 2026-12-23** — #1838 brought the panel and
+#1840 stack to main. #1865 and #1869, including #1871, extended support
+to 419 profiles. The
+[Pfam audit](https://github.com/CultureBotAI/proteintraitsmech/blob/3f829ae397431b4c7fdf92f5606a72ae82527e51/research/pfam-multiple-lead-backlog.md)
+left 1,720 profiles with multiple reviewed leads, including 28 with
+at least two leads among the 13 reference taxa.
+
+1. Recheck the shortlist against current coverage and holds. Reuse the
+   existing 1,006,274-sequence panel. Start with one eligible profile
+   after model, schema and target checks. Count new ISA traits, distinct
+   pairs and measured intervals separately from canonical links.
+2. Resolve definition and scope questions in #1888 and #1889 before
+   using those records. Retain #1850–#1852 as separate region questions,
+   #1853 for the label and #1780 for the PetM definition.
 
 ## Earlier backlog reconciliation
 
