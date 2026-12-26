@@ -468,7 +468,7 @@ def verify_receipt(receipt, plan, patch, prior, observed, repeat):
           "wrong writer phase")
     before = receipt["metadata_before"]
     changed = {record_path(r) for r in expected if r["status"] == "eligible"}
-    check(isinstance(before, dict) and before.keys() == observed.keys()
+    check(isinstance(before, dict) and isinstance(observed, dict) and before.keys() == observed.keys()
           and {record_path(r) for r in expected} <= observed.keys(), "writer metadata paths")
     for path, info in observed.items():
         for stamp in (before[path], info):
@@ -500,7 +500,7 @@ def gate(out, args, rows, test_sha):
     # Later stages may have installed the remaining records. Compare their
     # historical metadata across control receipts, and the control itself to disk.
     observed = applied["metadata_after"]
-    check(set(observed) == {record_path(r) for r in rows}
+    check(isinstance(observed, dict) and set(observed) == {record_path(r) for r in rows}
           and equal_json(observed[path], metadata([first])[path]), "control metadata drift")
     verify_receipt(applied, plan, files["identity.patch"], b"", observed, False)
     verify_receipt(repeat, plan, files["identity.patch"], files["identity.patch"], observed, True)

@@ -96,5 +96,7 @@ set `PTM_YEAST_RECEIPTS` to their private parent directory and supply
 the independently recorded manifest digests in `PTM_YEAST_ONE_SHA256`
 and `PTM_YEAST_BATCH_SHA256`. Run `pytest tests/test_yeast_registry_links.py`
 from the reviewed checkout. This compares the sealed timestamps, sizes
-and inodes across the recorded operations. It does not claim that a new
+and inodes across the recorded operations, including the handoff from the
+control repeat to the batch. It checks the exact public carriers, common
+plan fields and both readback summaries. It does not claim that a new
 checkout has the original file metadata.

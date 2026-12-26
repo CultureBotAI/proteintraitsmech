@@ -262,6 +262,7 @@ def test_membership_and_history_fail_closed(sample, monkeypatch, failure, reason
     "none", "launcher", "test", "repeat", "inode", "patch", "record",
     "writer", "repeat_writer", "carrier", "extra_row", "bool_count", "bool_readback",
     "coordinates", "qualification", "bool_before", "metadata", "sibling", "planned_carrier",
+    "repeat_bool_count", "metadata_list", "observed_list",
 ])
 def test_approval_requires_unchanged_control_evidence(sample, monkeypatch, drift):
     row, before, installed, _ = sample
@@ -302,6 +303,14 @@ def test_approval_requires_unchanged_control_evidence(sample, monkeypatch, drift
         applied["applied"]["rows"] *= 2
     if drift == "bool_count":
         applied["applied"]["count"] = True
+    if drift == "repeat_bool_count":
+        repeat["applied"]["count"] = False
+    if drift == "metadata_list":
+        applied["metadata_after"] = list(meta)
+    if drift == "observed_list":
+        with pytest.raises(ValueError, match="writer metadata paths"):
+            task.verify_receipt({**applied, "metadata_after": list(meta)}, proof, patch, b"", list(meta), False)
+        return
     if drift == "bool_readback":
         comparison["strict_gains"] = True
     if drift == "coordinates":

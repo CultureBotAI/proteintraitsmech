@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts/adhoc"))
 from plant_registry_coverage import sequence_backed  # noqa: E402
 import m5_yeast_registry_install as rollout  # noqa: E402
@@ -82,6 +83,39 @@ def test_public_yeast_links_resolve_on_the_reviewed_carrier():
                                str(path.relative_to(ROOT)), refs), trait
 
 
+def _archived_stage(files, scope, writes, approved, prior):
+    plan = json.loads(files["plan.json"])
+    assert files["plan.json"] == rollout.serialized(plan)
+    assert plan["scope"] == scope and plan["dry_run"] is True
+    assert plan["accepted_control_sha256"] == approved
+    count = 1 if scope == "one" else len(LINKS)
+    rows = plan["rows"]
+    assert len(rows) == count
+    assert [r["status"] for r in rows] == ["already_linked"] * (count - writes) + ["eligible"] * writes
+    assert rollout.equal_json(plan["projected_new_strict"], writes)
+    before = {"eligible": writes}
+    if count > writes:
+        before["already_linked"] = count - writes
+    assert rollout.equal_json(plan["before"], before)
+    assert len({r["trait_id"] for r in rows}) == count
+    for i, row in enumerate(rows, 1):
+        assert rollout.equal_json(row["rank"], i)
+        assert row["protein_id"] == "UniProtKB:" + LINKS[row["trait_id"]]
+        assert row["record_path"].endswith("-" + row["trait_id"].split(":")[1].lower() + ".yaml")
+    assert rollout.equal_json(json.loads(files["readback.json"]), {
+        "strict_gains": count, "reversals": count, "examples": count * 5,
+        "unchanged_siblings": count * 4, "coordinate_changes": 0, "qualification_changes": 0,
+    })
+    applied, repeat = (json.loads(files[name]) for name in ("apply.json", "repeat.json"))
+    patch = files["identity.patch"]
+    # Check evidence within the sealed run. A fresh checkout has different inodes.
+    observed = repeat["metadata_after"]
+    assert len(observed) == len(LINKS)
+    assert rollout.verify_receipt(applied, plan, patch, prior, observed, False) == writes
+    assert rollout.verify_receipt(repeat, plan, patch, patch, observed, True) == 0
+    return plan, applied["metadata_before"], observed
+
+
 @pytest.mark.parametrize("scope,writes", [("one", 1), ("batch", 24)])
 def test_archived_writer_receipts(scope, writes):
     """Compare the two independently pinned receipts without rerunning the writer."""
@@ -90,16 +124,13 @@ def test_archived_writer_receipts(scope, writes):
     root = Path(os.environ["PTM_YEAST_RECEIPTS"]).resolve()
     control_sha = os.environ["PTM_YEAST_ONE_SHA256"]
     files = rollout.verify_manifest(root / "one", control_sha, rollout.PROOF)
-    prior = b""
+    one, _, after = _archived_stage(files, "one", 1, None, b"")
     if scope == "batch":
-        prior = files["identity.patch"]
-        files = rollout.verify_manifest(root / scope, os.environ["PTM_YEAST_BATCH_SHA256"], rollout.PROOF)
-    plan = json.loads(files["plan.json"])
-    assert plan["scope"] == scope
-    assert plan["accepted_control_sha256"] == (control_sha if scope == "batch" else None)
-    applied, repeat = (json.loads(files[name]) for name in ("apply.json", "repeat.json"))
-    patch = files["identity.patch"]
-    # Check evidence within the sealed run. A fresh checkout has different inodes.
-    observed = repeat["metadata_after"]
-    assert rollout.verify_receipt(applied, plan, patch, prior, observed, False) == writes
-    assert rollout.verify_receipt(repeat, plan, patch, patch, observed, True) == 0
+        batch = rollout.verify_manifest(root / scope, os.environ["PTM_YEAST_BATCH_SHA256"], rollout.PROOF)
+        full, before, _ = _archived_stage(batch, scope, writes, control_sha, files["identity.patch"])
+        assert {r["record_path"] for r in full["rows"]} == set(after)
+        assert rollout.equal_json(after, before)
+        assert rollout.equal_json(dict(one["rows"][0], status="already_linked"), full["rows"][0])
+        changed = {"accepted_control_sha256", "before", "projected_new_strict", "rows", "scope"}
+        assert full.keys() == one.keys()
+        assert all(rollout.equal_json(one[k], full[k]) for k in one.keys() - changed)
