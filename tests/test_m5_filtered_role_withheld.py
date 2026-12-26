@@ -172,14 +172,19 @@ def test_mixed_order_holds_history_and_byte_replay(mixed):
     assert positions == sorted(set(positions))
     by_key = {q.pair(row["original"]): row for row in rows}
     retained = result["retained_controls"]
-    assert len(retained) == 8 and all(h["status"] == "held" for h in retained)
+    assert len(retained) == 8
+    for key in negatives:
+        row = by_key[tuple(key)]
+        summary = next(h for h in retained if h["position"] == row["original"]["position"])
+        assert summary["status"] == ("held" if "assessment" in row else "withheld")
+        assert row["holds"]
     assert {h["position"] for h in retained} == {by_key[tuple(k)]["original"]["position"] for k in negatives}
     assert Counter(h["category"] for h in retained) == {
         "role_holds": 3, "context_holds": 3, "outside_cap": 1, "earlier_skip": 1}
     assert by_key[tuple(scope["control"])] == control["audit"]["rows"][0]
     cap = by_key[tuple(scope["outside_cap"])]
     assert cap["status"] == "withheld" and "assessment" not in cap
-    assert {"position": cap["original"]["position"], "category": "outside_cap", "status": "held"} in retained
+    assert {"position": cap["original"]["position"], "category": "outside_cap", "status": "withheld"} in retained
     skipped = by_key[tuple(scope["earlier_skip"])]
     assert skipped["original"]["disposition"] == "skipped"
     assert {"same_trait_selected_elsewhere", "no_unique_existing_example"} <= set(skipped["holds"])
@@ -247,7 +252,7 @@ def test_no_explicit_assessment_can_be_added_to_withheld_item(mixed):
     rows = json.loads(mixed[3])["audit"]["rows"]
     held = next(row for row in rows if row.get("status") == "withheld")
     with pytest.raises(ValueError, match="decision supplied for withheld"):
-        replay(mixed, human={str(held["original"]["position"]): {"kind": "explicit_human_decision"}})
+        replay(mixed, human={str(held["original"]["position"]): {"kind": "explicit_human_decision", "review": {}}})
 
 
 @pytest.mark.parametrize("change", ["missing", "different", "code", "control", "scope"])
@@ -293,11 +298,21 @@ def test_wrapper_refuses_withheld_control_and_tampered_marker(mixed, monkeypatch
         replay(mixed)
 
 
-def test_sealed_packet_cannot_smuggle_excluded_text_to_prompt():
-    packet = review.build_packet(**make_case(SORT))
-    span = packet["context"]["description"]
-    span["text"] = span["text"].replace("Amber test unit", ALIAS.decode())
-    span["lines_sha256"] = digest(span["text"].encode())
+@pytest.mark.parametrize("field", ["description", "later", "wrapped", "entry_name", "trait_id", "protein_id"])
+def test_sealed_packet_cannot_smuggle_excluded_text_to_prompt(field):
+    packet = review.build_packet(**make_case(SORT, SORT))
+    if field == "description":
+        span = packet["context"]["description"]
+        span["text"] = span["text"].replace("Amber test unit", ALIAS.decode())
+        span["lines_sha256"] = digest(span["text"].encode())
+    elif field in {"later", "wrapped"}:
+        span = packet["context"]["functions"][-1]
+        alias = ALIAS.decode() if field == "later" else "Host\nCC       bound synthetic alias"
+        span["text"] = f"CC   -!- FUNCTION: {alias}.\n"
+        span["end"] = span["start"] + len(span["text"].splitlines()) - 1
+        span["lines_sha256"] = digest(span["text"].encode())
+    else:
+        packet[field] = ALIAS.decode()
     display = io.StringIO()
     with pytest.raises(ValueError, match="subject excluded"):
         review.review(packet, forbidden, display)

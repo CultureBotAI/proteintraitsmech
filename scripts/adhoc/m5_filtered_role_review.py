@@ -82,6 +82,12 @@ def _span(lines, start, end, kind):
             "lines_sha256": digest(raw), "text": raw.decode("utf-8")}
 
 
+def _excluded_span(text):
+    # Check both the displayed lines and the field joined across UniProt line breaks.
+    joined = " ".join(" ".join(line[5:].strip() for line in text.splitlines()).split())
+    return historical.EXCLUDE.search(text) or historical.EXCLUDE.search(joined)
+
+
 def _context(raw, trait, *, skip=None, withholding=None):
     """Capture all description lines and all FUNCTION segments, including later caveats."""
     lines = raw.splitlines(keepends=True)
@@ -121,7 +127,7 @@ def _context(raw, trait, *, skip=None, withholding=None):
         check(proof is not None, "skip inconsistent with historical role filter")
     # The archived checks above remain mandatory. Only this extra predicate
     # may return a hold, without exporting any DE, FUNCTION or prior excerpt.
-    if historical.EXCLUDE.search(name["text"]):
+    if _excluded_span(name["text"]):
         check(withholding is not None, "subject excluded")
         return Withheld(**withholding, entry_sha256=digest(raw), description_sha256=name["lines_sha256"],
                         prior_proof_sha256=digest(q.serialized(proof)) if proof is not None else None,
@@ -247,14 +253,16 @@ def _reason(text):
 def _spans(packet):
     check(not isinstance(packet, Withheld), "withheld records cannot be assessed")
     context = packet["context"]
-    check(not historical.EXCLUDE.search(context["description"]["text"])
-          and context["historical"]["reason"] not in ("fragment", "excluded_subject"), "subject excluded")
+    check(context["historical"]["reason"] not in ("fragment", "excluded_subject")
+          and not any(historical.EXCLUDE.search(packet[k]) for k in ("trait_id", "protein_id", "entry_name")),
+          "subject excluded")
     check(context["functions"], "missing FUNCTION context")
     spans = [context["description"], *context["functions"]]
     last = 0
     for index, span in enumerate(spans):
         expected = "CC FUNCTION" if index else "DE"
         prefix = "CC   -!- FUNCTION:" if index else "DE   "
+        check(not _excluded_span(span["text"]), "subject excluded")
         check(span["field"] == expected and span["text"].startswith(prefix)
               and digest(span["text"].encode()) == span["lines_sha256"]
               and span["start"] > last

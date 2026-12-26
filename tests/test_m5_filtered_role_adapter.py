@@ -270,6 +270,23 @@ def followup(fixture, saved):
     return dict(fixture[2], stage="followup", scope=fixture[3], replayed_control_sha256=digest(saved))
 
 
+def test_replay_from_another_clone_reads_the_sealed_profiles(fixture, tmp_path, monkeypatch):
+    work, git, single, _ = fixture
+    first = run(fixture, single, responses=answers("direct"))
+    monkeypatch.setattr(git, "root", tmp_path)
+    assert run(fixture, single, saved=first) == first
+    plan = json.loads((work / adapter.COHORT / "plan.json").read_bytes())
+    archived = Path(plan["inputs"]["profiles"])
+    altered = tmp_path / "data/profiles/profiles.jsonl"
+    put(altered, archived.read_bytes() + b'{"accession":"new"}\n')
+    plan["inputs"]["profiles"] = str(altered)
+    with pytest.raises(ValueError, match="input hash differs"):
+        adapter._sources(work, plan, git.revision)
+    plan["inputs"]["profiles"] = "data/profiles/profiles.jsonl"
+    with pytest.raises(ValueError, match="invalid profile archive"):
+        adapter._sources(work, plan, git.revision)
+
+
 def test_dated_layout_single_then_separate_followup_and_replay(fixture, monkeypatch):
     work, _, single, scope = fixture
     seen = []

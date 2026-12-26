@@ -13,7 +13,7 @@ independently replayed --control via replayed_control_sha256.
 A new code seal requires a new reviewed and replayed first control. Only
 non-control followup rows may be withheld for an additional full-description
 exclusion. Such rows keep their place and hashes in audit.rows, have no
-packet or assessment, and are counted separately from all retained controls.
+packet or assessment, and count as withheld even when retained as comparisons.
 
 review emits one private canonical JSON receipt on stdout, prompts on stderr.
 replay requires --receipt and --receipt-sha256. Both rebuild from frozen inputs.
@@ -199,9 +199,13 @@ def _visits(links, pairs, selected, skipped, terminal):
 
 def _sources(work, plan, revision):
     catalog = json.loads(driver.review._pinned(work / CATALOG, d.CATALOG))
-    common = Path(q.git("rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip())
+    # The verified plan names the archive. The isolated replay clone can live elsewhere.
+    # read_profiles independently verifies the entire stream against q.HASHES.
+    profiles = Path(plan["inputs"]["profiles"])
+    check(profiles.is_absolute() and profiles.parts[-3:] == ("data", "profiles", "profiles.jsonl")
+          and profiles.resolve() == profiles, "invalid profile archive path")
     paths = {"dat": work / DAT, "fasta": Path(catalog["local_path"]),
-             "profiles": common.parent / "data/profiles/profiles.jsonl"}
+             "profiles": profiles}
     check(plan["inputs"] == {k: str(v) for k, v in paths.items()}
           and catalog["object_sha256"] == q.HASHES["fasta"]
           and catalog["size_bytes"] == paths["fasta"].stat().st_size, "archive layout or catalog drift")
@@ -393,7 +397,6 @@ def _render(release, prefix, bindings, load, *, held, human, saved, control, rea
         request.update(leads=scope["leads"], negatives=[list(k) for k in held],
                        replayed_control_sha256=digest(control))
     packets = {}
-    retained = []
 
     def packet(row):
         key = q.pair(row)
@@ -405,8 +408,6 @@ def _render(release, prefix, bindings, load, *, held, human, saved, control, rea
             check(row["disposition"] == "skipped" and row["position"] < positions[later],
                   "earlier skip drift")
         item = load(row)
-        if kind:
-            retained.append({"position": row["position"], "category": kind, "status": "held"})
         if isinstance(item, Withheld):
             check(control is not None and key != driver._key(scope["control"]), "control cannot be withheld")
             return item
@@ -426,8 +427,16 @@ def _render(release, prefix, bindings, load, *, held, human, saved, control, rea
         previous = q.serialized(prior["audit"])
     result = driver.audit(prefix, request, packet, reader=reader, display=display, control=control,
                           human=human, saved=previous)
-    check(len(retained) == len(held), "incomplete held controls")
     audit = json.loads(result)
+    retained = []
+    for row in audit["rows"]:
+        original = row["original"]
+        kind = held.get(q.pair(original))
+        if kind:
+            status = "held" if "assessment" in row else row["status"]
+            check(status in ("held", "withheld") and row["holds"], "unresolved comparison disposition")
+            retained.append({"position": original["position"], "category": kind, "status": status})
+    check(len(retained) == len(held), "incomplete held controls")
     check(len(packets) == audit["assessed"] and len(packets) + audit["withheld"] == audit["pairs"],
           "incomplete assessment or withholding counts")
     raw = q.serialized({"release_sha256": driver._hash(release), "scope_sha256": driver._hash(scope),
@@ -441,8 +450,8 @@ def _render(release, prefix, bindings, load, *, held, human, saved, control, rea
 
 def execute(work, release, scope_sha256, *, reader, display, control=None, human=None, saved=None):
     leads, held = _scope(release, scope_sha256, control)
-    check(human is None or isinstance(human, dict) and human and all(isinstance(v, dict) for v in human.values()),
-          "invalid explicit decision bundle")
+    if human is not None:
+        driver.decision_bundle(human)
     prefix, bindings, load = reconstruct(work, release, leads | held.keys())
     inner = None
     if control is not None:
@@ -493,8 +502,7 @@ def main(argv=None):
     check((saved is None) == (args.action == "review"), "unexpected receipt")
     human = pinned("human", False)
     if human is not None:
-        human = json.loads(human)
-        check(isinstance(human, dict), "invalid explicit decision bundle")
+        human = driver.decision_bundle(json.loads(human))
     control = None
     if args.control:
         check(release["stage"] == "followup", "unexpected control")

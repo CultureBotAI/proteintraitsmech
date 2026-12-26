@@ -71,21 +71,39 @@ recorded file hashes. The source is UniProt Consortium Swiss-Prot
 2026_03 (CC BY 4.0). Keep input files, releases, prompts, excerpts,
 responses and receipts private.
 
-The original base predates the review tools. In a separate historical
-clone at that base, copy the three `scripts/adhoc/m5_filtered_role_*.py`
-modules from this change to the same relative paths, without staging
-them or switching to the PR tree. Verify their hashes and those of the
-three existing dependencies against the release. Leave the active project
-checkout alone. Reproduction of the dated run requires the private
-dispatch, manifests, code pins and review decisions. Public tests exercise
-the protocol with synthetic inputs.
+The original base predates the review tools. To replay the **dated
+receipt**, fetch the full history of `refs/pull/1907/head` and extract the
+three `scripts/adhoc/m5_filtered_role_*.py` modules from its ancestor
+`4ccb0fe7007109b55e0ede1257821a0c6a45f405`. Place them at the same
+relative paths on the historical base without staging them. Verify their
+hashes and those of the three existing dependencies against the release.
+Use an isolated environment that reproduces the original absolute paths.
+That version expects the profile archive under the original clone's
+`data/profiles` directory. Keep the active project checkout untouched.
+Reproduction requires the private dispatch, manifests and review decisions.
+
+For a **new review**, the revised adapter can run in a separate clone at
+the historical base. It reads the absolute profile path from the verified
+plan and checks the full stream against the pinned digest. Keep the private
+archive at the recorded paths. A code change requires a new release and
+a freshly reviewed and replayed first control. Never relabel a saved
+decision with new code hashes.
 
 The first follow-up exposed an additional complete-description
 exclusion that stopped all decisions. The [#1904](https://github.com/CultureBotAI/proteintraitsmech/issues/1904)
 fix keeps each such row in position with a hold reason and provenance
 hashes. It produces no prompt, excerpt or role judgment for that row.
 A scope violation, changed source or failed control still stops the run.
-The updated adapter requires a fresh control and a new release.
+Missing FUNCTION evidence also stops the run, even when a description
+would independently trigger withholding. A description hold applies only
+when the other integrity checks pass.
+
+In the revised receipts, a comparison retains its category and position.
+An assessed comparison always has a `comparison_control` hold, even when
+the provisional role is supported. A withheld comparison has status
+`withheld` and no assessment. A supplied decision file must contain a
+nonempty map of released positions to explicit, packet-bound decisions.
+The reviewer checks these before prompting for any remaining positions.
 
 1. Run `scripts/adhoc/m5_filtered_role_adapter.py review` with
    `--work-root`, `--release`, `--release-sha256` and an independently

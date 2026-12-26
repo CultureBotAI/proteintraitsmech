@@ -144,6 +144,7 @@ def test_released_followup_replays_control_keeps_prior_skip_and_renders_in_origi
                              selected=[later], previous=prior)
     desc = {pair: (SORT,) for pair in leads}
     desc.update({pair: (CARGO,) for pair in negatives})
+    desc[negatives[0]] = (SORT,)
     desc[skipped] = (MATCH, JOINT)
     shown, opened = io.StringIO(), []
     load = loader(history, desc, opened)
@@ -163,19 +164,35 @@ def test_released_followup_replays_control_keeps_prior_skip_and_renders_in_origi
                          reader=forbidden, display=shown, control=first)
     opened.clear()
     # A changed role response is permitted only for newly reviewed rows, never for the control.
-    replies = iter(answers("direct")*23 + answers("cargo")*7 + answers("direct", "joint_requirement"))
+    replies = iter(answers("direct")*24 + answers("cargo")*6 + answers("direct", "joint_requirement"))
     data = driver.audit(prefix, release, load, reader=lambda: next(replies), display=shown, control=first)
     assert next(replies, None) is None and len(opened) == 32 and opened[0] == target
     results = json.loads(data)
     assert results["pairs"] == 32 and results["promotions"] == 0
     assert [row["original"]["position"] for row in results["rows"]] == list(range(1, 33))
     assert results["rows"][4] == json.loads(first)["rows"][0]
+    comparison = results["rows"][24]
+    assert comparison["assessment"]["role_assessment"] == "direct"
+    assert "comparison_control" in comparison["holds"]
     last = results["rows"][-1]
     assert last["original"]["prior_decision"] == prior[skipped[1]]
     assert {reason, "same_trait_selected_elsewhere", "role_held"} <= set(last["holds"])
     assert results["historical_counts"] == {"filtered": 31, "skipped": 1, "selected": 1}
     assert driver.audit(prefix, release, load, reader=forbidden, display=shown,
                         control=first, saved=data) == data
+    # A decision for a later comparison must be checked before the first new prompt.
+    decision = deepcopy(comparison["assessment"]["review"])
+    decision.update(reviewer_kind="human")
+    explicit = {"25": {"kind": "explicit_human_decision", "review": decision}}
+    responses = iter(answers("direct")*23 + answers("cargo")*6 + answers("direct", "joint_requirement"))
+    mixed = driver.audit(prefix, release, load, reader=lambda: next(responses), display=shown,
+                         control=first, human=explicit)
+    assert json.loads(mixed)["reviewer_kinds"] == {"ai": 31, "human": 1}
+    assert driver.audit(prefix, release, load, reader=forbidden, display=shown,
+                        control=first, human=explicit, saved=mixed) == mixed
+    decision["packet_sha256"] = "0"*64
+    with pytest.raises(ValueError, match="review binding mismatch"):
+        driver.audit(prefix, release, load, reader=forbidden, display=shown, control=first, human=explicit)
 
 
 def test_driver_cli_binds_provenance_and_refuses_extra_packets(tmp_path, monkeypatch):
@@ -198,6 +215,11 @@ def test_driver_cli_binds_provenance_and_refuses_extra_packets(tmp_path, monkeyp
     ai = json.loads(driver.main(["review", *args]))
     monkeypatch.setattr("builtins.input", forbidden)
     assert driver.main(["replay", *args, *flags("receipt", ai)]) == q.serialized(ai)
+    for bad in (None, [], {}, {"1": None}, {"1": False}, {"1": "invalid"}):
+        with pytest.raises(ValueError, match="invalid explicit decision bundle"):
+            driver.main(["review", *args, *flags("human", bad)])
+        with pytest.raises(ValueError, match="invalid explicit decision bundle"):
+            driver.main(["replay", *args, *flags("receipt", ai), *flags("human", bad)])
     with pytest.raises(ValueError, match="extra packets"):
         driver.main(["review", *base, *flags("packets", {"1": packet, "2": packet})])
     with pytest.raises(ValueError, match="provenance"):

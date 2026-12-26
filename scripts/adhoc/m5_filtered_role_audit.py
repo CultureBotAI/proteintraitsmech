@@ -228,6 +228,16 @@ def _decision(packet, human, saved, reader, display):
     return review.review(packet, reader, display)
 
 
+def decision_bundle(value):
+    """A supplied artifact cannot silently request the default AI path."""
+    check(isinstance(value, dict) and value and all(
+        isinstance(pos, str) and re.fullmatch(r"[1-9][0-9]*", pos)
+        and isinstance(item, dict) and set(item) == {"kind", "review"}
+        and item["kind"] == "explicit_human_decision" and isinstance(item["review"], dict)
+        for pos, item in value.items()), "invalid explicit decision bundle")
+    return value
+
+
 def audit(prefix, release, load_packet, *, reader, display, control=None, human=None, saved=None):
     """Review only the authorized slice. Do not mutate or reselect the historical cohort."""
     rows = _scope(prefix, release, control)
@@ -238,7 +248,8 @@ def audit(prefix, release, load_packet, *, reader, display, control=None, human=
         check(isinstance(prior, dict) and prior["release_sha256"] == _hash(release)
               and prior["code_sha256"] == code
               and len(prior["rows"]) == len(rows), "receipt scope or code drift")
-    explicit = {} if human is None else human
+    explicit = {} if human is None else decision_bundle(human)
+    comparisons = {_key(k) for k in release.get("negatives", ())}
     check(set(explicit) <= {str(row["position"]) for row in rows}, "unused human decision")
     reserved = {_key(k) for k in prefix["reservations"]}
     selected = {_pair(r) for r in prefix["rows"] if r["disposition"] == "selected"}
@@ -251,7 +262,7 @@ def audit(prefix, release, load_packet, *, reader, display, control=None, human=
         pos = str(first["position"])
         first_packet = load_packet(first)
         audit(prefix, checkpoint, lambda _: first_packet, reader=reader, display=display,
-              human={pos: explicit[pos]} if pos in explicit else {}, saved=control)
+              human={pos: explicit[pos]} if pos in explicit else None, saved=control)
     packets, withheld = [], {}
     for i, row in enumerate(rows):
         packet = first_packet if control is not None and _pair(row) == root else load_packet(row)
@@ -265,6 +276,13 @@ def audit(prefix, release, load_packet, *, reader, display, control=None, human=
             check(prior is None or "assessment" in prior["rows"][i], "missing prior assessment")
         packets.append(packet)
 
+    # Reject unbound explicit decisions before prompting for any remaining rows.
+    supplied = {}
+    for i, row in enumerate(rows):
+        pos = str(row["position"])
+        if pos in explicit:
+            supplied[i] = _decision(packets[i], explicit[pos], None, reader, display)
+
     results = []
     for i, (row, packet) in enumerate(zip(rows, packets, strict=True)):
         if i in withheld:
@@ -275,8 +293,15 @@ def audit(prefix, release, load_packet, *, reader, display, control=None, human=
             previous = json.loads(control)["rows"][0]["assessment"]
         if saved is not None or (control is not None and _pair(row) == root):
             check(isinstance(previous, dict), "missing prior assessment")
-        assessment = _decision(packet, explicit.get(str(row["position"])), previous, reader, display)
-        results.append({"original": row, "assessment": assessment, "holds": _holds(packet, assessment),
+        if i in supplied:
+            assessment = supplied[i]
+            check(previous is None or q.equal_json(assessment, previous), "explicit replay differs")
+        else:
+            assessment = _decision(packet, None, previous, reader, display)
+        holds = _holds(packet, assessment)
+        if _pair(row) in comparisons:
+            holds.append("comparison_control")
+        results.append({"original": row, "assessment": assessment, "holds": holds,
                         "packet_sha256": _hash(packet)})
     data = q.serialized({
         "stage": release["stage"], "status": "provisional", "promotions": 0, "cohort_action": "none",
@@ -319,7 +344,7 @@ def main(argv=None):
     check((saved is None) == (args.action == "review"), "unexpected saved receipt")
     return audit(prefix, release, lambda row: packets[str(row["position"])],
                  reader=input, display=sys.stderr, control=control,
-                 human=json.loads(human) if human else None, saved=saved)
+                 human=decision_bundle(json.loads(human)) if human is not None else None, saved=saved)
 
 
 if __name__ == "__main__":
