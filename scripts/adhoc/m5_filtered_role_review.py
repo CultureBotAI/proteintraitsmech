@@ -91,7 +91,8 @@ def _excluded_span(text):
     check(lines and lines == text.removesuffix("\n").split("\n")
           and (name or text.startswith("CC   -!- FUNCTION:"))
           and all(line.startswith(continuation) for line in lines[1:]), "invalid field layout")
-    parts = [" ".join(line[5:].split()) for line in lines]
+    # A blank continuation is part of the sealed span, but adds no words.
+    parts = [part for line in lines if (part := " ".join(line[5:].split()))]
     joined = " ".join(parts)
     unwrapped = re.sub(r"(?<=\S)-\n", "-", "\n".join(parts)).replace("\n", " ")
     return any(historical.EXCLUDE.search(value) for value in (text, joined, unwrapped))

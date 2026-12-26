@@ -361,6 +361,26 @@ def test_wrapped_hyphenated_marker(monkeypatch):
     assert review._excluded_span("CC   -!- FUNCTION: synthetic-\nCC       marker\n")
 
 
+@pytest.mark.parametrize("field", ["description", "functions"])
+@pytest.mark.parametrize("boundary", ["-", " "])
+def test_blank_continuation_cannot_hide_a_wrapped_marker(monkeypatch, field, boundary):
+    import re
+
+    packet = review.build_packet(**make_case(SORT))
+    monkeypatch.setattr(d, "EXCLUDE", re.compile("synthetic" + boundary + "marker"))
+    span = packet["context"][field]
+    initial, continuation = "DE   ", "DE   "
+    if field == "functions":
+        span = span[0]
+        initial, continuation = "CC   -!- FUNCTION: ", "CC       "
+    text = f"{initial}synthetic{boundary}\n{continuation} \n{continuation}marker\n"
+    span.update(text=text, end=span["start"] + 2, lines_sha256=digest(text.encode()))
+    display = io.StringIO()
+    with pytest.raises(ValueError, match="subject excluded"):
+        review.review(packet, forbidden, display)
+    assert display.getvalue() == ""
+
+
 def test_withheld_cap_control_still_requires_frozen_profile_evidence(mixed, monkeypatch):
     original = d.read_profiles
 
