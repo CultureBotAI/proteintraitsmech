@@ -85,10 +85,15 @@ def table(rows):
     return cohort.table(list(rows[0]), [r.values() for r in rows])
 
 
-def reserve(work, git, patch):
+def reserve(work, git, patch, sources):
     rows = [{"trait_id": trait(3000 + n), "protein_id": pid(500 + n),
              "record_path": f"data/traits/sequence/mock/reserved-{n}.yaml"} for n in range(337)]
-    rows[0].update(protein_id=pid(100), sequence_version=1)
+    refs, lines, profiles, dat, fasta = sources
+    shared = pid(100)
+    rows[0].update(protein_id=shared, sequence_version=refs[shared]["sequence_version"],
+                   sequence_sha256=refs[shared]["sequence_sha256"], registry_row_sha256=lines[shared][1],
+                   profile_row_sha256=profiles[shared][2], dat_row_sha256=digest(dat[shared]),
+                   fasta_row_sha256=digest(b"".join(fasta[shared])))
     old = [dict(r, path=r["record_path"], status="verified_identity" if i < 257 else "held")
            for i, r in enumerate(rows[:310])]
     for row in old:
@@ -250,7 +255,7 @@ def fixture(tmp_path_factory):
         patch.setattr(cohort, "DECISION", digest(b"synthetic historical decision"))
         links, selected, skips, scope = make_join()
         data = archives(work, git, patch, links, selected, skips)
-        reserve(work, git, patch)
+        reserve(work, git, patch, data[2])
         manifest = freeze(work, git, patch, selected, skips, scope, *data)
         single = dict(revision=git.revision, tree=git.tree, code_sha256=adapter.code_hashes(),
                       manifest_sha256=manifest, stage="control",
@@ -277,6 +282,10 @@ def test_replay_from_another_clone_reads_the_sealed_profiles(fixture, tmp_path, 
     assert run(fixture, single, saved=first) == first
     plan = json.loads((work / adapter.COHORT / "plan.json").read_bytes())
     archived = Path(plan["inputs"]["profiles"])
+    alias = tmp_path / "alias"
+    alias.symlink_to(work, target_is_directory=True)
+    plan["inputs"]["profiles"] = str(alias / archived.relative_to(work))
+    adapter._sources(work, plan, git.revision)
     altered = tmp_path / "data/profiles/profiles.jsonl"
     put(altered, archived.read_bytes() + b'{"accession":"new"}\n')
     plan["inputs"]["profiles"] = str(altered)
@@ -354,7 +363,9 @@ def test_closed_release_rejected_before_access(fixture, monkeypatch, change):
     else:
         marker = None
     monkeypatch.setattr(adapter, "reconstruct", forbidden)
-    with pytest.raises(ValueError):
+    errors = {"stage": "only the single control", "code": "adapter or dependency",
+              "missing": "separate release", "duplicate": "overlapping scope"}
+    with pytest.raises(ValueError, match=errors.get(change, "independent roster mismatch")):
         adapter.execute(fixture[0], release, expected, reader=forbidden, display=io.StringIO(), control=marker)
 
 
@@ -374,9 +385,14 @@ def test_control_wrapper_and_evidence_are_rechecked_before_other_packets(fixture
         run(fixture, followup(fixture, raw), control=raw)
 
 
-@pytest.mark.parametrize("change", ["manifest", "helper", "revision", "terminal", "reserved", "record",
-                                    "role", "profile", "hold", "selector", "prefix"])
-def test_drift_fails_closed(fixture, monkeypatch, change):
+@pytest.mark.parametrize("change, message", [
+    ("manifest", "input digest mismatch"), ("helper", "historical plan or helper drift"), ("revision", "release drift"),
+    ("terminal", "ledger membership or terminal drift"), ("reserved", "installed reservation drift"),
+    ("record", "trait drift"), ("role", "decision"), ("profile", "shared reservation pin drift"),
+    ("hold", "ordered selections, skips or prefix drift"), ("selector", "ordered selections, skips or prefix drift"),
+    ("prefix", "archived prefix accounting drift"),
+])
+def test_drift_fails_closed(fixture, monkeypatch, change, message):
     _, git, single, scope = fixture
     release = deepcopy(single)
     if change == "manifest":
@@ -393,7 +409,16 @@ def test_drift_fails_closed(fixture, monkeypatch, change):
         path = next(p for p in git.objects if p.endswith(trait(357).split(":")[1] + ".yaml"))
         monkeypatch.setitem(git.objects, path, b"{}")
     elif change == "profile":
-        monkeypatch.setattr(d, "read_profiles", lambda *_: ({}, {}))
+        read_profiles = d.read_profiles
+
+        def altered(*args):
+            profiles, links = read_profiles(*args)
+            profile, line, _ = profiles[pid(100)]
+            profile["name"] += " drift"
+            profiles[pid(100)] = profile, line, digest(q.serialized(profile))
+            return profiles, links
+
+        monkeypatch.setattr(d, "read_profiles", altered)
     else:
         original = adapter._archive
 
@@ -411,7 +436,7 @@ def test_drift_fails_closed(fixture, monkeypatch, change):
 
         monkeypatch.setattr(adapter, "_archive", drift)
     monkeypatch.setattr(adapter, "build_packet", forbidden)
-    with pytest.raises((ValueError, KeyError)):
+    with pytest.raises(ValueError, match=message):
         run(fixture, release)
 
 
@@ -456,7 +481,8 @@ def test_shared_protein_pins_cannot_change(fixture, monkeypatch, field):
 
     def drift(*args):
         pairs, rows = original(*args)
-        rows[0][field] = "wrong"
+        assert field in rows[0]
+        rows[0][field] = rows[0][field] + 1 if field == "sequence_version" else "0" * 64
         return pairs, rows
 
     monkeypatch.setattr(adapter, "_reservations", drift)
@@ -474,6 +500,7 @@ def test_manifest_membership_and_actual_artifact_bytes(fixture, tmp_path):
     put(dest / "one/role-review.json", q.serialized({}))
     with pytest.raises(ValueError, match="manifest"):
         adapter._archive(tmp_path, single, "unused")
+    put(dest / "one/role-review.json", (source / "one/role-review.json").read_bytes())
     put(dest / "unexpected", b"unused")
     with pytest.raises(ValueError, match="archive contents"):
         adapter._archive(tmp_path, single, "unused")

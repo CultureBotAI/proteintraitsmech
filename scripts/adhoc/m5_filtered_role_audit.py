@@ -103,6 +103,8 @@ def route(prefix):
         counts[state] += 1
         if state == "selected":
             completed.add(trait)
+        elif state == "skipped":
+            review.validate_skip(row["reason"])
         elif state == "filtered":
             check(row["reason"] == "no_affirmative_housekeeping_role", "unexpected filter reason")
             # The historical miss is evidence about the filter, never a reason to suppress review.
@@ -189,6 +191,8 @@ def _withheld_row(prefix, row, item, selected):
     original = {k: row[k] for k in ("trait_id", "protein_id", "position", "disposition", "reason")}
     original["prior_decision"] = prior
     holds = [DESCRIPTION_HOLD]
+    if item.outside_stored_cap:
+        holds.append("outside_stored_cap")
     if item.old_skip_reason:
         holds.append(item.old_skip_reason)
     if any(t == visit.trait_id for t, _ in selected):

@@ -82,7 +82,7 @@ def test_other_failures_remain_strict_even_with_additional_match(change, message
     elif change == "scope":
         case["history"] = replace(history, authorized_pairs=frozenset())
     elif change == "skip":
-        case["history"] = replace(history, skips={pair: "prior_skip"})
+        case["history"] = replace(history, skips={pair: "ambiguous_or_indirect_role"})
     elif change == "manifest":
         case["history"] = replace(history, manifest_sha256="invalid")
     elif change == "source":
@@ -117,7 +117,7 @@ def mixed(tmp_path_factory):
         patch.setattr(layout, "make_case", synthetic_case)
         links, selected, skips, scope = layout.make_join()
         data = layout.archives(work, git, patch, links, selected, skips)
-        layout.reserve(work, git, patch)
+        layout.reserve(work, git, patch, data[2])
         manifest = layout.freeze(work, git, patch, selected, skips, scope, *data)
         single = dict(revision=git.revision, tree=git.tree, code_sha256=adapter.code_hashes(),
                       manifest_sha256=manifest, stage="control",
@@ -184,12 +184,16 @@ def test_mixed_order_holds_history_and_byte_replay(mixed):
     assert by_key[tuple(scope["control"])] == control["audit"]["rows"][0]
     cap = by_key[tuple(scope["outside_cap"])]
     assert cap["status"] == "withheld" and "assessment" not in cap
+    assert "outside_stored_cap" in cap["holds"]
     assert {"position": cap["original"]["position"], "category": "outside_cap", "status": "withheld"} in retained
     skipped = by_key[tuple(scope["earlier_skip"])]
     assert skipped["original"]["disposition"] == "skipped"
     assert {"same_trait_selected_elsewhere", "no_unique_existing_example"} <= set(skipped["holds"])
     assert tuple(scope["later_selection"]) not in by_key and tuple(scope["terminal"]) not in by_key
     prior = json.loads((work / adapter.COHORT / "role-review.json").read_bytes())
+    synthetic = extra_description(make_case(SORT))
+    entry = synthetic["sources"][3][synthetic["visit"].protein_id]
+    description = b"".join(line for line in entry.splitlines(keepends=True) if line.startswith(b"DE   "))
     for row in rows:
         old = row["original"]
         pos = str(old["position"])
@@ -201,6 +205,7 @@ def test_mixed_order_holds_history_and_byte_replay(mixed):
         assert row["promotions"] == 0 and row["cohort_action"] == "none"
         assert not {"identity", "snapshot", "context", "membership", "reviewer_kind"} & row.keys()
         proof = row["provenance"]
+        assert proof["description_sha256"] == digest(description)
         assert proof["manifest_sha256"] == result["bindings"]["manifest_sha256"]
         assert proof["source_sha256"] == result["bindings"]["source_sha256"]
         if old["protein_id"] in prior:
@@ -227,6 +232,8 @@ def test_withheld_receipt_cannot_be_rewritten(mixed, change):
     elif change == "duplicate":
         rows[i + 1] = row
     elif change == "proof":
+        assert len(row["provenance"]["description_sha256"]) == 64
+        assert row["provenance"]["description_sha256"] != "0" * 64
         row["provenance"]["description_sha256"] = "0" * 64
     elif change == "hold":
         row["holds"].clear()
@@ -248,11 +255,18 @@ def test_withheld_receipt_cannot_be_rewritten(mixed, change):
         replay(mixed, saved=q.serialized(doc))
 
 
-def test_no_explicit_assessment_can_be_added_to_withheld_item(mixed):
-    rows = json.loads(mixed[3])["audit"]["rows"]
-    held = next(row for row in rows if row.get("status") == "withheld")
-    with pytest.raises(ValueError, match="decision supplied for withheld"):
-        replay(mixed, human={str(held["original"]["position"]): {"kind": "explicit_human_decision", "review": {}}})
+@pytest.mark.parametrize("target", ["withheld", "control"])
+@pytest.mark.parametrize("saved", [False, True])
+def test_no_explicit_assessment_can_be_added_to_withheld_item(mixed, target, saved):
+    (work, _, _, scope), first, release, raw, _ = mixed
+    row, = json.loads(first)["audit"]["rows"]
+    decision = dict(row["assessment"]["review"], reviewer_kind="human")
+    if target == "withheld":
+        row = next(r for r in json.loads(raw)["audit"]["rows"] if r.get("status") == "withheld")
+    human = {str(row["original"]["position"]): {"kind": "explicit_human_decision", "review": decision}}
+    with pytest.raises(ValueError, match="decision supplied for withheld" if target == "withheld" else "replay differs"):
+        adapter.execute(work, release, driver._hash(scope), control=first, human=human,
+                        reader=forbidden, display=io.StringIO(), saved=raw if saved else None)
 
 
 @pytest.mark.parametrize("change", ["missing", "different", "code", "control", "scope"])
@@ -271,11 +285,13 @@ def test_resealed_first_control_is_mandatory(mixed, change, monkeypatch):
         release["replayed_control_sha256"] = digest(first)
     elif change == "control":
         release["scope"]["control"] = release["scope"]["leads"][1]
+        scope_hash = driver._hash(release["scope"])
     elif change == "scope":
         release["scope"]["context_holds"][0] = layout.pair(129, 180)
-    if change != "code":
+    if change not in ("code", "control"):
         monkeypatch.setattr(adapter, "reconstruct", forbidden)
-    with pytest.raises(ValueError):
+    errors = {"control": "saved input drift", "code": "adapter replay differs", "scope": "independent roster"}
+    with pytest.raises(ValueError, match=errors.get(change, "separate release")):
         adapter.execute(work, release, scope_hash, control=first, reader=forbidden, display=io.StringIO())
 
 
@@ -317,6 +333,32 @@ def test_sealed_packet_cannot_smuggle_excluded_text_to_prompt(field):
     with pytest.raises(ValueError, match="subject excluded"):
         review.review(packet, forbidden, display)
     assert display.getvalue() == ""
+
+
+@pytest.mark.parametrize("field, text", [
+    ("description", "DE   First\nDE  short\n"),
+    ("functions", "CC   -!- FUNCTION: First\nCC  short\n"),
+    ("functions", "CC   -!- FUNCTION: First\rCC       second\n"),
+    ("functions", "CC   -!- FUNCTION: First\u2028CC       second\n"),
+])
+def test_no_unchecked_continuation_reaches_display(field, text):
+    packet = review.build_packet(**make_case(SORT))
+    span = packet["context"][field]
+    if field == "functions":
+        span = span[0]
+    span.update(text=text, end=span["start"] + 1, lines_sha256=digest(text.encode()))
+    display = io.StringIO()
+    with pytest.raises(ValueError, match="field layout"):
+        review.review(packet, forbidden, display)
+    assert display.getvalue() == ""
+
+
+def test_wrapped_hyphenated_marker(monkeypatch):
+    import re
+
+    monkeypatch.setattr(d, "EXCLUDE", re.compile("synthetic-marker"))
+    assert review._excluded_span("DE   synthetic-\nDE      marker\n")
+    assert review._excluded_span("CC   -!- FUNCTION: synthetic-\nCC       marker\n")
 
 
 def test_withheld_cap_control_still_requires_frozen_profile_evidence(mixed, monkeypatch):

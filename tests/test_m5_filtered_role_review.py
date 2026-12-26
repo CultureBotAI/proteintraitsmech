@@ -170,15 +170,23 @@ def test_positive_historical_match_with_skip_does_not_bypass_review():
         audit.build_packet(**case)
 
 
-@pytest.mark.parametrize("changes", [
-    {"visits": {PAIR: 3}}, {"authorized_pairs": frozenset()}, {"selected": frozenset({PAIR})},
-    {"reservations": frozenset({(TRAIT, "UniProtKB:MOCK2")})}, {"skips": {PAIR: "unverified"}},
+@pytest.mark.parametrize("changes, message", [
+    ({"visits": {PAIR: 3}}, "frozen visit order"),
+    ({"authorized_pairs": frozenset()}, "not authorized"),
+    ({"selected": frozenset({PAIR})}, "outside review"),
+    ({"reservations": frozenset({(TRAIT, "UniProtKB:MOCK2")})}, "reserved trait"),
+    ({"skips": {PAIR: "ambiguous_or_indirect_role"}}, "skip inconsistent"),
 ])
-def test_no_new_selection_or_invented_skip(changes):
+def test_no_new_selection_or_invented_skip(changes, message):
     case = make_case(MISSED)
     case["history"] = replace(case["history"], **changes)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=message):
         audit.build_packet(**case)
+
+
+def test_historical_wording_match_does_not_authorize_an_invented_skip():
+    with pytest.raises(ValueError, match="unknown historical skip"):
+        audit.build_packet(**make_case(MATCH, skip="unverified"))
 
 
 def test_coverage_membership_and_cap_are_separate_from_role():

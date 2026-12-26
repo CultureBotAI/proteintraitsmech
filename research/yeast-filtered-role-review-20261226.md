@@ -101,7 +101,9 @@ when the other integrity checks pass.
 In the revised receipts, a comparison retains its category and position.
 An assessed comparison always has a `comparison_control` hold, even when
 the provisional role is supported. A withheld comparison has status
-`withheld` and no assessment. A supplied decision file must contain a
+`withheld` and no assessment. A verified classification limit remains a
+separate hold even on a withheld comparison. The renderer checks each
+line prefix before joining wrapped fields. A supplied decision file must contain a
 nonempty map of released positions to explicit, packet-bound decisions.
 The reviewer checks these before prompting for any remaining positions.
 

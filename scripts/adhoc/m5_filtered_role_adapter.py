@@ -24,6 +24,7 @@ No discovery past the terminal pair, projections, writes, or promotion.
 
 import argparse
 from collections import Counter
+from dataclasses import replace
 import io
 import json
 import os
@@ -201,9 +202,11 @@ def _sources(work, plan, revision):
     catalog = json.loads(driver.review._pinned(work / CATALOG, d.CATALOG))
     # The verified plan names the archive. The isolated replay clone can live elsewhere.
     # read_profiles independently verifies the entire stream against q.HASHES.
-    profiles = Path(plan["inputs"]["profiles"])
+    raw_path = plan["inputs"]["profiles"]
+    check(isinstance(raw_path, str), "invalid profile archive path")
+    profiles = Path(raw_path)
     check(profiles.is_absolute() and profiles.parts[-3:] == ("data", "profiles", "profiles.jsonl")
-          and profiles.resolve() == profiles, "invalid profile archive path")
+          and ".." not in profiles.parts and profiles.as_posix() == raw_path, "invalid profile archive path")
     paths = {"dat": work / DAT, "fasta": Path(catalog["local_path"]),
              "profiles": profiles}
     check(plan["inputs"] == {k: str(v) for k, v in paths.items()}
@@ -251,7 +254,8 @@ def _records(revision):
             check(current == old, "historical trait blob drift")
             raw = q.git("cat-file", "blob", f"{revision}:{path}")
             doc = yaml.safe_load(raw)
-            check(doc["identifier"] == trait and doc["trait_axis"] == "SEQUENCE", "trait drift")
+            check(isinstance(doc, dict) and doc.get("identifier") == trait
+                  and doc.get("trait_axis") == "SEQUENCE", "trait drift")
             cache[trait] = path, current, raw, doc
         return cache[trait]
     return get
@@ -380,6 +384,7 @@ def reconstruct(work, release, authorized):
                                  if t.partition(":")[0] in q._CLASSIFICATION_PREFIXES)
                 check(len(classes) == 40 and classes[15] == key[0] and q._MAX_CLASSIFICATIONS == 12,
                       "withheld historical cap evidence drift")
+                item = replace(item, outside_stored_cap=True)
             packets[key] = item
         return packets[key]
 

@@ -74,6 +74,7 @@ class Withheld:
     description_sha256: str
     prior_proof_sha256: str | None
     old_skip_reason: str | None
+    outside_stored_cap: bool = False
 
 
 def _span(lines, start, end, kind):
@@ -83,9 +84,17 @@ def _span(lines, start, end, kind):
 
 
 def _excluded_span(text):
-    # Check both the displayed lines and the field joined across UniProt line breaks.
-    joined = " ".join(" ".join(line[5:].strip() for line in text.splitlines()).split())
-    return historical.EXCLUDE.search(text) or historical.EXCLUDE.search(joined)
+    # Only strip validated field prefixes, using the same lines the reviewer sees.
+    lines = text.splitlines()
+    name = text.startswith("DE   ")
+    continuation = "DE   " if name else "CC       "
+    check(lines and lines == text.removesuffix("\n").split("\n")
+          and (name or text.startswith("CC   -!- FUNCTION:"))
+          and all(line.startswith(continuation) for line in lines[1:]), "invalid field layout")
+    parts = [" ".join(line[5:].split()) for line in lines]
+    joined = " ".join(parts)
+    unwrapped = re.sub(r"(?<=\S)-\n", "-", "\n".join(parts)).replace("\n", " ")
+    return any(historical.EXCLUDE.search(value) for value in (text, joined, unwrapped))
 
 
 def _context(raw, trait, *, skip=None, withholding=None):
@@ -139,6 +148,21 @@ def _context(raw, trait, *, skip=None, withholding=None):
             "historical": {"proof": proof, "reason": reason, "predicates": diagnostics}}
 
 
+def validate_skip(reason):
+    """Match the reason groups emitted by the dated selector and its evidence check."""
+    if reason in ("no_unique_existing_example", "ambiguous_or_indirect_role"):
+        return
+    groups = (
+        ("already_strict", "qualified_or_bound", "not_accession_only_profile"),
+        ("missing_or_ambiguous_DAT_membership", "profile_membership", "stored_classification",
+         "historical_date", "snapshot_sequence_length", "snapshot_reviewed", "snapshot_taxon_id",
+         "snapshot_protein_label", "snapshot_taxon_label"),
+    )
+    check(isinstance(reason, str) and reason and any(
+        reason == ",".join(k for k in group if k in reason.split(",")) for group in groups),
+        "unknown historical skip")
+
+
 def _validate_visit(visit, history, raw):
     pair = visit.trait_id, visit.protein_id
     check(re.fullmatch(r"(?:CDD:cd[0-9]+|InterPro:IPR[0-9]+)", visit.trait_id)
@@ -158,7 +182,8 @@ def _validate_visit(visit, history, raw):
     for accepted in history.selected:
         if accepted[0] == visit.trait_id:
             check(visit.position < history.visits[accepted], "review after same-trait early stop")
-    check(pair not in history.skips or history.skips[pair].strip(), "empty skip reason")
+    if pair in history.skips:
+        validate_skip(history.skips[pair])
     oid = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
     check(oid == visit.record_blob, "record blob drift")
     return history.skips.get(pair)
@@ -262,12 +287,12 @@ def _spans(packet):
     for index, span in enumerate(spans):
         expected = "CC FUNCTION" if index else "DE"
         prefix = "CC   -!- FUNCTION:" if index else "DE   "
-        check(not _excluded_span(span["text"]), "subject excluded")
         check(span["field"] == expected and span["text"].startswith(prefix)
               and digest(span["text"].encode()) == span["lines_sha256"]
               and span["start"] > last
               and span["end"] - span["start"] + 1 == len(span["text"].splitlines()),
               "evidence span mismatch")
+        check(not _excluded_span(span["text"]), "subject excluded")
         last = span["end"]
     return spans
 

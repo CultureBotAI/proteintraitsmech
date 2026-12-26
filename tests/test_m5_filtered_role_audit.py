@@ -115,6 +115,9 @@ def test_early_stop_holds_and_unapproved_expansion_fail_before_loading():
     _, prefix = frozen([first, earlier, second, third], skips={earlier: "already_strict"}, selected=[second])
     release = control(prefix, first)
     assert [r["position"] for r in driver.route(prefix)] == [1, 4]
+    _, rejected = frozen([first], excluded={first: "fragment"})
+    with pytest.raises(ValueError, match="outside reviewable exclusions"):
+        driver.audit(rejected, control(rejected, first), forbidden, reader=forbidden, display=io.StringIO())
     for bad in (control(prefix, second), control(prefix, earlier), control(prefix, key(5)),
                 {**release, "leads": [list(third)]}, {**release, "stage": "followup"},
                 {**release, "prefix_sha256": "0"*64}):
@@ -126,7 +129,7 @@ def test_early_stop_holds_and_unapproved_expansion_fail_before_loading():
         frozen([second, first])
     with pytest.raises(ValueError, match="inconsistent"):
         frozen([first], selected=[first], skips={first: "held"})
-    prefix["rows"][1]["reason"] = "altered"
+    prefix["rows"][1]["reason"] = "qualified_or_bound"
     with pytest.raises(ValueError, match="bind"):
         driver.audit(prefix, release, forbidden, reader=forbidden, display=io.StringIO())
 
@@ -162,6 +165,24 @@ def test_released_followup_replays_control_keeps_prior_skip_and_renders_in_origi
         with pytest.raises(ValueError, match="scope drift"):
             driver.audit(prefix, {**release, field: release[field][1:]}, forbidden,
                          reader=forbidden, display=shown, control=first)
+        duplicate = [release[field][1], *release[field][1:]]
+        with pytest.raises(ValueError, match="scope drift"):
+            driver.audit(prefix, {**release, field: duplicate}, forbidden,
+                         reader=forbidden, display=shown, control=first)
+    swapped = [list(later), *release["negatives"][1:]]
+    with pytest.raises(ValueError, match="outside reviewable exclusions"):
+        driver.audit(prefix, {**release, "negatives": swapped}, forbidden,
+                     reader=forbidden, display=shown, control=first)
+    missing = [list((key(40)[0], target[1])) if tuple(k) == target else k for k in release["leads"]]
+    with pytest.raises(ValueError, match="scope drift"):
+        driver.audit(prefix, {**release, "leads": missing}, forbidden,
+                     reader=forbidden, display=shown, control=first)
+    tampered = q.serialized(dict(json.loads(first), promotions=1))
+    opened.clear()
+    with pytest.raises(ValueError, match="audit replay differs"):
+        driver.audit(prefix, {**release, "replayed_control_sha256": digest(tampered)}, load,
+                     reader=forbidden, display=shown, control=tampered)
+    assert opened == [target]
     opened.clear()
     # A changed role response is permitted only for newly reviewed rows, never for the control.
     replies = iter(answers("direct")*24 + answers("cargo")*6 + answers("direct", "joint_requirement"))
