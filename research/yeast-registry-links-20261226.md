@@ -44,6 +44,31 @@ the trait. Reproducing the original write also requires the private
 preflight ledgers, validation snapshots, archived release files, profiles
 and dispatch records. Keep these outside the public repository.
 
+Use a **separate historical clone** for the replay. Keep its local
+`main` at the released base below, leaving the current project checkout
+alone. Preserve each previous receipt and use a fresh output directory
+for each stage group. The two source PRs are needed in addition to the
+released tree.
+
+* Fetch `refs/pull/1901/head` from the project remote and verify that
+  it resolves to `9e38f165d317be0bf03d8181d7002e86ada71040`.
+  This original review commit is outside the ancestry of the merged
+  tree. The installer compares the two preflight helpers at both commits.
+* Use `refs/pull/1905/head` to obtain the two files introduced here.
+  After setting up the clean replay worktree below, copy just the following blobs to the
+  same relative paths as unstaged files. Do not check out the installed
+  YAML files. Verify each SHA-256 before starting.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/adhoc/m5_yeast_registry_install.py` | `4e1f2c20fc49c5c7d737fe3c797092f119f5a413a9ede38c972d15dba4f31ae6` |
+| `tests/test_m5_yeast_registry_install.py` | `f0d7e20fefdcb6c4cbda43c5595f6e5e1461099b943d2cab90313b313e16ca41` |
+
+Use branch `m5/yeast-registry-20261226` in
+`yeast-rollout-20261226/registry/work` under the private work root.
+The sibling `.temp` needs the original provisional control and the
+rollout directory needs its original dispatch and preparation files.
+
 * Start at `e882ea3c63595a389a10d2a4614b64b2275c9aae` in the assigned
   worktree with a second, complete validation checkout at the same commit.
   Check the original roster SHA-256 against
