@@ -89,7 +89,8 @@ def _index_dat(path, proteins):
     return entries
 
 
-def _resolve(protein, reference_row, profile_row, dat_row):
+def _resolve(protein, reference_row, profile_row, dat_row, *, taxon="NCBITaxon:3702"):
+    """Keep the historical plant default. Other cohorts must name the expected taxon."""
     for row in (dat_row, profile_row, reference_row):
         if isinstance(row, str):
             return row
@@ -99,10 +100,10 @@ def _resolve(protein, reference_row, profile_row, dat_row):
     entry, = parse_flatfile(raw)
     if (entry.accession != protein.removeprefix("UniProtKB:") or "Reviewed;" not in raw.splitlines()[0]
             or reference["uniprot_release"] != "2026_03" or reference["reviewed"] is not True
-            or reference["taxon_id"] != "NCBITaxon:3702" or entry.taxid != "3702"
+            or reference["taxon_id"] != taxon or f"NCBITaxon:{entry.taxid}" != taxon
             or entry.protein_name != reference["protein_label"]
             or entry.sequence_length != reference["sequence_length"] or entry.sequence != reference["sequence"]):
-        return "registry and reviewed Arabidopsis Swiss-Prot DAT disagree"
+        return "registry and reviewed Swiss-Prot DAT disagree"
     changed = re.findall(r"^DT   ([\dA-Z-]+), sequence version (\d+)\.$", raw, re.M)
     if len(changed) != 1 or int(changed[0][1]) != reference.get("sequence_version"):
         return "sequence version mismatch"
