@@ -41,6 +41,20 @@ CATALOGUES = {
 CONTROL = "PF04702.18"
 
 
+class UniqueKeyLoader(yaml.SafeLoader):
+    """Refuse a repeated key, which safe_load would settle by keeping the last value."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            if isinstance(key_node, yaml.ScalarNode):
+                key = self.construct_object(key_node)
+                if key in seen:
+                    raise yaml.constructor.ConstructorError(None, None, "duplicate key", key_node.start_mark)
+                seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
 def git(*args, data=None):
     return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=ROOT, input=data)
 
@@ -114,22 +128,39 @@ def read_traits(revision, models):
         yield model, raw
 
 
+def parse_trait(model, raw, category):
+    """Return a trait record, or name the trait and the field that is wrong."""
+    key = trait_id(model)
+    try:
+        record = yaml.load(raw, Loader=UniqueKeyLoader)
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None)
+        where = f" at line {mark.line + 1}" if mark else ""
+        raise ValueError(f"{key}: {getattr(error, 'problem', None) or 'unreadable YAML'}{where}") from None
+    if not isinstance(record, dict):
+        raise ValueError(f"{key}: record is not a mapping")
+    identity = {"identifier": key, "trait_axis": "SEQUENCE", "trait_category": "SEQ_" + category.upper()}
+    for field, expected in identity.items():
+        if record.get(field) != expected:
+            raise ValueError(f"{key}: unexpected trait identity in {field}")
+    return record
+
+
 def summarize(models, rows, blobs):
     """Distinguish overlap at the trait and exact primary accession levels."""
     changed, populated, canonical = set(), set(), set()
     seen = set()
     for model, raw in blobs:
-        record = yaml.safe_load(raw)
         key = trait_id(model)
-        if (model in seen or record["identifier"] != key or record["trait_axis"] != "SEQUENCE"
-                or record["trait_category"] != "SEQ_" + models[model]["category"].upper()):
-            raise ValueError("unexpected or duplicate Pfam trait identity")
+        record = parse_trait(model, raw, models[model]["category"])
+        if model in seen:
+            raise ValueError(f"{key}: trait read twice")
         seen.add(model)
         if sha(raw) != models[model]["trait_sha256"]:
             changed.add(key)
         examples = record.get("canonical_examples", [])
         if not isinstance(examples, list) or not all(isinstance(e, dict) for e in examples):
-            raise ValueError("malformed canonical example list")
+            raise ValueError(f"{key}: malformed canonical example list")
         for example in examples:
             protein = example.get("protein_id")
             if not isinstance(protein, str) or not UNIPROT_RE.fullmatch(protein):
@@ -154,8 +185,10 @@ def summarize(models, rows, blobs):
 
 
 def audit(traits_revision=None, control=False, plan=False):
+    if traits_revision is not None and not traits_revision.strip():
+        raise ValueError("--traits-revision is blank")
     published = commit("HEAD")
-    current = commit(traits_revision) if traits_revision else published
+    current = published if traits_revision is None else commit(traits_revision)
     models, rows, cohorts = tables(published, control)
     result = dict(tables_revision=published, traits_revision=current, control=control, cohorts=cohorts)
     if not plan:

@@ -2,7 +2,10 @@
 
 import csv
 import io
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -115,3 +118,99 @@ def test_changed_canonical_record_and_exact_overlap():
         ledger.summarize(models, rows, [(model, yaml.safe_dump(record).encode())])
     with pytest.raises(ValueError, match="missing trait"):
         ledger.summarize(models, rows, [])
+
+
+def run_control(tmp_path, *options, raw=None):
+    """Run the command, optionally against a throwaway commit holding only `raw` as the control trait."""
+    env = dict(os.environ)
+    if raw is not None:
+        objects = tmp_path / "objects"
+        objects.mkdir()
+        real = subprocess.check_output(["git", "rev-parse", "--path-format=absolute", "--git-path", "objects"],
+                                       cwd=ROOT, text=True).strip()
+        # New objects stay in tmp_path. The repository's own store is only read.
+        env.update(GIT_OBJECT_DIRECTORY=str(objects), GIT_ALTERNATE_OBJECT_DIRECTORIES=real,
+                   GIT_INDEX_FILE=str(tmp_path / "index"))
+
+        def git(*args, data=None):
+            identity = ["-c", "user.name=test", "-c", "user.email=test"]
+            return subprocess.check_output(["git", *identity, *args], cwd=ROOT, env=env, input=data).decode().strip()
+
+        models, _, _ = ledger.tables("HEAD", True)
+        (trait,) = models.values()
+        path = f"data/traits/sequence/{trait['category']}/pfam/{trait['slug']}.yaml"
+        blob = git("hash-object", "-w", "--stdin", data=raw)
+        git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+        options = (*options, "--traits-revision", git("commit-tree", git("write-tree"), "-m", "test"))
+    return subprocess.run([sys.executable, "-B", ledger.__file__, "--control", *options],
+                          cwd=ROOT, env=env, capture_output=True, text=True)
+
+
+def control_trait():
+    models, rows, _ = ledger.tables("HEAD", True)
+    _, raw = next(ledger.read_traits("HEAD", models))
+    record = yaml.safe_load(raw)
+    record.pop("canonical_examples", None)
+    return record, rows[0]["protein_id"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("duplicate", ["canonical_examples", "identifier", "protein_id"])
+def test_duplicate_yaml_key_stops_the_audit(tmp_path, duplicate, reverse):
+    record, protein = control_trait()
+    listed = "canonical_examples:\n- protein_id: %s\n"
+    if duplicate == "canonical_examples":
+        pair = ["canonical_examples: []\n", listed % protein]
+    elif duplicate == "identifier":
+        pair = [f"identifier: {record.pop('identifier')}\n", "identifier: Pfam:PF00001\n"]
+    else:
+        pair = [listed % protein, "  protein_id: 1\n"]
+        if reverse:
+            pair = [listed % 1, f"  protein_id: {protein}\n"]
+    if reverse and duplicate != "protein_id":
+        pair.reverse()
+    done = run_control(tmp_path, raw=(yaml.safe_dump(record) + "".join(pair)).encode())
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "Pfam:PF04702: duplicate key" in done.stderr
+
+
+def test_unique_keys_in_a_changed_revision_are_counted(tmp_path):
+    record, protein = control_trait()
+    record["canonical_examples"] = [{"protein_id": protein}]
+    done = run_control(tmp_path, raw=yaml.safe_dump(record).encode())
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout)
+    assert result["traits_revision"] != result["tables_revision"]
+    assert result["coverage"]["pairs_in_canonical_examples"] == 1
+
+
+@pytest.mark.parametrize("mode", [(), ("--plan",)])
+@pytest.mark.parametrize("revision", ["", "  ", "no-such-revision"])
+def test_unusable_traits_revision_is_not_replaced_by_head(tmp_path, revision, mode):
+    done = run_control(tmp_path, *mode, "--traits-revision", revision)
+    assert done.returncode != 0
+    assert done.stdout == ""
+
+
+def test_omitted_traits_revision_uses_head(tmp_path):
+    done = run_control(tmp_path, "--plan")
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout)
+    assert result["traits_revision"] == result["tables_revision"] == ledger.commit("HEAD")
+
+
+@pytest.mark.parametrize("damage,problem", [
+    (lambda record: [record], "not a mapping"),
+    (lambda record: {}, "identifier"),
+    (lambda record: record | {"trait_axis": "STRUCTURE"}, "trait_axis"),
+    (lambda record: record | {"trait_category": "SEQ_OTHER"}, "trait_category"),
+    (lambda record: record | {"canonical_examples": "none"}, "canonical example list"),
+])
+def test_error_names_the_damaged_trait(damage, problem):
+    models, rows, _ = ledger.tables("HEAD", False)
+    blobs = list(ledger.read_traits("HEAD", models))
+    model, raw = blobs[200]
+    blobs[200] = model, yaml.safe_dump(damage(yaml.safe_load(raw))).encode()
+    with pytest.raises(ValueError, match=f"^{ledger.trait_id(model)}: .*{problem}"):
+        ledger.summarize(models, rows, blobs)
