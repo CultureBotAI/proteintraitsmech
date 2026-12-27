@@ -39,9 +39,15 @@ disposition per trait.
 | --- | ---: |
 | Reversible identity projection | 55 |
 | No shortlisted accession in the stored examples | 26 |
-| Source context missing or excluded | 25 |
+| No nonempty Swiss-Prot FUNCTION block | 25 |
 | Already linked or qualified | 7 |
 | Exact family outside the 12 stored classifications | 3 |
+
+The private receipt records each skipped trait's position and first reason
+(#1946). The 25 missing-context cases are distinct from explicit source
+exclusions, which accounted for zero skips. A missing FUNCTION block does
+not establish a biological absence. The 61 skips and 55 projections
+partition the 116 traits with no overlap.
 
 ## What a projection verifies
 

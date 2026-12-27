@@ -57,6 +57,7 @@ def test_only_one_projection_until_exact_control_replay():
     assert raw == task.preview("batch", {}, groups, evaluate, control)
     result = json.loads(raw)
     assert result["rows"][:1] == json.loads(control)["rows"]
+    assert result["skipped"] == [{"position": 1, "trait_id": "A", "reason": "no_stored_match"}]
     assert result["traits_checked"] == 3 and result["reasons"] == {"no_stored_match": 1}
     assert result["projected_gains"] == 2 and result["proteins"] == 1
     assert result["writes"] == result["promotions"] == 0
@@ -64,7 +65,25 @@ def test_only_one_projection_until_exact_control_replay():
         task.preview("control", {}, {"A": ["X"]}, evaluate)
 
 
-@pytest.mark.parametrize("variant", ["fragment", "later", "description", "absent"])
+def test_control_binds_individual_holds_even_with_equal_counts():
+    groups = {"A": ["X"], "B": ["Y"], "C": ["Z"]}
+    reasons = {"A": "excluded_source", "B": "missing_function_context"}
+
+    def evaluate(trait, ids):
+        if trait in reasons:
+            return None, reasons[trait]
+        return dict(trait_id=trait, protein_id=ids[0], unchanged_siblings=0,
+                    record_path=f"data/traits/sequence/{trait}.yaml"), ""
+
+    control = task.preview("control", {}, groups, evaluate)
+    reasons["A"], reasons["B"] = reasons["B"], reasons["A"]
+    changed = task.preview("control", {}, groups, evaluate)
+    assert json.loads(control)["reasons"] == json.loads(changed)["reasons"]
+    with pytest.raises(ValueError, match="control replay"):
+        task.preview("batch", {}, groups, evaluate, control)
+
+
+@pytest.mark.parametrize("variant", ["fragment", "later", "description", "absent", "empty"])
 def test_source_context(variant):
     args = [] if variant == "absent" else [MISSED]
     if variant == "later":
@@ -72,7 +91,10 @@ def test_source_context(variant):
     raw = make_case(*args, flags="Fragment" if variant == "fragment" else "")["sources"][3][PID]
     if variant == "description":
         raw = raw.replace(b"Amber test", b"Drug\nDE            efflux")
-    assert not task.source_ok(raw)
+    if variant == "empty":
+        raw = raw.replace(MISSED.encode(), b" ")
+    expected = "missing_function_context" if variant in ("absent", "empty") else "excluded_source"
+    assert task.source_reason(raw) == expected
 
 
 @pytest.mark.parametrize("variant,reason", [

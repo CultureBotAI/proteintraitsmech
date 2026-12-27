@@ -1,4 +1,4 @@
-"""Private read-only registry preview after PTM #1939, 2026-12-27.
+"""Private read-only registry preview after PTM #1939 (#1946), 2026-12-27.
 
 Inputs are the merged Git tree, archived M5 decisions and frozen Swiss-Prot
 sources. Run plan, then control. Inspect the private receipt before supplying
@@ -86,7 +86,7 @@ def shortlist(links, refs, closed):
     return dict(groups)
 
 
-def source_ok(raw):
+def source_reason(raw):
     """Apply subject exclusions to the whole description and every FUNCTION block."""
     lines = raw.decode().splitlines(keepends=True)
     de = [i for i, line in enumerate(lines) if line.startswith("DE   ")]
@@ -101,8 +101,12 @@ def source_ok(raw):
                 j += 1
             spans.append("".join(lines[i:j]))
     _, reason = d.role(raw)
-    return (len(spans) > 1 and reason not in {"fragment", "excluded_subject"}
-            and not any(pre.review._excluded_span(span) for span in spans))
+    if reason in {"fragment", "excluded_subject"} or any(pre.review._excluded_span(s) for s in spans):
+        return "excluded_source"
+    if not any("".join(line[5:] for line in block.splitlines()).partition("FUNCTION:")[2].strip()
+               for block in spans[1:]):
+        return "missing_function_context"
+    return ""
 
 
 def project(trait, ids, records, sources, bound):
@@ -119,8 +123,8 @@ def project(trait, ids, records, sources, bound):
     before = d.coverage(doc, path, refs)
     if any(before[k] for k in ("linked", "qualified", "strict")):
         return None, "already_linked_or_qualified"
-    if not source_ok(dat[pid]):
-        return None, "source_context"
+    if reason := source_reason(dat[pid]):
+        return None, reason
     identity, changed, _, classes = q.identity(pid, sources)
     snap = pre.review._snapshot(SimpleNamespace(trait_id=trait, protein_id=pid),
                                 doc, refs, profiles[pid][0], changed, classes)
@@ -137,32 +141,35 @@ def project(trait, ids, records, sources, bound):
     return {**{key: evidence[key] for key in FIELDS}, "identity": identity}, ""
 
 
-def receipt(meta, stage, rows, counts, control=None):
+def receipt(meta, stage, rows, skipped, control=None):
+    counts = Counter(item["reason"] for item in skipped)
     return serialized({**meta, "stage": stage, "control_sha256": control, "rows": rows,
-                       "reasons": dict(counts), "traits_checked": len(rows) + sum(counts.values()),
+                       "skipped": skipped, "reasons": dict(counts), "traits_checked": len(rows) + len(skipped),
                        "projected_gains": len(rows), "proteins": len({r["protein_id"] for r in rows}),
                        "unchanged_siblings": sum(r["unchanged_siblings"] for r in rows),
                        "writes": 0, "promotions": 0, "status": "preview_only"})
 
 
 def preview(stage, meta, groups, evaluate, expected=None):
-    rows, counts, control = [], Counter(), None
-    for trait, ids in groups.items():
+    rows, skipped, control = [], [], None
+    for position, (trait, ids) in enumerate(groups.items(), 1):
         row, reason = evaluate(trait, ids)
         if reason:
-            counts[reason] += 1
+            check(row is None, "ambiguous disposition")
+            skipped.append({"position": position, "trait_id": trait, "reason": reason})
             continue
         check(row["trait_id"] == trait and row["protein_id"] in ids, "wrong carrier")
         rows.append(row)
         if len(rows) == 1:
-            raw = receipt(meta, "control", rows, counts)
+            raw = receipt(meta, "control", rows, skipped)
             if stage == "control":
                 return raw
             check(stage == "batch" and raw == expected, "control replay differs")
             control = digest(raw)
-    check(control and len(rows) + sum(counts.values()) == len(groups), "no control or incomplete batch")
+    check(control and len(rows) + len(skipped) == len(groups)
+          and {r["trait_id"] for r in rows + skipped} == groups.keys(), "no control or incomplete batch")
     install.check_unique(rows, [])
-    return receipt(meta, stage, rows, counts, control)
+    return receipt(meta, stage, rows, skipped, control)
 
 
 def main(argv=None):
@@ -196,7 +203,7 @@ def main(argv=None):
             "order_sha256": digest(serialized(list(groups.items()))), "traits": len(groups),
             "profile_pairs": sum(map(len, groups.values())), "profile_proteins": len(ids)}
     if args.stage == "plan":
-        output = receipt(meta, "plan", [], {})
+        output = receipt(meta, "plan", [], [])
     else:
         sources = (*indexes, q.dat_index(paths["dat"], ids), q.fasta_index(paths["fasta"], ids))
         adapter._shared_pins(reserved, sources)
