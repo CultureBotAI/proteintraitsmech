@@ -6,8 +6,8 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled on **2026-12-26** for M5 sequence examples at
-[main after #1864](https://github.com/CultureBotAI/proteintraitsmech/commit/e882ea3c63595a389a10d2a4614b64b2275c9aae).
+_Last reconciled on **2026-12-27** for M5 sequence examples at
+[main after #1907](https://github.com/CultureBotAI/proteintraitsmech/commit/818982b5a384f07faf4b580950c8fd4b7700c9f6).
 Other sections retain their historical dates._
 
 ## M5 sequence examples
@@ -18,21 +18,23 @@ Other sections retain their historical dates._
 - **Done 2026-12-26 (#1901)** — the [preflight](research/yeast-sequence-preflights-20261226.md)
   checked 25 additional pairs on 20 yeast proteins. All 337 previously
   reserved traits stayed outside the roster.
-- **Installation on this branch** — [25 legacy examples](research/yeast-registry-links-20261226.md)
-  across 18 CDD and seven InterPro traits gain sequence identities.
+- **Done 2026-12-26 (#1905)** — [25 legacy examples](research/yeast-registry-links-20261226.md)
+  across 18 CDD and seven InterPro traits gained sequence identities.
   Count the first control once. No evidence status or coordinates change.
-- **Before wider selection** — [#1902](https://github.com/CultureBotAI/proteintraitsmech/issues/1902)
-  tracks a separate review of wording misses within the archived prefix.
-  Keep its provisional role assessments, the 131 original skips and the
-  installed identities separate. No additional link is authorized.
+- **Done 2026-12-26 (#1907)** — a separate [review of wording misses](research/yeast-filtered-role-review-20261226.md)
+  within the archived prefix closed #1902. Keep its provisional role
+  assessments, the 131 original skips and the installed identities
+  separate. It added no links and no additional link is authorized.
 
-**Canonical coverage.** The M5 census at trait tree
-`d58996cff38dcf9da0b429535e5f86e78fecad5f` counted 29,717 of
-429,421 traits with a sequence-backed canonical example. Of the 399,704
-gaps, 48,206 had a registry accession match. Applying the verified gains
-to that baseline gives 29,727 covered and 399,694 gaps after #1903,
-then **29,752 covered and 399,669 gaps** with these 25 links.
-These counts use the changed traits and unchanged registry.
+**Canonical coverage.** A full census on 2026-12-27 at trait tree
+`b164e1074e7132a8709d407dd84061facd7aadb4` (main after #1907) counted
+**29,752 of 429,421 traits** with a sequence-backed canonical example.
+Of the **399,669 gaps**, 48,171 have a registry accession match. The same
+run on the earlier tree `d58996cff38dcf9da0b429535e5f86e78fecad5f`
+reproduced its 29,717 covered, 399,704 gaps and 48,206 matches, so the
+35 links from #1903 and #1905 account for the whole change. The registry
+is unchanged. The counts come from the census script in #1569, run with
+`scripts/adhoc/run_sequence_census_in_parts.py`.
 
 - **Done 2026-12-24 (#1595)** — 95 Arabidopsis examples gained sequence links.
 - **Done 2026-12-25 (#1886)** — 257 additional links on 126 proteins,
