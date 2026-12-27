@@ -60,9 +60,9 @@ on tree `d58996cff38dcf9da0b429535e5f86e78fecad5f`.
   including 200 InterPro and 57 Pfam traits. Keep the 53 holds separate
   until exact family membership can be established. See the
   [replay guide](https://github.com/CultureBotAI/proteintraitsmech/blob/3f829ae397431b4c7fdf92f5606a72ae82527e51/research/model-organism-sequence-links.md).
-- **Open** — Replay only the six-file change from #1884 on current main
-  as tracked in #1900. A direct retarget includes previously merged work.
-  Keep the historical selector and avoid counting #1886 twice.
+- **Done 2026-12-27 (#1938)** — the six-file replay of #1884 closed
+  #1900. The historical preview covers the same 257 identities installed
+  in #1886. Count them once.
 - **Reviewed, open** — #1882 reports 508 selected pairs on 402 traits
   and 455 proteins inferred by sequence annotation (ISA). Keep these
   counts separate from canonical coverage. Forty historical rows lack
