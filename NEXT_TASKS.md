@@ -26,11 +26,15 @@ Other sections retain their historical dates._
   separate. That review added no links.
 - **Done 2026-12-27 (#1935, #1937)** — the identity preflight projected
   22 links. The first control gained its sequence link in #1937.
-- **2026-12-27 follow-up** — the other 21 existing examples gained
+- **Done 2026-12-27 (#1939)** — the other 21 existing examples gained
   registry links across 13 CDD and eight InterPro traits on 16 yeast
   proteins. These are legacy examples. All 58 sibling examples, the
   control, coordinates and qualification statuses stayed unchanged.
   Keep the two withheld leads and eight comparison cases excluded.
+- **Preview 2026-12-27** — the [next registry checks](research/registry-component-preview-20261227.md)
+  projected 55 links across 30 yeast and 25 Arabidopsis traits. Keep the
+  private roster separate from installed counts. Review and obtain owner
+  approval before linking any of these examples.
 
 **Canonical coverage.** The registry stayed fixed at 14,024 proteins
 across these three counts of 429,421 traits. Each row counts traits
@@ -40,7 +44,7 @@ with at least one sequence-backed canonical example.
 | --- | ---: | ---: | ---: |
 | After #1907, unchanged in #1936, `b164e1074e7132a8709d407dd84061facd7aadb4` | 29,752 | 399,669 | 48,171 |
 | After #1937, `69de5537791bb6e5bf422f65775ef20a10bf236b` | 29,753 | 399,668 | 48,170 |
-| Follow-up, `66942e8a59756799ee3f7de13e804b31cabc23e0` | 29,774 | 399,647 | 48,149 |
+| After #1939, `66942e8a59756799ee3f7de13e804b31cabc23e0` | 29,774 | 399,647 | 48,149 |
 
 The 2026-12-27 recount used `scripts/adhoc/count_sequence_example_gaps.py`
 from [#1569 at 0f5cdd91](https://github.com/CultureBotAI/proteintraitsmech/blob/0f5cdd91af0240867fa2564f2bfcb9c709b99720/scripts/adhoc/count_sequence_example_gaps.py)
