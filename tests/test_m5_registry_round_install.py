@@ -1,0 +1,121 @@
+"""PTM #1954 follow-up, 2026-12-28. Exercise the real writer on invented examples."""
+
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/adhoc"))
+sys.path.insert(0, str(ROOT / "tests"))
+import m5_registry_round_install as task  # noqa: E402
+from test_m5_registry_component_install import example  # noqa: E402,F401
+
+
+@pytest.fixture
+def preview(example, monkeypatch):  # noqa: F811
+    _, paths, rows = example
+    root = task.io.ROOT
+    refs = task.prior.replay()
+    revision = task.io.revision
+    monkeypatch.setattr(task.io, "revision", lambda spec: task.prior.BASE if spec == "HEAD" else revision(spec))
+    monkeypatch.setattr(task, "ROOT", root)
+    monkeypatch.setattr(task, "COUNT", len(rows))
+    monkeypatch.setattr(task, "workspace", lambda _: "a" * 64)
+    monkeypatch.setattr(task, "inputs", lambda _: rows)
+    monkeypatch.setattr(task.io.post, "grounding", lambda *_: (refs, {}))
+
+    def run(scope, plan=None, first=None):
+        args = SimpleNamespace(scope=scope, apply=plan is not None, round=root)
+        return task.execute(args, plan, first)
+
+    return run, paths, rows
+
+
+def test_one_then_rest_without_rewriting(preview):
+    run, files, rows = preview
+    originals = task.io.metadata(rows)
+    plan = run("one")
+    assert task.io.metadata(rows) == originals
+    first = run("one", plan)
+    assert json.loads(first)["writes"] == 1
+    assert all(task.io.metadata(rows)[r["record_path"]] == originals[r["record_path"]] for r in rows[1:])
+    assert json.loads(run("one", plan))["writes"] == 0
+    rest = run("rest", first=first)
+    assert json.loads(rest)["rows"] == rows[1:]
+    result = json.loads(run("rest", rest, first))
+    assert result["writes"] == 2
+    assert result["readback"] == {"examples": 6, "strict_gains": 3, "unchanged_siblings": 3,
+                                  "reversals": 3, "qualification_changes": 0, "coordinate_changes": 0}
+    before = task.io.metadata(rows)
+    assert json.loads(run("rest", rest, first))["writes"] == 0
+    assert before == task.io.metadata(rows)
+    for path, row in zip(files, rows, strict=True):
+        assert task.digest(path.read_bytes()) == row["projected_sha256"]
+
+
+@pytest.mark.parametrize("drift", ["first", "repeat", "pin", "target", "other", "order", "plan", "position"])
+def test_fail_before_writing_the_rest(preview, monkeypatch, drift):
+    run, files, rows = preview
+    plan = run("one")
+    first = run("one", plan)
+    rest = run("rest", first=first)
+    if drift == "first":
+        first += b" "
+    elif drift == "repeat":
+        first = run("one", plan)
+    elif drift == "pin":
+        rows[-1]["added_fields"]["sequence_version"] = True
+    elif drift in ("target", "other"):
+        path = files[0 if drift == "target" else -1]
+        path.write_bytes(path.read_bytes() + b"\n")
+    elif drift == "order":
+        rows[1:] = rows[:0:-1]
+    elif drift == "plan":
+        rest += b" "
+    else:
+        rows[-1]["example_number"] = 2
+    before = task.io.metadata(rows)
+    monkeypatch.setattr(task.io.writer, "apply_eligible", lambda *_: pytest.fail("unexpected write"))
+    with pytest.raises(ValueError):
+        run("rest", rest, first)
+    assert before == task.io.metadata(rows)
+
+
+def test_scope_and_repeat_require_whole_prefix():
+    assert task.phase("one", [False]*73, False) == (0, 1, False)
+    assert task.phase("rest", [True] + [False]*72, False) == (1, 73, False)
+    assert task.phase("rest", [True]*73, True) == (1, 73, True)
+    for flags in ([False]*73, [True]*72, [True]*72 + [False], [False] + [True]*72):
+        with pytest.raises(ValueError):
+            task.phase("rest", flags, True)
+
+
+@pytest.mark.parametrize("option", [["--apply"], ["--plan", "file"], ["--first-sha256", "unused"]])
+def test_historical_inspection_cannot_install(monkeypatch, option):
+    monkeypatch.setattr(sys, "argv", ["test", "inspect-all", "--round", ".", *option])
+    monkeypatch.setattr(task, "execute", lambda *_: pytest.fail("unexpected installation path"))
+    monkeypatch.setattr(task, "inspect", lambda *_: pytest.fail("unexpected source access"))
+    with pytest.raises(ValueError, match="inspection is read-only"):
+        task.main()
+
+
+def test_drop_raw_evidence_and_preserve_holds():
+    def row(i):
+        return dict(trait_id=f"test:{i}", protein_id="test", record_path=f"data/traits/sequence/test/{i}.yaml",
+                    blob="oid", record_sha256="before", projected_sha256="after", added_fields={},
+                    example_number=1, unchanged_siblings=0, prior={}, function_evidence="private")
+
+    new = dict(rows=[row(i) for i in range(50)], skipped=[row(i) for i in range(50, 103)],
+               writes=0, promotions=0)
+    new["rows"][0].update(trait_id="InterPro:IPR018808", protein_id="UniProtKB:P25623")
+    earlier = dict(rows=[dict(row(i), disposition="identity_only" if i < 126 else "outside_stored_cap")
+                         for i in range(103, 128)], writes=0, promotions=0)
+    active = task.select(new, earlier)
+    assert len(active) == 73 and active[-1]["trait_id"] == "test:125"
+    assert all("function_evidence" not in item for item in active)
+    new["skipped"][-1]["trait_id"] = "test:125"
+    with pytest.raises(ValueError, match="identity partition"):
+        task.select(new, earlier)
