@@ -31,13 +31,17 @@ Other sections retain their historical dates._
   proteins. These are legacy examples. All 58 sibling examples, the
   control, coordinates and qualification statuses stayed unchanged.
   Keep the two withheld leads and eight comparison cases excluded.
-- **Preview 2026-12-27** — the [next registry checks](research/registry-component-preview-20261227.md)
-  projected 55 links across 30 yeast and 25 Arabidopsis traits. Keep the
-  private roster separate from installed counts. Review and obtain owner
-  approval before linking any of these examples.
+- **Installation 2026-12-27** — the [55 links reviewed in #1945](research/registry-component-preview-20261227.md)
+  now cover 30 yeast and 25 Arabidopsis traits on 35 proteins. Each of
+  the 46 InterPro and nine CDD records gained its first sequence-backed
+  example. All 308 siblings, coordinates and qualification statuses
+  stayed unchanged. Both repeat runs wrote zero records. The
+  [installer](scripts/adhoc/m5_registry_component_install.py) checks the
+  first write before the other 54. Keep all 61 skips in the private
+  exclusion list from #1946.
 
 **Canonical coverage.** The registry stayed fixed at 14,024 proteins
-across these three counts of 429,421 traits. Each row counts traits
+across these four counts of 429,421 traits. Each row counts traits
 with at least one sequence-backed canonical example.
 
 | Trait tree | Covered | Gaps | Gaps with a registry accession match |
@@ -45,6 +49,7 @@ with at least one sequence-backed canonical example.
 | After #1907, unchanged in #1936, `b164e1074e7132a8709d407dd84061facd7aadb4` | 29,752 | 399,669 | 48,171 |
 | After #1937, `69de5537791bb6e5bf422f65775ef20a10bf236b` | 29,753 | 399,668 | 48,170 |
 | After #1939, `66942e8a59756799ee3f7de13e804b31cabc23e0` | 29,774 | 399,647 | 48,149 |
+| Installation after #1945, `e8e7099e1e58081be836e16b20ded4329f4eca2f` | 29,829 | 399,592 | 48,094 |
 
 The 2026-12-27 recount used `scripts/adhoc/count_sequence_example_gaps.py`
 from [#1569 at 0f5cdd91](https://github.com/CultureBotAI/proteintraitsmech/blob/0f5cdd91af0240867fa2564f2bfcb9c709b99720/scripts/adhoc/count_sequence_example_gaps.py)
