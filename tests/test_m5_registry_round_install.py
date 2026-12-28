@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/adhoc"))
 sys.path.insert(0, str(ROOT / "tests"))
 import m5_registry_round_install as task  # noqa: E402
+import m5_registry_scope_1960 as screen  # noqa: E402
+import check_registry_scope_1960 as summary  # noqa: E402
 from test_m5_registry_component_install import example  # noqa: E402,F401
 
 
@@ -24,7 +26,7 @@ def preview(example, monkeypatch):  # noqa: F811
     monkeypatch.setattr(task, "ROOT", root)
     monkeypatch.setattr(task, "COUNT", len(rows))
     monkeypatch.setattr(task, "workspace", lambda _: "a" * 64)
-    monkeypatch.setattr(task, "inputs", lambda _: rows)
+    monkeypatch.setattr(task, "screened", lambda _: rows)
     monkeypatch.setattr(task.io.post, "grounding", lambda *_: (refs, {}))
 
     def run(scope, plan=None, first=None):
@@ -85,17 +87,17 @@ def test_fail_before_writing_the_rest(preview, monkeypatch, drift):
 
 
 def test_scope_and_repeat_require_whole_prefix():
-    assert task.phase("one", [False]*73, False) == (0, 1, False)
-    assert task.phase("rest", [True] + [False]*72, False) == (1, 73, False)
-    assert task.phase("rest", [True]*73, True) == (1, 73, True)
-    for flags in ([False]*73, [True]*72, [True]*72 + [False], [False] + [True]*72):
+    assert task.phase("one", [False]*70, False) == (0, 1, False)
+    assert task.phase("rest", [True] + [False]*69, False) == (1, 70, False)
+    assert task.phase("rest", [True]*70, True) == (1, 70, True)
+    for flags in ([False]*70, [True]*69, [True]*69 + [False], [False] + [True]*69, [True]*73):
         with pytest.raises(ValueError):
             task.phase("rest", flags, True)
 
 
 @pytest.mark.parametrize("option", [["--apply"], ["--plan", "file"], ["--first-sha256", "unused"]])
 def test_historical_inspection_cannot_install(monkeypatch, option):
-    monkeypatch.setattr(sys, "argv", ["test", "inspect-all", "--round", ".", *option])
+    monkeypatch.setattr(sys, "argv", ["test", "inspect-all", "--round", ".", "--reconciliation", ".", *option])
     monkeypatch.setattr(task, "execute", lambda *_: pytest.fail("unexpected installation path"))
     monkeypatch.setattr(task, "inspect", lambda *_: pytest.fail("unexpected source access"))
     with pytest.raises(ValueError, match="inspection is read-only"):
@@ -119,3 +121,61 @@ def test_drop_raw_evidence_and_preserve_holds():
     new["skipped"][-1]["trait_id"] = "test:125"
     with pytest.raises(ValueError, match="identity partition"):
         task.select(new, earlier)
+
+
+@pytest.mark.parametrize("error", ["release", "reorder", "overlap", "control", "extra", "decision", "missing"])
+def test_cross_round_holds_cannot_be_released(error):
+    rows = [dict(protein_id=str(i if i != 46 else 45), trait_id=str(i)) for i in range(1, 74)]
+
+    def receipt():
+        decisions = [dict(rank=i, row_sha256=task.digest(task.serialized(row)),
+                          holds=["source"] if i in (41, 45, 46) else [])
+                     for i, row in enumerate(rows, 1)]
+        return dict(stage="all", base=task.PREVIEW, qa=task.SCOPE["lead/batch-qa.md"],
+                    manifest=task.SCOPE["continuation/receipts/SHA256SUMS"],
+                    control_sha256=task.SCOPE["scope-one.json"], remaining=70, held=[41, 45, 46],
+                    selection=task.digest(task.serialized(rows)), rows=decisions, writes=0, approvals=0)
+
+    review = receipt()
+    selected = task.reconcile(rows, review)
+    assert selected == [row for row in rows if row["protein_id"] not in {"41", "45"}]
+    if error == "release":
+        review["rows"][40]["holds"] = []
+    elif error == "reorder":
+        review["rows"].reverse()
+    elif error == "overlap":
+        rows[-1]["protein_id"] = "45"
+        review = receipt()
+    elif error == "control":
+        review["control_sha256"] = "changed"
+    elif error == "extra":
+        rows.append(dict(protein_id="74", trait_id="74"))
+    elif error == "decision":
+        review["rows"][-1]["row_sha256"] = "bad"
+    else:
+        review["rows"].pop()
+    with pytest.raises(ValueError):
+        task.reconcile(rows, review)
+
+
+def test_scope_screen_checks_keywords_and_synonyms():
+    old = SimpleNamespace(blocked=lambda text: "excluded" in text)
+    assert screen.source_blocked(old, b"DE   label\nKW   excluded", "name", "profile")
+    assert not screen.source_blocked(old, b"DE   label\n", "name", "profile")
+    assert screen.record_blocked(old, "path", {"label": "label", "synonyms": ["excluded"]})
+
+
+def test_aggregate_cannot_reuse_withheld_protein(monkeypatch):
+    monkeypatch.setattr(task, "HELD", [2])
+
+    def row(i, pid):
+        return dict(trait_id=str(i), protein_id=pid, record_path=f"data/traits/sequence/{i}.yaml",
+                    unchanged_siblings=1)
+
+    first, held = row(1, "ok"), row(2, "hold")
+    report = summary.audit([first, held], [first], [row(3, "ok")])
+    assert report["combined"] == dict(traits=2, proteins=1, siblings=2)
+    with pytest.raises(ValueError, match="held carrier reused"):
+        summary.audit([first, held], [first], [row(3, "hold")])
+    with pytest.raises(ValueError, match="overlap"):
+        summary.audit([first, held], [first], [first])

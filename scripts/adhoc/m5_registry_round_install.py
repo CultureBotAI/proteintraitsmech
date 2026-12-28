@@ -1,7 +1,8 @@
-"""PTM #1954, 2026-12-28. Install only the reviewed 50 + 23 legacy sequence identities.
+"""PTM #1954 and #1960, 2026-12-28. Limit the original 73 identities to the 70 in scope.
 
 Run from an isolated checkout of the merged tree with -B. Supply the private
-sequence-round-20261228 directory as --round. Keep stdout private. Inspect a
+sequence-round-20261228 directory as --round and its follow-up archive as
+--reconciliation. Keep stdout private. Inspect a
 one-record plan before --apply with --plan and --plan-sha256. Repeat the same
 apply for zero writes. After independent readback pass --first and --first-sha256
 from the first apply to rest at all stages. No role, site or qualification edits.
@@ -35,7 +36,16 @@ PINS = {
     "lead/registry-qa.md": "dbffee2ec3270c86e7b3ffbc999083cf435afb818ea3e0852441edc66cf3729f",
     "lead/context-qa.md": "a393e8c10dfef465c6c4847290129f7a64118797f8ec0236924e517a5986273f",
 }
-COUNT = 73
+REVIEWED = 73
+COUNT = 70
+HELD = [41, 45, 46]
+SCOPE = {
+    "lead/batch-qa.md": "50f6461b6a4809ddd84fccd439a93903aef9d706779476d88a6223b8adf44b76",
+    "scope-one.json": "5ef7eb73b14d96fab44e7db8d89507b9c32b3e9a9437bd61a37de839e7a57448",
+    "scope-all.json": "22302ff2caaf9a1248d0eaf667a39c9b8238cdda7fe8d21de4c0b804567aedf1",
+    "scope-repeat.json": "22302ff2caaf9a1248d0eaf667a39c9b8238cdda7fe8d21de4c0b804567aedf1",
+    "continuation/receipts/SHA256SUMS": "94f5c38f233d3bfb301f34828d3a5fb7e7c850327464453068118909e71ea57d",
+}
 
 
 def workspace(base):
@@ -61,8 +71,8 @@ def select(batch, context):
           "wrong reviewed scope")
     rows = batch["rows"] + [r for r in context["rows"] if r["disposition"] == "identity_only"]
     holds = batch["skipped"] + [r for r in context["rows"] if r["disposition"] == "outside_stored_cap"]
-    check(len(batch["rows"]) == 50 and len(context["rows"]) == 25 and len(rows) == COUNT
-          and len(holds) == 55 and len({r["trait_id"] for r in rows + holds}) == COUNT + len(holds),
+    check(len(batch["rows"]) == 50 and len(context["rows"]) == 25 and len(rows) == REVIEWED
+          and len(holds) == 55 and len({r["trait_id"] for r in rows + holds}) == REVIEWED + len(holds),
           "wrong identity partition")
     io.check_unique(rows, [])
     check(pair(rows[0]) == ("InterPro:IPR018808", "UniProtKB:P25623"), "wrong first carrier")
@@ -75,10 +85,41 @@ def select(batch, context):
 def inputs(root):
     data = {path: io.pinned(root / path, sha) for path, sha in PINS.items()}
     summary = json.loads(data["context/joined-final.json"])
-    check(summary["identity_previews"] == COUNT and summary["role_review"]["direct_role_approvals"] == 0
+    check(summary["identity_previews"] == REVIEWED and summary["role_review"]["direct_role_approvals"] == 0
           and summary["siblings_unchanged"] == 363 and summary["writes"] == summary["promotions"] == 0,
           "unrecognized QA summary")
     return select(json.loads(data["registry/.temp/batch.json"]), json.loads(data["context/batch.json"]))
+
+
+def reconcile(rows, review):
+    decisions = review["rows"]
+    check(review["stage"] == "all" and review["base"] == PREVIEW
+          and review["qa"] == SCOPE["lead/batch-qa.md"]
+          and review["manifest"] == SCOPE["continuation/receipts/SHA256SUMS"]
+          and review["control_sha256"] == SCOPE["scope-one.json"]
+          and review["selection"] == digest(serialized(rows))
+          and review["writes"] == review["approvals"] == 0
+          and len(decisions) == len(rows) == REVIEWED, "wrong reconciliation")
+    keep, held, blocked = [], [], set()
+    for rank, (row, decision) in enumerate(zip(rows, decisions, strict=True), 1):
+        check(decision["rank"] == rank and decision["row_sha256"] == digest(serialized(row)),
+              "reordered or changed projection")
+        if decision["holds"] == []:
+            keep.append(row)
+        else:
+            check("source" in decision["holds"], "unexpected hold")
+            held.append(rank)
+            blocked.add(row["protein_id"])
+    check(held == review["held"] == HELD and len(keep) == review["remaining"] == COUNT
+          and len(blocked) == 2 and blocked.isdisjoint(row["protein_id"] for row in keep),
+          "cross-round hold drift")
+    return keep
+
+
+def screened(args):
+    root = args.reconciliation.resolve()
+    receipts = {path: io.pinned(root / path, sha) for path, sha in SCOPE.items()}
+    return reconcile(inputs(args.round.resolve()), json.loads(receipts["scope-all.json"]))
 
 
 def image(base, row, refs):
@@ -106,11 +147,11 @@ def phase(scope, flags, applying):
     raise ValueError("partial, reordered or out-of-scope installation")
 
 
-def inspect(root, count):
+def inspect(args, count):
     check(count in (1, COUNT) and io.revision("HEAD") == PREVIEW and not io.git("diff", "--name-only", PREVIEW),
           "use the clean historical checkout")
     refs, _ = io.post.grounding(ROOT, False)
-    rows = inputs(root)[:count]
+    rows = screened(args)[:count]
     for row in rows:
         path = io.record_path(row)
         before, after = image(PREVIEW, row, refs)
@@ -138,12 +179,12 @@ def live(scope, applying, base, rows, images):
 def execute(args, expected, first):
     base = io.revision("HEAD")
     code = workspace(base)
-    rows = inputs(args.round.resolve())
+    rows = screened(args)
     refs, _ = io.post.grounding(ROOT, False)
     images = [image(base, r, refs) for r in rows]
     state, patch = live(args.scope, args.apply, base, rows, images)
     start, stop, repeat = state
-    common = dict(base=base, tree=TREE, helper_sha256=code, inputs=PINS, writes=0)
+    common = dict(base=base, tree=TREE, helper_sha256=code, inputs=PINS, reconciliation=SCOPE, writes=0)
     if start:
         totals = prior.preview.previous.compare(rows[:1], images[:1], refs)
         one = serialized(dict(common, scope="one", rows=rows[:1], first_sha256=None))
@@ -178,6 +219,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scope", choices=("one", "rest", "inspect-one", "inspect-all"))
     parser.add_argument("--round", type=Path, required=True)
+    parser.add_argument("--reconciliation", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
     for key in ("first", "plan"):
         parser.add_argument("--" + key, type=Path)
@@ -186,7 +228,7 @@ def main():
     if args.scope.startswith("inspect-"):
         check(not args.apply and all(v is None for v in
               (args.plan, args.plan_sha256, args.first, args.first_sha256)), "inspection is read-only")
-        sys.stdout.buffer.write(inspect(args.round.resolve(), 1 if args.scope == "inspect-one" else COUNT))
+        sys.stdout.buffer.write(inspect(args, 1 if args.scope == "inspect-one" else COUNT))
         return
     for needed, path, sha in [(args.apply, args.plan, args.plan_sha256),
                               (args.scope == "rest", args.first, args.first_sha256)]:
