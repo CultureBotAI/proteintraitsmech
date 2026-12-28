@@ -62,3 +62,26 @@ def test_private_receipts_never_replace_existing_data(tmp_path):
     with pytest.raises(ValueError, match="readback"):
         pfam.save(destination, b"second", repeat=True)
     assert destination.read_bytes() == b"first"
+
+
+def test_history_without_external_search_includes_ignored_ledgers(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    ledger = tmp_path / ".private/ready-local-review-002-s1of3.resolved.jsonl"
+    ledger.parent.mkdir()
+    (tmp_path / ".gitignore").write_text(".private/\n")
+    ledger.write_text("{}\n")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git/decisions.tsv").write_text("PF30011\n")
+    (tmp_path / "review.jsonl").symlink_to(tmp_path / ".git/decisions.tsv")
+    assert pfam.review_files(tmp_path) == [b"./.private/" + ledger.name.encode()]
+    other = ledger.parent / "decisions.tsv"
+    other.write_bytes(b"header\nprior\tpf30011.1\n")
+    with pytest.raises(ValueError, match="review history match"):
+        pfam.review_files(tmp_path)
+
+
+def test_history_does_not_treat_unavailable_inputs_as_zero_matches(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        pfam.review_files(tmp_path / "missing")
+    with pytest.raises(ValueError, match="history unavailable"):
+        pfam.review_files(tmp_path)

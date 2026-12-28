@@ -12,6 +12,7 @@ verification digest before the remaining four. All receipts are create-only.
 import argparse
 import csv
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 import gzip
 import io
 import json
@@ -19,6 +20,7 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import zipfile
 
@@ -45,7 +47,7 @@ SCOPE = {
 }
 KEYS = list(SCOPE)
 HISTORY = ("*resolv*.jsonl", "*resolut*.jsonl", "*decision*.jsonl", "*review*.jsonl",
-           "*decision*.json", "*decision*.tsv", "*resolv*.tsv", "*resolv*.json", "!**/.git/**")
+           "*decision*.json", "*decision*.tsv", "*resolv*.tsv", "*resolv*.json")
 
 
 def encode(obj):
@@ -60,13 +62,31 @@ def save(path, data, *, repeat=False):
     return digest(data)
 
 
-def history_check():
-    args = ["rg", "--hidden", "--no-ignore", *[x for g in HISTORY for x in ("-g", g)]]
-    files = subprocess.check_output([*args, "--files", "."], cwd=MAIN).splitlines()
+def review_files(root):
+    """Include hidden and ignored ledgers, without following links or scanning Git internals."""
+    def failed(error):
+        raise error
+
+    pattern = re.compile("|".join(KEYS).encode("ascii"), re.I)
+    files = []
+    for directory, children, names in os.walk(root, onerror=failed, followlinks=False):
+        children[:] = [name for name in children if name != ".git"]
+        for name in names:
+            if not name.endswith((".jsonl", ".json", ".tsv")) or not any(fnmatchcase(name, g) for g in HISTORY):
+                continue
+            path = Path(directory) / name
+            if not stat.S_ISREG(path.lstat().st_mode):
+                continue
+            with path.open("rb") as stream:
+                check(not any(pattern.search(line) for line in stream), "review history match")
+            files.append(b"./" + os.fsencode(path.relative_to(root)))
     check(any(b"ready-local-review-002-s1of3.resolved.jsonl" in p for p in files), "history unavailable")
+    return files
+
+
+def history_check():
+    files = review_files(MAIN)
     pattern = "|".join(KEYS)
-    found = subprocess.run([*args, "-il", pattern, "."], cwd=MAIN, stdout=subprocess.PIPE)
-    check(found.returncode == 1, "review history match or lookup error")
     bindings = subprocess.run(["git", "--no-replace-objects", "grep", "-ilE", pattern, BASE, "--",
                                "data/grounding/qualified_record_bindings.jsonl.d", "data/methods", "research"],
                               cwd=ROOT, stdout=subprocess.PIPE)
@@ -283,11 +303,14 @@ def verify(models, plan_sha):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("plan", "canary", "verify-canary", "remaining", "verify-all"),
+    parser.add_argument("mode", choices=("history", "plan", "canary", "verify-canary", "remaining", "verify-all"),
                         default="plan", nargs="?")
     parser.add_argument("--plan-sha256")
     parser.add_argument("--canary-sha256")
     a = parser.parse_args()
+    if a.mode == "history":
+        print(json.dumps(history_check(), sort_keys=True))
+        return
     if a.mode == "plan":
         plan, _ = prepare()
         print("plan", save(PLAN, encode(plan), repeat=True), plan["model_count"], plan["pairs"])
