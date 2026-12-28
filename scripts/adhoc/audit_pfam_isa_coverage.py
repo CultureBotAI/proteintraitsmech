@@ -10,6 +10,7 @@ import csv
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -39,20 +40,11 @@ CATALOGUES = {
     **{name: digest for name, (_, digest, _) in inputs.SUMMARY_COHORTS.items()},
 }
 CONTROL = "PF04702.18"
-
-
-class UniqueKeyLoader(yaml.SafeLoader):
-    """Refuse a repeated key, which safe_load would settle by keeping the last value."""
-
-    def construct_mapping(self, node, deep=False):
-        seen = set()
-        for key_node, _ in node.value:
-            if isinstance(key_node, yaml.ScalarNode):
-                key = self.construct_object(key_node)
-                if key in seen:
-                    raise yaml.constructor.ConstructorError(None, None, "duplicate key", key_node.start_mark)
-                seen.add(key)
-        return super().construct_mapping(node, deep)
+MAPPING, SEQUENCE, STRING = (f"tag:yaml.org,2002:{kind}" for kind in ("map", "seq", "str"))
+# The only fields read here, so the only field names that an error may quote.
+IDENTITY = ("identifier", "trait_axis", "trait_category")
+FIELDS = {*IDENTITY, "canonical_examples", "protein_id"}
+FIELD_NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
 
 
 def git(*args, data=None):
@@ -128,22 +120,84 @@ def read_traits(revision, models):
         yield model, raw
 
 
-def parse_trait(model, raw, category):
-    """Return a trait record, or name the trait and the field that is wrong."""
+def mappings(root):
+    """Yield each mapping in a YAML node tree once, since an alias can repeat or enclose a node."""
+    seen, waiting = set(), [root]
+    while waiting:
+        node = waiting.pop()
+        if id(node) in seen or isinstance(node, yaml.ScalarNode):
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            yield node
+            waiting.extend(part for pair in node.value for part in pair)
+        else:
+            waiting.extend(node.value)
+
+
+def line(node):
+    return f"at line {node.start_mark.line + 1}"
+
+
+def fields(key, mapping):
+    """Return a mapping's values by name, refusing a name that a lookup would miss or overwrite."""
+    found = {}
+    for name, value in mapping.value:
+        if not isinstance(name, yaml.ScalarNode) or name.tag != STRING:
+            raise ValueError(f"{key}: field name is not a string {line(name)}")
+        if name.value in found:
+            known = f" {name.value}" if name.value in FIELDS else ""
+            raise ValueError(f"{key}: duplicate key{known} {line(name)}")
+        found[name.value] = value
+    return found
+
+
+def lookup(key, mapping):
+    """Return the fields of a mapping that is read by name, also refusing look-alike names."""
+    found = fields(key, mapping)
+    if not all(FIELD_NAME_RE.fullmatch(name) for name in found):
+        raise ValueError(f"{key}: malformed field name in the mapping {line(mapping)}")
+    return found
+
+
+def text(node):
+    return node.value if isinstance(node, yaml.ScalarNode) and node.tag == STRING else None
+
+
+def canonical_proteins(model, raw, category):
+    """Return the protein_id of each canonical example, or name the trait and the field at fault.
+
+    This reads YAML nodes and never converts them to Python values. A conversion can
+    drop a field, or fail with an error that quotes the record. The schema validator,
+    not this audit, checks the other fields and catches a misspelled name.
+    """
     key = trait_id(model)
     try:
-        record = yaml.load(raw, Loader=UniqueKeyLoader)
-    except yaml.YAMLError as error:
+        root = yaml.compose(raw, Loader=yaml.SafeLoader)
+    except Exception as error:  # Not only YAMLError, and the parser's own text can quote the record.
         mark = getattr(error, "problem_mark", None)
-        where = f" at line {mark.line + 1}" if mark else ""
-        raise ValueError(f"{key}: {getattr(error, 'problem', None) or 'unreadable YAML'}{where}") from None
-    if not isinstance(record, dict):
+        raise ValueError(f"{key}: unreadable YAML" + (f" at line {mark.line + 1}" if mark else "")) from None
+    if not isinstance(root, yaml.MappingNode) or root.tag != MAPPING:
         raise ValueError(f"{key}: record is not a mapping")
-    identity = {"identifier": key, "trait_axis": "SEQUENCE", "trait_category": "SEQ_" + category.upper()}
-    for field, expected in identity.items():
-        if record.get(field) != expected:
-            raise ValueError(f"{key}: unexpected trait identity in {field}")
-    return record
+    for mapping in mappings(root):
+        fields(key, mapping)
+    record = lookup(key, root)
+    for field, expected in zip(IDENTITY, (key, "SEQUENCE", "SEQ_" + category.upper())):
+        if text(record.get(field)) != expected:
+            raise ValueError(f"{key}: unexpected trait identity in {field} {line(record.get(field, root))}")
+    if "canonical_examples" not in record:
+        return []
+    listed = record["canonical_examples"]
+    if (not isinstance(listed, yaml.SequenceNode) or listed.tag != SEQUENCE
+            or not all(isinstance(e, yaml.MappingNode) and e.tag == MAPPING for e in listed.value)):
+        raise ValueError(f"{key}: malformed canonical example list {line(listed)}")
+    proteins = []
+    for example in listed.value:
+        node = lookup(key, example).get("protein_id")
+        if not UNIPROT_RE.fullmatch(text(node) or ""):
+            raise ValueError(f"{key}: invalid canonical protein_id {line(node or example)}")
+        proteins.append(text(node))
+    return proteins
 
 
 def summarize(models, rows, blobs):
@@ -152,21 +206,15 @@ def summarize(models, rows, blobs):
     seen = set()
     for model, raw in blobs:
         key = trait_id(model)
-        record = parse_trait(model, raw, models[model]["category"])
+        proteins = canonical_proteins(model, raw, models[model]["category"])
         if model in seen:
             raise ValueError(f"{key}: trait read twice")
         seen.add(model)
         if sha(raw) != models[model]["trait_sha256"]:
             changed.add(key)
-        examples = record.get("canonical_examples", [])
-        if not isinstance(examples, list) or not all(isinstance(e, dict) for e in examples):
-            raise ValueError(f"{key}: malformed canonical example list")
-        for example in examples:
-            protein = example.get("protein_id")
-            if not isinstance(protein, str) or not UNIPROT_RE.fullmatch(protein):
-                raise ValueError(f"{key}: invalid canonical protein_id")
+        if proteins:
             populated.add(key)
-            canonical.add((key, protein))
+            canonical.update((key, protein) for protein in proteins)
     if seen != models.keys():
         raise ValueError("missing trait data")
     pairs = {(r["trait_id"], r["protein_id"]) for r in rows}

@@ -1,5 +1,6 @@
 """Coverage regression checks for the public Pfam tables after #1869, 2026-12-23."""
 
+import base64
 import csv
 import io
 import json
@@ -172,7 +173,7 @@ def test_duplicate_yaml_key_stops_the_audit(tmp_path, duplicate, reverse):
     done = run_control(tmp_path, raw=(yaml.safe_dump(record) + "".join(pair)).encode())
     assert done.returncode != 0
     assert done.stdout == ""
-    assert "Pfam:PF04702: duplicate key" in done.stderr
+    assert f"Pfam:PF04702: duplicate key {duplicate} at line " in done.stderr
 
 
 def test_unique_keys_in_a_changed_revision_are_counted(tmp_path):
@@ -214,3 +215,106 @@ def test_error_names_the_damaged_trait(damage, problem):
     blobs[200] = model, yaml.safe_dump(damage(yaml.safe_load(raw))).encode()
     with pytest.raises(ValueError, match=f"^{ledger.trait_id(model)}: .*{problem}"):
         ledger.summarize(models, rows, blobs)
+
+
+def as_binary(name):
+    return "!!binary " + base64.b64encode(name.encode()).decode()
+
+
+@pytest.mark.parametrize("empty_list", ["absent", "before", "after"])
+@pytest.mark.parametrize("name", ["!!null canonical_examples", as_binary("canonical_examples")])
+def test_canonical_list_under_a_key_that_is_not_a_string(tmp_path, name, empty_list):
+    """Such a key looks like the field, but a lookup by name would miss the list."""
+    record, protein = control_trait()
+    parts = [f"{name}:\n- protein_id: {protein}\n"]
+    if empty_list != "absent":
+        parts.insert(0 if empty_list == "before" else 1, "canonical_examples: []\n")
+    done = run_control(tmp_path, raw=(yaml.safe_dump(record) + "".join(parts)).encode())
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "Pfam:PF04702: field name is not a string" in done.stderr
+
+
+@pytest.mark.parametrize("name", [
+    pytest.param('"canonical_examples "', id="trailing-space"),
+    pytest.param("? |\n  canonical_examples\n", id="trailing-newline"),
+    pytest.param('"canonical\\u200b_examples"', id="invisible-character"),
+    pytest.param("Canonical_Examples", id="capitals"),
+])
+def test_field_name_that_only_looks_right(tmp_path, name):
+    record, protein = control_trait()
+    done = run_control(tmp_path, raw=(yaml.safe_dump(record) + f"{name}:\n- protein_id: {protein}\n").encode())
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "Pfam:PF04702: malformed field name" in done.stderr
+
+
+@pytest.mark.parametrize("name", ["!!null protein_id", as_binary("protein_id"), "1", "<<", "[protein_id]"])
+def test_example_field_name_that_is_not_a_string(tmp_path, name):
+    record, protein = control_trait()
+    listed = f"canonical_examples:\n- protein_id: {protein}\n  {name}: {{}}\n"
+    done = run_control(tmp_path, raw=(yaml.safe_dump(record) + listed).encode())
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "Pfam:PF04702: field name is not a string" in done.stderr
+
+
+def test_explicit_string_tags_are_counted(tmp_path):
+    record, protein = control_trait()
+    listed = f"!!str canonical_examples:\n- !!str protein_id: !!str {protein}\n"
+    done = run_control(tmp_path, raw=(yaml.safe_dump(record) + listed).encode())
+    assert done.returncode == 0, done.stderr
+    coverage = json.loads(done.stdout)["coverage"]
+    assert coverage["traits_with_canonical_examples"] == coverage["pairs_in_canonical_examples"] == 1
+
+
+MARKER = "FixtureMarker1882"
+
+
+@pytest.mark.parametrize("replaced,text,located", [
+    ("canonical_examples", f"canonical_examples:\n- protein_id: !!int {MARKER}\n", "protein_id at line "),
+    ("canonical_examples", f"canonical_examples:\n- protein_id: !{MARKER} value\n", "protein_id at line "),
+    ("canonical_examples", f"canonical_examples: !{MARKER} []\n", "canonical example list at line "),
+    ("canonical_examples", f"canonical_examples:\n- protein_id: *{MARKER}\n", "unreadable YAML at line "),
+    ("trait_axis", "trait_axis: 2025-02-30\n", "trait_axis at line "),
+    ("trait_axis", f"trait_axis: !!float {MARKER}\n", "trait_axis at line "),
+    ("trait_category", f"trait_category: {MARKER}\n", "trait_category at line "),
+    ("identifier", f"identifier: !!binary {MARKER}=\n", "identifier at line "),
+    # The scanner raises a plain Python error for this escape, not a YAML error.
+    ("identifier", f'identifier: "{MARKER} \\UFFFFFFFF"\n', "unreadable YAML"),
+    ("notes", f"{MARKER}: 1\n{MARKER}: 2\n", "duplicate key at line "),
+    ("notes", f"? !!null {MARKER}\n: 1\n", "field name is not a string at line "),
+])
+def test_yaml_errors_locate_the_record_without_quoting_it(tmp_path, replaced, text, located):
+    record, _ = control_trait()
+    record.pop(replaced, None)
+    done = run_control(tmp_path, raw=(yaml.safe_dump(record) + text).encode())
+    assert done.returncode != 0
+    assert done.stdout == ""
+    message = done.stderr.splitlines()[-1]
+    assert message.startswith("ValueError: Pfam:PF04702: ")
+    assert located in message
+    assert MARKER not in done.stderr
+
+
+@pytest.mark.parametrize("raw", [
+    pytest.param(b"", id="empty"),
+    pytest.param(b"\xff\xfe\xff", id="not-text"),
+    pytest.param(b"a: 1\n---\nb: 2\n", id="two-documents"),
+    pytest.param(b"[" * 5000, id="nested-too-deeply"),
+])
+def test_unparseable_record_is_located(tmp_path, raw):
+    done = run_control(tmp_path, raw=raw)
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert done.stderr.splitlines()[-1].startswith("ValueError: Pfam:PF04702: ")
+
+
+def test_unrelated_values_and_cycles_do_not_change_the_count(tmp_path):
+    """The audit counts examples. Checking the other fields is the schema validator's job."""
+    record, protein = control_trait()
+    extra = f"canonical_examples:\n- protein_id: {protein}\nnotes: &loop\n- *loop\n- 2025-02-30\n"
+    record.pop("notes", None)
+    done = run_control(tmp_path, raw=(yaml.safe_dump(record) + extra).encode())
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["coverage"]["pairs_in_canonical_examples"] == 1
