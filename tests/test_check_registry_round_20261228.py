@@ -33,10 +33,19 @@ def receipts():
         context["rows"].append(dict(trait_id=f"held:{rank}", disposition="outside_stored_cap",
                                     snapshot=dict(issues=["outside_stored_cap"], cap=12, classification_rank=rank)))
     new["skipped"] = [dict(trait_id=f"skip:{i}", position=i) for i in range(51, 104)]
+    new["plan_sha256"] = "5d0ff6321f120f552edcf4c541bbd2e6afda565ab529530f4b16a0f4a25da9c8"
+    for rank, visit in [(5, 18), (18, 50), (26, 64), (32, 78), (41, 90), (42, 91), (49, 101)]:
+        row = new["rows"][rank-1]
+        other = next(item for item in new["rows"] + new["skipped"] if item["position"] == visit)
+        other["position"], row["position"] = row["position"], visit
+        row.update(rank=rank, role="cytoskeleton" if visit == 18 else
+                   "photosynthesis" if visit in (50, 64) else "compartment organization",
+                   function_evidence={"review": "provisional_AI"})
+    new["skipped"][29]["reason"] = "insufficient_positive_role"
     return dict(inventory_only=True, stage="full", base=BASE, rows=gaps), context, new
 
 
-@pytest.mark.parametrize("mutation", ["none", "repeat", "position", "hashes", "pin", "cap", "null"])
+@pytest.mark.parametrize("mutation", ["none", "repeat", "position", "hashes", "pin", "cap", "null", "role", "plan"])
 def test_join(mutation):
     index, context, new = receipts()
     if mutation == "repeat":
@@ -52,11 +61,18 @@ def test_join(mutation):
         context["rows"][-1]["snapshot"]["classification_rank"] = 12
     elif mutation == "null":
         new["rows"][0]["sequence_sha256"] = new["rows"][0]["added_fields"]["sequence_sha256"] = None
+    elif mutation == "role":
+        new["rows"][4]["role"] = "another label"
+    elif mutation == "plan":
+        new["plan_sha256"] = "0" * 64
     result = subprocess.run(["jq", "-e", "-s", "-f", str(FILTER)], capture_output=True, text=True,
                             input="\n".join(json.dumps(r) for r in (index, context, new)))
     if mutation == "none":
         assert result.returncode == 0, result.stderr
-        assert json.loads(result.stdout)["identity_previews"] == 73
+        report = json.loads(result.stdout)
+        assert report["identity_previews"] == 73
+        assert [r["visit"] for r in report["role_review"]["provisional_labels_held"]] == [18, 91, 101]
+        assert report["role_review"]["direct_role_approvals"] == 0
     else:
         assert result.returncode != 0 and not result.stdout
-        assert "wrong scope" in result.stderr or "invalid projection" in result.stderr
+        assert any(reason in result.stderr for reason in ("wrong scope", "invalid projection", "role review"))
