@@ -17,9 +17,10 @@ No links were installed. If authorized, test the writer and its no-op repeat.
 Start with a protein used once and check the full record and original
 source.
 
-**InterPro vocabulary review done 2026-12-29** — [Four possible wording variants](research/interpro-vocabulary-review-1973.md)
-across three of 60 traits warrant narrow synthetic tests. No selector
-change or sequence links. Keep all prior holds, the 14 visits and
+**InterPro wording tests done 2026-12-29** — The [two proposals](research/interpro-vocabulary-review-1973.md)
+added five intended matches in [48 synthetic cases](research/interpro-wording-tests-1975.md).
+Review the existing partner and hyphen matches in #1977 before changing
+the selector. Keep all prior holds, the 14 visits and
 all 12 proteins reserved. See the [review order and evidence limits](research/registry-review-priorities-1971.md).
 
 - **Done 2026-12-29** — Replayed the 14 visits after #1971 and found
