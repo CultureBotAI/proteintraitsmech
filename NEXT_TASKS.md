@@ -11,11 +11,11 @@ Other sections retain their historical dates._
 
 ## M5 sequence examples
 
-**CDD review done 2026-12-29** — [Eight previews on five Arabidopsis proteins](research/cdd-identity-review-1973.md)
-passed. Hold one case for missing FUNCTION context and one for source scope.
-No links were installed. If authorized, test the writer and its no-op repeat.
-Start with a protein used once and check the full record and original
-source.
+**CDD links installed 2026-12-29** — [Eight reviewed examples](research/cdd-sequence-links-1974.md)
+now link to five Arabidopsis sequences. Both repeats wrote nothing.
+The other 33 examples and all qualifications stayed unchanged. Keep the
+[two holds](research/cdd-identity-review-1973.md) for missing FUNCTION
+context and source scope.
 
 **InterPro vocabulary review done 2026-12-29** — [Four possible wording variants](research/interpro-vocabulary-review-1973.md)
 across three of 60 traits warrant narrow synthetic tests. No selector
@@ -99,6 +99,7 @@ with at least one sequence-backed canonical example.
 | After #1966, `aacf73aeaa5ef7a1d5847f48f2aed56e712009b3` | 29,936 | 399,485 | 47,987 |
 | After #1969, unchanged in #1968, `69775a729a7fd995f13ade6ce1963d9111d9baca` | 29,977 | 399,444 | 47,946 |
 | Ten further InterPro links, `1cd4a0c9027a0ba809aa11b02fb1d385fdb3d00d` | 29,987 | 399,434 | 47,936 |
+| Eight CDD links, `8b34248d13ec79f8137f6904b3658d60eb378774` | 29,995 | 399,426 | 47,928 |
 
 The 2026-12-27 through 2026-12-29 recounts used `scripts/adhoc/count_sequence_example_gaps.py`
 from [#1569 at 0f5cdd91](https://github.com/CultureBotAI/proteintraitsmech/blob/0f5cdd91af0240867fa2564f2bfcb9c709b99720/scripts/adhoc/count_sequence_example_gaps.py)
