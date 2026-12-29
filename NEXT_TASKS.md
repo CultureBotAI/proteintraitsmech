@@ -6,11 +6,42 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled on **2026-12-27** for the M5 sequence examples below.
+_Last reconciled on **2026-12-28** (Pacific time) for the M5 sequence examples and Pfam screening.
 Other sections retain their historical dates._
 
 ## M5 sequence examples
 
+**Next on M5** — Refresh the [registry gap index](scripts/adhoc/index_registry_gaps.py)
+on the trait tree from #1966. The original index and its expected counts
+are pinned to the earlier tree. Preserve that replay and keep all previous
+holds, skips and reservations out of the next selection.
+
+Of 47,987 gaps matching the registry, **20,569** have a matching
+`SWISSPROT_PROFILE` example that lists the trait in its family classifications.
+The [#1954 inventory](https://github.com/CultureBotAI/proteintraitsmech/pull/1954)
+counted 20,676 such traits. All 107 subsequently linked records were in
+that set. The registry was unchanged. To reproduce the count, take each
+indexed trait once if the same match has both `profile` and `stored` set.
+Exclude the 100 InterPro and seven CDD records linked since `cc1aeae667e`.
+These counts precede exclusions for prior decisions and identity checks.
+
+Start with the **8,297 InterPro** traits meeting that condition. Choose one
+unreserved example, verify its stored classification and Swiss-Prot
+cross-reference, then check the accession, organism, release, sequence
+version, length and residues. Confirm that removing the three identity
+fields recovers the original file and that a repeat writes nothing.
+Review a first batch of up to 50 traits including the control. Keep
+functional claims, coordinates and qualification decisions separate.
+The next largest groups are CDD (3,395), CATH (3,335) and Pfam (3,282).
+
+- **Done 2026-12-28 (#1954, #1959, #1966)** — The 178 shortlisted visits
+  and 25 earlier cases without a FUNCTION annotation are accounted for.
+  The [first installation](scripts/adhoc/m5_registry_round_install.py)
+  linked 63 InterPro and seven CDD traits, including 23 of the earlier
+  cases. The [second installation](scripts/adhoc/m5_interpro_deferred_37.py)
+  linked all 37 deferred InterPro traits after revalidation on merged
+  #1959. The other 96 records remain held or skipped. Neither installation
+  changed qualification or coordinates.
 - **Done 2026-12-26 (#1903)** — ten InterPro examples on nine yeast
   proteins gained registry links. Eight reserves and four unresolved pairs
   remain separate. See the [installation checks](research/yeast-interpro-sequence-links.md).
@@ -31,7 +62,7 @@ Other sections retain their historical dates._
   proteins. These are legacy examples. All 58 sibling examples, the
   control, coordinates and qualification statuses stayed unchanged.
   Keep the two withheld leads and eight comparison cases excluded.
-- **Installation 2026-12-27** — the [55 links reviewed in #1945](research/registry-component-preview-20261227.md)
+- **Done 2026-12-28 (#1947)** — the [55 links reviewed in #1945](research/registry-component-preview-20261227.md)
   now cover 30 yeast and 25 Arabidopsis traits on 35 proteins. Each of
   the 46 InterPro and nine CDD records gained its first sequence-backed
   example. All 308 siblings, coordinates and qualification statuses
@@ -41,7 +72,7 @@ Other sections retain their historical dates._
   exclusion list from #1946.
 
 **Canonical coverage.** The registry stayed fixed at 14,024 proteins
-across these four counts of 429,421 traits. Each row counts traits
+across these six counts of 429,421 traits. Each row counts traits
 with at least one sequence-backed canonical example.
 
 | Trait tree | Covered | Gaps | Gaps with a registry accession match |
@@ -49,9 +80,11 @@ with at least one sequence-backed canonical example.
 | After #1907, unchanged in #1936, `b164e1074e7132a8709d407dd84061facd7aadb4` | 29,752 | 399,669 | 48,171 |
 | After #1937, `69de5537791bb6e5bf422f65775ef20a10bf236b` | 29,753 | 399,668 | 48,170 |
 | After #1939, `66942e8a59756799ee3f7de13e804b31cabc23e0` | 29,774 | 399,647 | 48,149 |
-| Installation after #1945, `e8e7099e1e58081be836e16b20ded4329f4eca2f` | 29,829 | 399,592 | 48,094 |
+| After #1947, unchanged in #1882 and #1954, `e8e7099e1e58081be836e16b20ded4329f4eca2f` | 29,829 | 399,592 | 48,094 |
+| After #1959, `d33fcffccb5df0ea7304d87f290877af55e78351` | 29,899 | 399,522 | 48,024 |
+| After #1966, `aacf73aeaa5ef7a1d5847f48f2aed56e712009b3` | 29,936 | 399,485 | 47,987 |
 
-The 2026-12-27 recount used `scripts/adhoc/count_sequence_example_gaps.py`
+The 2026-12-27 and 2026-12-28 recounts used `scripts/adhoc/count_sequence_example_gaps.py`
 from [#1569 at 0f5cdd91](https://github.com/CultureBotAI/proteintraitsmech/blob/0f5cdd91af0240867fa2564f2bfcb9c709b99720/scripts/adhoc/count_sequence_example_gaps.py)
 on each complete Git revision, without an ISA ledger. These totals measure
 sequence coverage only. The separate question about occurrence qualification
@@ -68,7 +101,8 @@ on tree `d58996cff38dcf9da0b429535e5f86e78fecad5f`.
 - **Done 2026-12-27 (#1938)** — the six-file replay of #1884 closed
   #1900. The historical preview covers the same 257 identities installed
   in #1886. Count them once.
-- **Reviewed, open** — #1882 reports 508 selected pairs on 402 traits
+- **Done 2026-12-28 (#1882)** — the [Pfam coverage audit](research/pfam-isa-coverage.md)
+  reports 508 selected pairs on 402 traits
   and 455 proteins inferred by sequence annotation (ISA). Keep these
   counts separate from canonical coverage. Forty historical rows lack
   both taxon and sequence digest in the published table.
@@ -82,11 +116,20 @@ to 419 profiles. The
 left 1,720 profiles with multiple reviewed leads, including 28 with
 at least two leads among the 13 reference taxa.
 
-1. PET54 passed a one-pair feasibility check in #1901. Catalogue and
+**Done 2026-12-28 (#1954)** — the [private screen](scripts/adhoc/m5_pfam_private_20261228.py)
+recovered eight intervals across five additional profiles. It searched
+only the eight known leads. These results carry no estimate of full-panel
+yield and added no published ISA rows.
+
+1. Review those five profiles for catalogue and schema admission. Check
+   one accepted profile against the existing full panel before expanding.
+   Report newly covered ISA traits, distinct protein–trait pairs and
+   intervals separately from canonical sequence coverage.
+2. PET54 passed a one-pair feasibility check in #1901. Catalogue and
    schema admission, a private target and execution remain pending.
    No search ran. Recheck the existing panel and holds before extending
    coverage. Report ISA traits, pairs and intervals separately.
-2. Resolve definition and scope questions in #1888 and #1889 before
+3. Resolve definition and scope questions in #1888 and #1889 before
    using those records. Retain #1850–#1852 as separate region questions,
    #1853 for the label and #1780 for the PetM definition.
 
