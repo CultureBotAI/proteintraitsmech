@@ -17,13 +17,13 @@ def counts(rows):
                 siblings=sum(r["unchanged_siblings"] for r in rows))
 
 
-def audit(reviewed, kept, extra):
+def audit(reviewed, kept, extra, blocked):
     check(kept == [r for i, r in enumerate(reviewed, 1) if i not in original.HELD], "wrong subset")
     withheld = [reviewed[i - 1] for i in original.HELD]
     retained = kept + extra
     all_rows = reviewed + extra
     original.io.check_unique(all_rows, [])
-    check({r["protein_id"] for r in withheld}.isdisjoint(r["protein_id"] for r in retained),
+    check((blocked | {r["protein_id"] for r in withheld}).isdisjoint(r["protein_id"] for r in retained),
           "held carrier reused")
     return dict(original=counts(reviewed), withheld=counts(withheld), remaining=counts(kept),
                 continuation=counts(extra), combined=counts(retained), scope="historic_preview_only",
@@ -38,12 +38,10 @@ def main():
     root = args.reconciliation.resolve()
     original_rows = original.inputs(args.round.resolve())
     remaining = original.screened(args)
-    receipts = original.io.verify_manifest(root / "continuation/receipts",
-                                            original.SCOPE["continuation/receipts/SHA256SUMS"])
-    batch = json.loads(receipts["batch.json"])
+    earlier, batch = original.scope_ledgers(args)
     check(batch["writes"] == batch["approvals"] == batch["promotions"] == 0
           and len(batch["rows"]) == 37 and len(batch["skipped"]) == 38, "tail scope drift")
-    result = audit(original_rows, remaining, batch["rows"])
+    result = audit(original_rows, remaining, batch["rows"], original.held_carriers(earlier, batch))
     inspected = json.loads(original.io.read(root / "screened-all.json"))
     check(inspected == dict(mode="inspection_only", base=original.PREVIEW, writes=0,
                             checked=len(remaining), carriers=result["remaining"]["proteins"],

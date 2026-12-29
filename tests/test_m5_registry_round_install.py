@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -160,9 +161,9 @@ def test_cross_round_holds_cannot_be_released(error):
 
 def test_scope_screen_checks_keywords_and_synonyms():
     old = SimpleNamespace(blocked=lambda text: "excluded" in text)
-    assert screen.source_blocked(old, b"DE   label\nKW   excluded", "name", "profile")
-    assert not screen.source_blocked(old, b"DE   label\n", "name", "profile")
-    assert screen.record_blocked(old, "path", {"label": "label", "synonyms": ["excluded"]})
+    assert screen.tail.source_blocked(old, b"DE   label\nKW   excluded", "name", "profile")
+    assert not screen.tail.source_blocked(old, b"DE   label\n", "name", "profile")
+    assert screen.tail.record_blocked(old, "path", {"label": "label", "synonyms": ["excluded"]})
 
 
 def test_aggregate_cannot_reuse_withheld_protein(monkeypatch):
@@ -173,9 +174,127 @@ def test_aggregate_cannot_reuse_withheld_protein(monkeypatch):
                     unchanged_siblings=1)
 
     first, held = row(1, "ok"), row(2, "hold")
-    report = summary.audit([first, held], [first], [row(3, "ok")])
+    report = summary.audit([first, held], [first], [row(3, "ok")], set())
     assert report["combined"] == dict(traits=2, proteins=1, siblings=2)
     with pytest.raises(ValueError, match="held carrier reused"):
-        summary.audit([first, held], [first], [row(3, "hold")])
+        summary.audit([first, held], [first], [row(3, "hold")], set())
+    with pytest.raises(ValueError, match="held carrier reused"):
+        summary.audit([first, held], [first], [row(3, "later")], {"later"})
+    with pytest.raises(ValueError, match="held carrier reused"):
+        summary.audit([first, held], [first], [row(3, "later")], {"ok"})
     with pytest.raises(ValueError, match="overlap"):
-        summary.audit([first, held], [first], [first])
+        summary.audit([first, held], [first], [first], set())
+
+
+def test_both_rounds_propagate_holds(monkeypatch):
+    earlier = dict(role_notes={"a": {"decision": "hold"}, "other": {"decision": "support"}},
+                   skipped=[dict(protein_id="b", reason="excluded_source")])
+    later = dict(carrier_context_only={"c": {"context": "hold"}, "ok": {"context": "support"}},
+                 skipped=[dict(protein_id="d", reason="insufficient_positive_context"),
+                          dict(protein_id="e", reason="retained_subject_hold"),
+                          dict(protein_id="f", reason="retained_role_hold"),
+                          dict(protein_id="g", reason="excluded_source"),
+                          dict(reason="no_stored_match")])
+    blocked = task.held_carriers(earlier, later)
+    assert blocked == set("abcdefg")
+    monkeypatch.setattr(screen.q, "identity", lambda *_: ({k: 1 for k in screen.q.PIN_FIELDS},))
+    monkeypatch.setattr(task, "image", lambda *_: (b"label: example", None))
+    old = SimpleNamespace(blocked=lambda _: False)
+    for pid in [*blocked, "ok"]:
+        sources = ({pid: {"protein_label": "label"}}, {}, {pid: [{"name": "name"}]},
+                   {pid: b"DE   label"}, {})
+        row = dict(protein_id=pid, record_path="sample", added_fields={k: 1 for k in screen.q.PIN_FIELDS})
+        result = screen.reconcile(old, row, sources, blocked)
+        assert result["holds"] == ([] if pid == "ok" else ["prior_hold"])
+
+
+@pytest.mark.parametrize("options", [
+    ["one", "--first", "unused"], ["one", "--apply"], ["one", "--plan", "unused"],
+    ["one", "--apply", "--plan", "unused"], ["rest"], ["rest", "--first", "unused"],
+    ["rest", "--first-sha256", "bad"], ["rest", "--apply", "--first", "unused", "--first-sha256", "bad"],
+])
+def test_unpaired_receipts_refused_before_read(monkeypatch, options):
+    monkeypatch.setattr(sys, "argv", ["test", "--round", ".", "--reconciliation", ".", *options])
+    monkeypatch.setattr(task.io, "pinned", lambda *_: pytest.fail("unexpected read"))
+    with pytest.raises(ValueError, match="missing or unexpected receipt"):
+        task.main()
+
+
+@pytest.mark.parametrize("change", ["control", "original", "deferred", "new_hold"])
+def test_review_cannot_change_either_cohort(change):
+    rows = [dict(rank=1, holds=[])]
+    later = [dict(trait_id=str(i)) for i in range(37)]
+    review = dict(rows=rows, selection="same", held=task.HELD)
+    decisions = [dict(row_sha256=task.digest(task.serialized(row)), holds=[]) for row in later]
+    revised = dict(review, deferred=decisions, remaining=70, approvals=0, writes=0,
+                   control_sha256=task.SCOPE["review-1961/review-one.json"])
+    task.recheck(review, revised, later)
+    if change == "control":
+        revised["control_sha256"] = "different"
+    elif change == "original":
+        revised["rows"] = []
+    elif change == "deferred":
+        later.reverse()
+    else:
+        decisions[1]["holds"].append("prior_hold")
+    with pytest.raises(ValueError, match="reviewed exclusions differ"):
+        task.recheck(review, revised, later)
+
+
+def test_refuse_bytecode_before_project_imports(tmp_path):
+    script = tmp_path / "install.py"
+    script.write_bytes(Path(task.__file__).read_bytes())
+    (tmp_path / "m5_registry_component_install.py").write_text("raise RuntimeError('late guard')\n")
+    proc = subprocess.run([sys.executable, "-E", "-S", str(script), "inspect-one"], cwd=tmp_path,
+                          capture_output=True, text=True)
+    assert proc.returncode != 0 and "use Python -B" in proc.stderr
+    assert not (tmp_path / "__pycache__").exists()
+
+
+def test_inspection_reads_live_file_and_checks_drift(preview, monkeypatch):
+    _, files, rows = preview
+    monkeypatch.setattr(task, "PREVIEW", task.prior.BASE)
+    before = task.io.metadata(rows)
+    result = json.loads(task.inspect(None, len(rows)))
+    assert result["checked"] == len(rows) and result["writes"] == 0
+    assert before == task.io.metadata(rows)
+    files[0].write_bytes(files[0].read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="clean historical checkout"):
+        task.inspect(None, 1)
+
+
+def test_live_rejects_unrelated_diff(preview):
+    run, _, _ = preview
+    extra = task.io.ROOT / "unrelated.txt"
+    extra.write_text("unrelated\n")
+    task.io.git("add", "--", "unrelated.txt")
+    with pytest.raises(ValueError, match="unexpected diff"):
+        run("one")
+
+
+@pytest.mark.parametrize("drift", ["staged", "untracked", "symlink"])
+def test_real_checkout_guards(example, monkeypatch, drift):  # noqa: F811
+    root, base = task.io.ROOT, task.prior.BASE
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(task.q, "ROOT", root)
+    monkeypatch.setattr(task, "ROOT", root)
+    monkeypatch.setattr(task, "TREE", base)
+    script = root / task.SCRIPT
+    script.parent.mkdir(parents=True)
+    script.write_text("fixture")
+    monkeypatch.setattr(task, "__file__", str(script))
+    task.io.git("symbolic-ref", "HEAD", "refs/heads/" + task.BRANCH)
+    monkeypatch.setattr(task.io, "revision", lambda _: base)
+    lock = root / "data/grounding/.grounding-registries.lock"
+    lock.parent.mkdir(parents=True)
+    lock.touch()
+    assert task.workspace(base) == task.digest(b"fixture")
+    if drift == "symlink":
+        lock.unlink()
+        lock.symlink_to(script)
+    else:
+        (root / "data/extra").write_text("unreviewed\n")
+        if drift == "staged":
+            task.io.git("add", "--", "data/extra")
+    with pytest.raises(ValueError, match="unexpected"):
+        task.workspace(base)

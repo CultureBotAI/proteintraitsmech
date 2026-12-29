@@ -79,3 +79,72 @@ def test_context_note_cannot_promote_or_change_source(monkeypatch):
             task.assess(state, "p", "group", {"p": changed}, {}, False)
     with pytest.raises(ValueError, match="unseen note"):
         task.assess(state, "p", "group", {}, {}, False)
+
+
+@pytest.mark.parametrize(("text", "blocked"), [
+    ("antibacterial", True), ("anti-bacterial", True), ("plant hosts", True),
+    ("host", True), ("histone cross-talk", False), ("backbone cross-linking", False),
+    ("and rug", False), ("ghost", False),
+])
+def test_screen_preserves_words_and_checks_individual_synonyms(text, blocked):
+    old = SimpleNamespace(blocked=lambda _: False)
+    assert task.record_blocked(old, "path", {"label": "sample", "synonyms": ["a", text]}) is blocked
+    assert task.source_blocked(old, b"KW   " + text.encode(), "sample", "label") is blocked
+
+
+def test_wrapped_annotation_and_separate_fields():
+    old = SimpleNamespace(blocked=lambda _: False)
+    assert task.source_blocked(old, b"CC   -!- FUNCTION: anti-\nCC       bacterial", "", "")
+    assert not task.source_blocked(old, b"CC   one\nDE   cross-link", "", "")
+    assert not task.record_blocked(old, "path", {"label": "one", "synonyms": ["cross-link", "two"]})
+
+
+@pytest.mark.parametrize("namespace", ["CATH", "SUPERFAMILY", "Pfam"])
+def test_never_expand_the_frozen_dat_namespaces(namespace):
+    with pytest.raises(ValueError, match="outside frozen shortlist"):
+        task.dat_member(namespace + ":test", b"\nDR   Gene3D; test;\nDR   SUPFAM; test;\n")
+    for db in ("CDD", "InterPro"):
+        line = f"\nDR   {db}; test; description".encode()
+        assert task.dat_member(db + ":test", line)
+        assert not task.dat_member(db + ":test", line + line)
+
+
+@pytest.mark.parametrize("reason", [
+    "closed", "retained_subject_hold", "retained_role_hold", "excluded_source",
+    "missing_or_ambiguous_DAT_membership", "insufficient_positive_context",
+])
+def test_visit_real_exclusion_order(monkeypatch, reason):
+    trait, pid = "InterPro:IPR000001", "p"
+    path, oid, choices = "record", "blob", [(0, pid, 0)]
+    doc = {"label": "sample", "canonical_examples": [{"protein_id": pid}]}
+    entry = b"DE   label\nDR   InterPro; IPR000001;"
+    if reason == "missing_or_ambiguous_DAT_membership":
+        entry += b"\nDR   InterPro; IPR000001;"
+    if reason in ("excluded_source", "retained_subject_hold", "retained_role_hold"):
+        entry += b"\nKW   plant hosts"
+    old = SimpleNamespace(RULES=[("group", "")], blocked=lambda _: False, context=lambda _: (None, ""))
+    match = dict(protein_id=pid, number=1, stored=True, profile=True)
+    gap = dict(path=path, blob=oid, matches=[match])
+    sources = ({pid: {"protein_label": "test"}}, {}, {pid: [{"name": "name"}]}, {pid: entry}, {})
+    state = SimpleNamespace(window=[None] * (task.FIRST - 1) + [(trait, choices)],
+                            closed={trait} if reason == "closed" else set(), bound=set(), sources=sources,
+                            subjects={pid} if reason == "retained_subject_hold" else set(),
+                            holds={pid} if reason.startswith("retained") else set(),
+                            sealed=SimpleNamespace(old=old, index={trait: gap}))
+    info = dict(taxon_id=task.d.TAXA[0], reviewed=True, residues_equal=True, uniprot_release=task.q.RELEASE)
+    monkeypatch.setattr(task.d, "coverage", lambda *_: dict(strict=0, linked=0, qualified=0))
+    monkeypatch.setattr(task.q, "identity", lambda *_: (info, None, None, [trait]))
+    monkeypatch.setattr(task.p.pre.review, "_snapshot",
+                        lambda *_: dict(classification_rank=1, example_number=1, issues=[]))
+    monkeypatch.setattr(task, "assess", lambda *_: {"context": "hold"})
+    monkeypatch.setattr(task.d, "evidence", lambda *_: pytest.fail("projected an excluded record"))
+
+    def run():
+        return task.visit(state, lambda _: (path, oid, b"sample", doc),
+                          task.FIRST, trait, choices, {}, {}, False)
+
+    if reason == "closed":
+        with pytest.raises(ValueError, match="outside tail"):
+            run()
+    else:
+        assert run()[1] == reason

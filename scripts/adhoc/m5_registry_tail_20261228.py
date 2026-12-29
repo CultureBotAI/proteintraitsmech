@@ -53,10 +53,10 @@ PINS = {
 }
 FIRST, LAST = 104, 178
 SUBJECT = re.compile(
-    r"agrobacter|virb\d|bacteriophag|host\b|plant.microbe|symbio|disease|invasive|invasion|"
+    r"agrobacter|virb\d|bacteriophag|\bhosts?\b|plant.microbe|symbio|disease|invasive|invasion|"
     r"transformation.by|pathovar|pseudomon|phytophthor|powdery.mildew|botrytis|oomycet|"
     r"avirulen|defensin|elicitor|salicylic.acid|jasmonat|biotic.stress|antimicrob|"
-    r"antifung|anti.bacter|drug|toxigen|venom|poison|cytotox|necros|lethal.factor|"
+    r"antifung|anti[-_ /]?bacter|drug|toxigen|venom|poison|cytotox|necros|lethal.factor|"
     r"enterotox|immun|neurotox|neurodegener|amyloid|autophagic.cell.death|"
     r"viral|viroid|virion|retrovir|xanthomon|bacterial.blight|fungal.attack", re.I)
 COLS = ("position", "rank", "trait_id", "protein_id", "taxon_id", "shortlist_category",
@@ -248,10 +248,42 @@ def prepare(work, profiles):
 def restricted(old, texts):
     for text in texts:
         words = " ".join(str(text).split())
-        for value in (words, re.sub(r"[-_ /]+", " ", words), re.sub(r"[-_ /]+", "", words)):
+        # Preserve word boundaries. "histone cross-talk" must not produce "necros".
+        joined = re.sub(r"(?<=\w)[-_/]+(?=\w)", "", words)
+        for value in (words, re.sub(r"[-_/]+", " ", words), joined):
             if old.blocked(value) or SUBJECT.search(value):
                 return True
     return False
+
+
+def record_blocked(old, path, doc):
+    synonyms = doc.get("synonyms") or []
+    if not isinstance(synonyms, list):
+        synonyms = [synonyms]
+    return restricted(old, [path, doc["label"], doc.get("definition", ""),
+                            doc.get("description", ""), *synonyms])
+
+
+def source_blocked(old, entry, label, profile):
+    fields = [label, profile]
+    previous = None
+    for line in entry.decode().splitlines():
+        tag, text = line[:5], line[5:].strip()
+        if line.startswith(("DE   ", "CC   ", "GN   ", "KW   ", "DR   GO;")):
+            # Only join wrapped lines within the same annotation. Keep GO rows separate.
+            if tag == previous and tag != "DR   " and not text.startswith("-!-"):
+                fields[-1] += ("" if fields[-1].endswith("-") else " ") + text
+            else:
+                fields.append(text)
+        previous = tag
+    return restricted(old, fields)
+
+
+def dat_member(trait, entry):
+    # This historical window is locked to the two namespaces admitted by FAMILY.
+    db, accession = trait.split(":")
+    check(db in {"InterPro", "CDD"}, "namespace outside frozen shortlist")
+    return entry.count(f"\nDR   {db}; {accession};".encode()) == 1
 
 
 def assess(state, pid, category, stored, used, ask):
@@ -288,8 +320,7 @@ def visit(state, records, position, trait, choices, saved, used, ask):
     path, oid, raw, doc = records(trait)
     item = {"position": position, "trait_id": trait, "record_path": path,
             "blob": oid, "record_sha256": digest(raw)}
-    if path in state.bound or restricted(old, [path, doc["label"], doc.get("definition", ""),
-                                               doc.get("description", ""), doc.get("synonyms", [])]):
+    if path in state.bound or record_blocked(old, path, doc):
         return item, "excluded_record"
     examples = doc.get("canonical_examples") or []
     existing = {ex["protein_id"] for ex in examples}
@@ -308,9 +339,7 @@ def visit(state, records, position, trait, choices, saved, used, ask):
         return item, "retained_role_hold"
     entry = dat[pid]
     # Screen annotation fields before exposing any text for a provisional role note.
-    annotations = [line[5:].strip() for line in entry.decode().splitlines()
-                   if line.startswith(("DE   ", "CC   ", "GN   ", "KW   ", "DR   GO;"))]
-    if restricted(old, [" ".join(annotations), refs[pid]["protein_label"], profiles[pid][0]["name"]]):
+    if source_blocked(old, entry, refs[pid]["protein_label"], profiles[pid][0]["name"]):
         return item, "excluded_source"
     _, reason = old.context(entry)
     if reason:
@@ -330,8 +359,7 @@ def visit(state, records, position, trait, choices, saved, used, ask):
     check(gap["path"] == path and gap["blob"] == oid
           and [m for m in gap["matches"] if m["protein_id"] == pid] ==
           [dict(protein_id=pid, number=number, stored=True, profile=True)], "inventory drift")
-    db, accession = trait.split(":")
-    if entry.count(f"\nDR   {db}; {accession};".encode()) != 1:
+    if not dat_member(trait, entry):
         return item, "missing_or_ambiguous_DAT_membership"
     note = assess(state, pid, category, saved, used, ask)
     if note["context"] != "support":

@@ -9,12 +9,23 @@ from the first apply to rest at all stages. No role, site or qualification edits
 
 The separate inspect mode checks sources and projected bytes against the
 original preview commit. It cannot produce an application plan or write records.
+
+Keep historical receipts immutable. For the #1961 review save the revised
+m5_registry_scope_1960.py one, all, and repeated all receipts under
+--reconciliation/review-1961 as review-one.json, review-all.json and
+review-repeat.json. Replay of the original application itself requires the
+archived installer from 7f278fa54984, since plans include the helper digest.
 """
+
+import sys
+
+# Refuse before any local import can create cache files in the guarded checkout.
+if __name__ == "__main__" and not sys.dont_write_bytecode:
+    raise SystemExit("use Python -B to prevent bytecode writes")
 
 import argparse
 import json
 from pathlib import Path
-import sys
 
 import yaml
 
@@ -45,6 +56,9 @@ SCOPE = {
     "scope-all.json": "22302ff2caaf9a1248d0eaf667a39c9b8238cdda7fe8d21de4c0b804567aedf1",
     "scope-repeat.json": "22302ff2caaf9a1248d0eaf667a39c9b8238cdda7fe8d21de4c0b804567aedf1",
     "continuation/receipts/SHA256SUMS": "94f5c38f233d3bfb301f34828d3a5fb7e7c850327464453068118909e71ea57d",
+    "review-1961/review-one.json": "8c968e57f4693e3aa09b973a69c138ea012d858c8c21e993423abc0e0e77a669",
+    "review-1961/review-all.json": "c30b0665c3cc19b6fc03248c329224da468f8eec639f8e16b976c20dfba47ce2",
+    "review-1961/review-repeat.json": "c30b0665c3cc19b6fc03248c329224da468f8eec639f8e16b976c20dfba47ce2",
 }
 
 
@@ -116,10 +130,49 @@ def reconcile(rows, review):
     return keep
 
 
+def held_carriers(earlier, later):
+    """Carry exclusions both ways, including decisions made in the continuation."""
+    blocked = {pid for pid, note in earlier["role_notes"].items() if note["decision"] == "hold"}
+    blocked.update(pid for pid, note in later["carrier_context_only"].items()
+                   if note["context"] == "hold")
+    reasons = {"excluded_source", "retained_subject_hold", "retained_role_hold",
+               "insufficient_positive_context"}
+    blocked.update(r["protein_id"] for ledger in (earlier, later) for r in ledger["skipped"]
+                   if r["reason"] in reasons)
+    return blocked
+
+
+def scope_ledgers(args):
+    name = "registry/.temp/batch.json"
+    earlier = json.loads(io.pinned(args.round.resolve() / name, PINS[name]))
+    receipts = io.verify_manifest(args.reconciliation.resolve() / "continuation/receipts",
+                                  SCOPE["continuation/receipts/SHA256SUMS"])
+    return earlier, json.loads(receipts["batch.json"])
+
+
+def recheck(original, revised, deferred):
+    check(revised["control_sha256"] == SCOPE["review-1961/review-one.json"]
+          and equal_json(revised["rows"], original["rows"])
+          and revised["selection"] == original["selection"]
+          and revised["held"] == original["held"] == HELD
+          and revised["remaining"] == COUNT and revised["writes"] == revised["approvals"] == 0
+          and len(deferred) == 37
+          and equal_json(revised["deferred"], [
+              dict(row_sha256=digest(serialized(r)), holds=[]) for r in deferred
+          ]), "reviewed exclusions differ")
+
+
 def screened(args):
     root = args.reconciliation.resolve()
     receipts = {path: io.pinned(root / path, sha) for path, sha in SCOPE.items()}
-    return reconcile(inputs(args.round.resolve()), json.loads(receipts["scope-all.json"]))
+    review = json.loads(receipts["scope-all.json"])
+    rows = reconcile(inputs(args.round.resolve()), review)
+    earlier, later = scope_ledgers(args)
+    recheck(review, json.loads(receipts["review-1961/review-all.json"]), later["rows"])
+    blocked = held_carriers(earlier, later)
+    check(blocked.isdisjoint(r["protein_id"] for r in rows + later["rows"]),
+          "held carrier in installation or deferred scope")
+    return rows
 
 
 def image(base, row, refs):
