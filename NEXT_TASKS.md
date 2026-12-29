@@ -121,10 +121,17 @@ recovered eight intervals across five additional profiles. It searched
 only the eight known leads. These results carry no estimate of full-panel
 yield and added no published ISA rows.
 
-1. Review those five profiles for catalogue and schema admission. Check
-   one accepted profile against the existing full panel before expanding.
-   Report newly covered ISA traits, distinct protein–trait pairs and
-   intervals separately from canonical sequence coverage.
+**Done 2026-12-29** — #1968 admitted the five profiles to the scanner
+and schema, bringing both to 424. The [full-panel follow-up](research/yeast-plant-pfam-panel.md)
+recovered all eight reviewed pairs across five traits and eight ISA
+intervals. They are the same pairs measured in the targeted replay.
+Four additional discovery intervals on two of those traits remain private.
+The larger panel added no trait beyond the Swiss-Prot subset in this test.
+Canonical coverage and the published ISA tables are unchanged.
+
+1. Prioritize additional empty profiles on the current panel. Refresh
+   the multiple-lead backlog against the current catalogue and holds.
+   Keep published ISA, private ISA and canonical coverage separate.
 2. PET54 passed a one-pair feasibility check in #1901. Catalogue and
    schema admission, a private target and execution remain pending.
    No search ran. Recheck the existing panel and holds before extending
