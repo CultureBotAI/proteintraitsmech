@@ -159,6 +159,13 @@ CELLULAR_MODELS = _catalogue(
     CELLULAR_CATALOGUE_SHA256, ORIGINAL_MODELS.union(EXPANSION_MODELS, YEAST_MAIZE_MODELS),
 )
 EXPANSION_MODELS.update(YEAST_MAIZE_MODELS | CELLULAR_MODELS)
+YEAST_PLANT_CATALOGUE = "data/methods/yeast-plant-pfam-expansion.tsv"
+YEAST_PLANT_CATALOGUE_SHA256 = "e89a134d7abf8bd3d2da9d3475c3e1e84797be209290f1e64ff6af7db8d23efb"
+YEAST_PLANT_MODELS = _catalogue(
+    _catalogue_bytes(Path(__file__).resolve().parents[1], YEAST_PLANT_CATALOGUE),
+    YEAST_PLANT_CATALOGUE_SHA256, ORIGINAL_MODELS.union(EXPANSION_MODELS),
+)
+EXPANSION_MODELS.update(YEAST_PLANT_MODELS)
 # Keep historical run names and plan keys stable when adding a new batch.
 SUMMARY_COHORTS = {
     "all-taxa": ("all_taxa_catalogue_sha256", ALL_TAXA_CATALOGUE_SHA256, ALL_TAXA_MODELS),
@@ -166,6 +173,7 @@ SUMMARY_COHORTS = {
     "model-organism": ("reference_catalogue_sha256", REFERENCE_CATALOGUE_SHA256, REFERENCE_MODELS),
     "yeast-maize": ("yeast_maize_catalogue_sha256", YEAST_MAIZE_CATALOGUE_SHA256, YEAST_MAIZE_MODELS),
     "cellular": ("cellular_catalogue_sha256", CELLULAR_CATALOGUE_SHA256, CELLULAR_MODELS),
+    "yeast-plant": ("yeast_plant_catalogue_sha256", YEAST_PLANT_CATALOGUE_SHA256, YEAST_PLANT_MODELS),
 }
 PILOT_MODELS.update({acc: (row["slug"], row["model_sha256"]) for acc, row in EXPANSION_MODELS.items()})
 FAMILY_MODELS = FAMILY_MODELS.union(acc for acc, row in EXPANSION_MODELS.items() if row["category"] == "family")
