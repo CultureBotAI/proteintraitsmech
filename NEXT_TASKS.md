@@ -11,13 +11,18 @@ Other sections retain their historical dates._
 
 ## M5 sequence examples
 
-**Next on M5** — The current InterPro selector exhausted its eligible
-metadata at 14 further visits. Reserve all 14 traits and all 12 proteins
-before the next selection. Review the [remaining classifications by source](research/registry-example-scope-1969.md)
-before expanding the scope. The refresh found 20,528 stored profile
-matches after #1969. With all reservations applied, 3,743 still had a
-yeast or Arabidopsis reference, including 1,504 InterPro, 824 CATH and
-813 Pfam traits. These counts precede record, label and evidence checks.
+**Next on M5** — Review one of ten CDD leads on seven Arabidopsis proteins.
+Start with a protein used once and check the full record and original
+source. In parallel, audit the vocabulary for 60 InterPro traits with
+references in both organisms. Keep all prior holds, the 14 visits and
+all 12 proteins reserved. See the [review order and evidence limits](research/registry-review-priorities-1971.md).
+
+- **Done 2026-12-29** — Replayed the 14 visits after #1971 and found
+  zero remaining choices under the unchanged InterPro selector. Of the
+  [3,743 classification leads](research/registry-example-scope-1969.md),
+  173 match a protein name rule, 3,130 need vocabulary review and
+  440 fall outside the category, path or label checks. None gained a
+  sequence link from this audit.
 
 For a new source, verify one exact membership independently against the
 original classification and reviewed record. Check the accession, taxon,
