@@ -11,7 +11,9 @@ Other sections retain their historical dates._
 
 ## M5 sequence examples
 
-**Next on M5** — Review one of ten CDD leads on seven Arabidopsis proteins.
+**CDD review done 2026-12-29** — [Eight previews on five Arabidopsis proteins](research/cdd-identity-review-1973.md)
+passed. Hold one case for missing FUNCTION context and one for source scope.
+No links were installed. If authorized, test the writer and its no-op repeat.
 Start with a protein used once and check the full record and original
 source. In parallel, audit the vocabulary for 60 InterPro traits with
 references in both organisms. Keep all prior holds, the 14 visits and
