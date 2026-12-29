@@ -13,8 +13,11 @@ Other sections retain their historical dates._
 
 **Next on M5** — Review one of ten CDD leads on seven Arabidopsis proteins.
 Start with a protein used once and check the full record and original
-source. In parallel, audit the vocabulary for 60 InterPro traits with
-references in both organisms. Keep all prior holds, the 14 visits and
+source.
+
+**InterPro vocabulary review done 2026-12-29** — [Four possible wording variants](research/interpro-vocabulary-review-1973.md)
+across three of 60 traits warrant narrow synthetic tests. No selector
+change or sequence links. Keep all prior holds, the 14 visits and
 all 12 proteins reserved. See the [review order and evidence limits](research/registry-review-priorities-1971.md).
 
 - **Done 2026-12-29** — Replayed the 14 visits after #1971 and found
