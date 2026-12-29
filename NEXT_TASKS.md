@@ -6,33 +6,28 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled on **2026-12-28** (Pacific time) for the M5 sequence examples and Pfam screening.
+_Last reconciled on **2026-12-29** (Pacific time) for the M5 sequence examples and Pfam screening.
 Other sections retain their historical dates._
 
 ## M5 sequence examples
 
-**Next on M5** — Refresh the [registry gap index](scripts/adhoc/index_registry_gaps.py)
-on the trait tree from #1966. The original index and its expected counts
-are pinned to the earlier tree. Preserve that replay and keep all previous
-holds, skips and reservations out of the next selection.
+**Next on M5** — The current InterPro selector exhausted its eligible
+metadata at 14 further visits. Reserve all 14 traits and all 12 proteins
+before the next selection. Review the [remaining classifications by source](research/registry-example-scope-1969.md)
+before expanding the scope. The refresh found 20,528 stored profile
+matches after #1969. With all reservations applied, 3,743 still had a
+yeast or Arabidopsis reference, including 1,504 InterPro, 824 CATH and
+813 Pfam traits. These counts precede record, label and evidence checks.
 
-Of 47,987 gaps matching the registry, **20,569** have a matching
-`SWISSPROT_PROFILE` example that lists the trait in its family classifications.
-The [#1954 inventory](https://github.com/CultureBotAI/proteintraitsmech/pull/1954)
-counted 20,676 such traits. All 107 subsequently linked records were in
-that set. The registry was unchanged. To reproduce the count, take each
-indexed trait once if the same match has both `profile` and `stored` set.
-Exclude the 100 InterPro and seven CDD records linked since `cc1aeae667e`.
-These counts precede exclusions for prior decisions and identity checks.
+For a new source, verify one exact membership independently against the
+original classification and reviewed record. Check the accession, taxon,
+release, version, length and residues, then verify the registered writer's
+reversal and zero-write repeat. Keep identity, function, coordinates and
+qualification separate.
 
-Start with the **8,297 InterPro** traits meeting that condition. Choose one
-unreserved example, verify its stored classification and Swiss-Prot
-cross-reference, then check the accession, organism, release, sequence
-version, length and residues. Confirm that removing the three identity
-fields recovers the original file and that a repeat writes nothing.
-Review a first batch of up to 50 traits including the control. Keep
-functional claims, coordinates and qualification decisions separate.
-The next largest groups are CDD (3,395), CATH (3,335) and Pfam (3,282).
+- **Done 2026-12-29 (#1969)** — The [first 50 visits](scripts/adhoc/m5_interpro_batch_1966.py)
+  yielded 41 identity links on 29 proteins. All nine holds, all 50
+  visited traits and all 32 proteins were excluded from the next group.
 
 - **Done 2026-12-28 (#1954, #1959, #1966)** — The 178 shortlisted visits
   and 25 earlier cases without a FUNCTION annotation are accounted for.
@@ -72,7 +67,7 @@ The next largest groups are CDD (3,395), CATH (3,335) and Pfam (3,282).
   exclusion list from #1946.
 
 **Canonical coverage.** The registry stayed fixed at 14,024 proteins
-across these six counts of 429,421 traits. Each row counts traits
+across these counts of 429,421 traits. Each row counts traits
 with at least one sequence-backed canonical example.
 
 | Trait tree | Covered | Gaps | Gaps with a registry accession match |
@@ -83,8 +78,9 @@ with at least one sequence-backed canonical example.
 | After #1947, unchanged in #1882 and #1954, `e8e7099e1e58081be836e16b20ded4329f4eca2f` | 29,829 | 399,592 | 48,094 |
 | After #1959, `d33fcffccb5df0ea7304d87f290877af55e78351` | 29,899 | 399,522 | 48,024 |
 | After #1966, `aacf73aeaa5ef7a1d5847f48f2aed56e712009b3` | 29,936 | 399,485 | 47,987 |
+| After #1969, unchanged in #1968, `69775a729a7fd995f13ade6ce1963d9111d9baca` | 29,977 | 399,444 | 47,946 |
 
-The 2026-12-27 and 2026-12-28 recounts used `scripts/adhoc/count_sequence_example_gaps.py`
+The 2026-12-27 through 2026-12-29 recounts used `scripts/adhoc/count_sequence_example_gaps.py`
 from [#1569 at 0f5cdd91](https://github.com/CultureBotAI/proteintraitsmech/blob/0f5cdd91af0240867fa2564f2bfcb9c709b99720/scripts/adhoc/count_sequence_example_gaps.py)
 on each complete Git revision, without an ISA ledger. These totals measure
 sequence coverage only. The separate question about occurrence qualification
