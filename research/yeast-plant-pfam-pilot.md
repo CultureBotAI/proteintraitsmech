@@ -33,8 +33,9 @@ HMMER 3.4 used the sequence and domain gathering thresholds of 27 bits.
 The scanner reproduced the original alignment and profile endpoints
 (1-based, inclusive) and both bit scores for all eight distinct proteins
 across four taxa. The independent readback reproduced the same receipt.
-The panel with 1,006,274 unique sequences passed input planning only.
-Each search used just the original leads for one model.
+Each targeted search used just the original leads for one model.
+The [subsequent full-panel search](yeast-plant-pfam-panel.md) recovered
+the eight reviewed pairs and found four further candidate pairs.
 
 Selection used known cross-references. The result cannot estimate recall
 or specificity on new proteins. DGAT3_N includes partial model coverage,
