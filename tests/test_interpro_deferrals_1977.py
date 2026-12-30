@@ -118,9 +118,18 @@ class DeferralTests(unittest.TestCase):
                 proposal.write_bytes(audit.encoded(rows[::-1]))
                 with self.assertRaisesRegex(ValueError, "pin drift"):
                     audit.history([proposal])
-                registry.write_bytes(raw + b" ")
+                # Isolate the file pin from the proposal and the referenced row (#1982).
+                proposal.write_bytes(audit.encoded(rows))
+                self.assertEqual(audit.history([proposal]), cases)
+                registry.write_bytes(raw + b"{}\n")
                 with self.assertRaisesRegex(ValueError, "pin drift"):
                     audit.history([proposal])
+                # The changed row must also fail when the whole file has a valid pin.
+                changed = raw.rstrip(b"\n") + b" \n"
+                registry.write_bytes(changed)
+                with patch.object(audit, "REGISTRY", audit.digest(changed)):
+                    with self.assertRaisesRegex(ValueError, "registry row drift"):
+                        audit.history([proposal])
 
 
 if __name__ == "__main__":
