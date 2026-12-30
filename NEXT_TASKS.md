@@ -6,7 +6,7 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled on **2026-12-29** (Pacific time) through #1981 for the M5 sequence examples and Pfam screening.
+_Last reconciled on **2026-12-30** (Pacific time) through #1983–#1986 for the M5 sequence examples and Pfam screening.
 Other sections retain their historical dates._
 
 ## M5 sequence examples
@@ -17,10 +17,12 @@ traits in the [registry audit](research/registry-review-priorities-1971.md),
 FUNCTION context. One had two supported alternatives. The 20 earlier-name
 traits stayed outside scope. No links were installed.
 
-**Next decision** — Seek approval for a separate identity-only review of
-the 30 single-option cases. Recheck original slots and holds against
-merged main. Validate one case end to end before extending the review,
-keep shared proteins together and leave all qualifications unchanged.
+**Pfam identity links prepared 2026-12-30** — The [30 reviewed examples](research/pfam-thirty-sequence-links.md)
+now link to 26 sequences on the installation branch. The first record
+and the remaining 29 passed independent checks and zero-write repeats.
+All 90 other examples in those files and all five excluded records stayed
+unchanged. Keep the four context holds and the unresolved pair separate.
+The links leave qualifications unchanged and add no ISA occurrences.
 
 **InterPro source review on M5 (2026-12-29, #1984)** — The
 [four wording variants](research/interpro-vocabulary-review-1973.md)
@@ -121,8 +123,9 @@ with at least one sequence-backed canonical example.
 | After #1969, unchanged in #1968, `69775a729a7fd995f13ade6ce1963d9111d9baca` | 29,977 | 399,444 | 47,946 |
 | Ten further InterPro links, `1cd4a0c9027a0ba809aa11b02fb1d385fdb3d00d` | 29,987 | 399,434 | 47,936 |
 | Eight CDD links, `8b34248d13ec79f8137f6904b3658d60eb378774` | 29,995 | 399,426 | 47,928 |
+| Thirty Pfam links, `9019458fbb387684518146fa40690353c31a5163` | 30,025 | 399,396 | 47,898 |
 
-The 2026-12-27 through 2026-12-29 recounts used `scripts/adhoc/count_sequence_example_gaps.py`
+The 2026-12-27 through 2026-12-30 recounts used `scripts/adhoc/count_sequence_example_gaps.py`
 from [#1569 at 0f5cdd91](https://github.com/CultureBotAI/proteintraitsmech/blob/0f5cdd91af0240867fa2564f2bfcb9c709b99720/scripts/adhoc/count_sequence_example_gaps.py)
 on each complete Git revision, without an ISA ledger. These totals measure
 sequence coverage only. The separate question about occurrence qualification
