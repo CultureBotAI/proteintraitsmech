@@ -6,18 +6,31 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled on **2026-12-29** (Pacific time) for the M5 sequence examples and Pfam screening.
+_Last reconciled on **2026-12-29** (Pacific time) through #1981 for the M5 sequence examples and Pfam screening.
 Other sections retain their historical dates._
 
 ## M5 sequence examples
 
-**CDD links installed 2026-12-29** — [Eight reviewed examples](research/cdd-sequence-links-1974.md)
+**Next proposed review on M5** — Start with the 35 Pfam traits whose
+existing examples matched the current name rules in the
+[registry audit](research/registry-review-priorities-1971.md). Keep the
+20 matches from earlier rules separate. Recheck the saved examples and
+holds against main. Have an independent reviewer verify one exact Pfam
+association and its sequence identity before extending the review.
+Report how many traits could gain a first sequence link and why any
+others were held. A name match alone cannot justify a link.
+
+For InterPro, the [four possible wording variants on three traits](research/interpro-vocabulary-review-1973.md)
+are a small set for independent source review. Check the original
+associations before considering any change to the name rules.
+
+**CDD links installed 2026-12-29 (#1978)** — [Eight reviewed examples](research/cdd-sequence-links-1974.md)
 now link to five Arabidopsis sequences. Both repeats wrote nothing.
 The other 33 examples and all qualifications stayed unchanged. Keep the
 [two holds](research/cdd-identity-review-1973.md) for missing FUNCTION
 context and source scope.
 
-**InterPro wording tests done 2026-12-29** — The [two proposals](research/interpro-vocabulary-review-1973.md)
+**InterPro wording tests done 2026-12-29 (#1979, #1981)** — The [two proposals](research/interpro-vocabulary-review-1973.md)
 added five intended matches in [48 synthetic cases](research/interpro-wording-tests-1975.md).
 The [#1977 comparison](research/interpro-name-deferrals-1977.md) flagged both
 ambiguous descriptions and left all 64 previous priorities unchanged.
@@ -142,7 +155,7 @@ recovered eight intervals across five additional profiles. It searched
 only the eight known leads. These results carry no estimate of full-panel
 yield and added no published ISA rows.
 
-**Done 2026-12-29** — #1968 admitted the five profiles to the scanner
+**Done 2026-12-29 (#1968, #1970)** — #1968 admitted the five profiles to the scanner
 and schema, bringing both to 424. The [full-panel follow-up](research/yeast-plant-pfam-panel.md)
 recovered all eight reviewed pairs across five traits and eight ISA
 intervals. They are the same pairs measured in the targeted replay.
@@ -150,9 +163,12 @@ Four additional discovery intervals on two of those traits remain private.
 The larger panel added no trait beyond the Swiss-Prot subset in this test.
 Canonical coverage and the published ISA tables are unchanged.
 
-1. Prioritize additional empty profiles on the current panel. Refresh
-   the multiple-lead backlog against the current catalogue and holds.
-   Keep published ISA, private ISA and canonical coverage separate.
+1. For traits without an example, refresh the [multiple-lead backlog](research/pfam-multiple-lead-backlog.md)
+   against the 424-profile catalogue and current holds. The 1,720 count
+   predates #1968. Reuse the [existing panel](research/yeast-plant-pfam-panel.md)
+   for any approved pilot. Count newly covered traits separately from
+   additional pairs on covered traits. Keep published ISA, private ISA
+   and canonical coverage separate.
 2. PET54 passed a one-pair feasibility check in #1901. Catalogue and
    schema admission, a private target and execution remain pending.
    No search ran. Recheck the existing panel and holds before extending
