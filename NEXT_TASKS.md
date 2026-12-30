@@ -6,10 +6,21 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled on **2026-12-30** (Pacific time) through #1983–#1986 for the M5 sequence examples and Pfam screening.
+_Last reconciled on **2026-12-30** (Pacific time) through #1987 for the M5 sequence examples and Pfam screening.
 Other sections retain their historical dates._
 
 ## M5 sequence examples
+
+**Earlier Pfam names reviewed 2026-12-30** — Of the [20 remaining traits](research/pfam-earlier-wording-1987.md),
+16 had one source-supported option each on 15 proteins. The next decision
+is whether to review those 16 for identity-only links. Recheck the two
+traits that share a protein together. Keep five options on four other
+traits on hold, including both alternatives on one trait. No links added.
+
+**InterPro wording follow-up 2026-12-30** — The [29 deferred references](research/interpro-ambiguity-1987.md)
+yielded one full alternate name on the same protein. A similar phrase
+on another entry described a cooperating protein. Keep the selector
+unchanged and both original decisions pending. No new priority assigned.
 
 **Pfam source review on M5 (2026-12-29, #1986)** — Of the 35 current-name
 traits in the [registry audit](research/registry-review-priorities-1971.md),
@@ -17,8 +28,8 @@ traits in the [registry audit](research/registry-review-priorities-1971.md),
 FUNCTION context. One had two supported alternatives. The 20 earlier-name
 traits stayed outside scope. No links were installed.
 
-**Pfam identity links prepared 2026-12-30** — The [30 reviewed examples](research/pfam-thirty-sequence-links.md)
-now link to 26 sequences on the installation branch. The first record
+**Pfam identity links installed 2026-12-30 (#1987)** — The [30 reviewed examples](research/pfam-thirty-sequence-links.md)
+now link to 26 sequences on main. The first record
 and the remaining 29 passed independent checks and zero-write repeats.
 All 90 other examples in those files and all five excluded records stayed
 unchanged. Keep the four context holds and the unresolved pair separate.
@@ -176,10 +187,13 @@ leaving 1,718 profiles outside the catalogue. The 28 excluded profiles
 and two additional reservations leave 1,688 unresolved. This was a
 metadata check. It changed neither published ISA nor canonical coverage.
 
-1. Keep production screening paused pending review. The unresolved group
-   includes 57 profiles with one lead from the 13 reference taxa and
-   1,631 with none. These counts do not establish eligibility. Preserve
-   the existing exclusions and review any proposed pilot separately.
+1. On 2026-12-30 the [57 profiles with one reference lead](research/pfam-reference-metadata-1987.md)
+   were checked against the archive. All 57 remain deferred. Twenty share
+   their reference protein with another profile. Three have a lead that
+   also occurs outside this group. Review these overlaps and source scope
+   before proposing any pilot. Keep production screening paused, preserve
+   existing exclusions and leave the 1,631 profiles with no reference
+   lead outside this review.
 2. PET54 passed a one-pair feasibility check in #1901. Catalogue and
    schema admission, a private target and execution remain pending.
    No search ran. Recheck the existing panel and holds before extending
