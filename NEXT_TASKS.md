@@ -6,18 +6,35 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled on **2026-12-29** (Pacific time) for the M5 sequence examples and Pfam screening.
+_Last reconciled on **2026-12-29** (Pacific time) through #1981 for the M5 sequence examples and Pfam screening.
 Other sections retain their historical dates._
 
 ## M5 sequence examples
 
-**CDD links installed 2026-12-29** — [Eight reviewed examples](research/cdd-sequence-links-1974.md)
+**Pfam source review on M5 (2026-12-29, #1986)** — Of the 35 current-name
+traits in the [registry audit](research/registry-review-priorities-1971.md),
+30 had one verified option each across 26 proteins. Four lacked required
+FUNCTION context. One had two supported alternatives. The 20 earlier-name
+traits stayed outside scope. No links were installed.
+
+**Next decision** — Seek approval for a separate identity-only review of
+the 30 single-option cases. Recheck original slots and holds against
+merged main. Validate one case end to end before extending the review,
+keep shared proteins together and leave all qualifications unchanged.
+
+**InterPro source review on M5 (2026-12-29, #1984)** — The
+[four wording variants](research/interpro-vocabulary-review-1973.md)
+on three traits agreed with the archived sources. Two were alternatives
+on one trait. Each other trait has a deferred partner outside the review.
+Leave all three unresolved and keep the selector frozen.
+
+**CDD links installed 2026-12-29 (#1978)** — [Eight reviewed examples](research/cdd-sequence-links-1974.md)
 now link to five Arabidopsis sequences. Both repeats wrote nothing.
 The other 33 examples and all qualifications stayed unchanged. Keep the
 [two holds](research/cdd-identity-review-1973.md) for missing FUNCTION
 context and source scope.
 
-**InterPro wording tests done 2026-12-29** — The [two proposals](research/interpro-vocabulary-review-1973.md)
+**InterPro wording tests done 2026-12-29 (#1979, #1981)** — The [two proposals](research/interpro-vocabulary-review-1973.md)
 added five intended matches in [48 synthetic cases](research/interpro-wording-tests-1975.md).
 The [#1977 comparison](research/interpro-name-deferrals-1977.md) flagged both
 ambiguous descriptions and left all 64 previous priorities unchanged.
@@ -142,7 +159,7 @@ recovered eight intervals across five additional profiles. It searched
 only the eight known leads. These results carry no estimate of full-panel
 yield and added no published ISA rows.
 
-**Done 2026-12-29** — #1968 admitted the five profiles to the scanner
+**Done 2026-12-29 (#1968, #1970)** — #1968 admitted the five profiles to the scanner
 and schema, bringing both to 424. The [full-panel follow-up](research/yeast-plant-pfam-panel.md)
 recovered all eight reviewed pairs across five traits and eight ISA
 intervals. They are the same pairs measured in the targeted replay.
@@ -150,9 +167,16 @@ Four additional discovery intervals on two of those traits remain private.
 The larger panel added no trait beyond the Swiss-Prot subset in this test.
 Canonical coverage and the published ISA tables are unchanged.
 
-1. Prioritize additional empty profiles on the current panel. Refresh
-   the multiple-lead backlog against the current catalogue and holds.
-   Keep published ISA, private ISA and canonical coverage separate.
+**Inventory on M5 (2026-12-29, #1985)** — Two of the five additions
+overlapped the [historical backlog](research/pfam-multiple-lead-backlog.md),
+leaving 1,718 profiles outside the catalogue. The 28 excluded profiles
+and two additional reservations leave 1,688 unresolved. This was a
+metadata check. It changed neither published ISA nor canonical coverage.
+
+1. Keep production screening paused pending review. The unresolved group
+   includes 57 profiles with one lead from the 13 reference taxa and
+   1,631 with none. These counts do not establish eligibility. Preserve
+   the existing exclusions and review any proposed pilot separately.
 2. PET54 passed a one-pair feasibility check in #1901. Catalogue and
    schema admission, a private target and execution remain pending.
    No search ran. Recheck the existing panel and holds before extending
