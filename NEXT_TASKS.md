@@ -19,9 +19,12 @@ context and source scope.
 
 **InterPro wording tests done 2026-12-29** — The [two proposals](research/interpro-vocabulary-review-1973.md)
 added five intended matches in [48 synthetic cases](research/interpro-wording-tests-1975.md).
-Review the existing partner and hyphen matches in #1977 before changing
-the selector. Keep all prior holds, the 14 visits and
-all 12 proteins reserved. See the [review order and evidence limits](research/registry-review-priorities-1971.md).
+The [#1977 comparison](research/interpro-name-deferrals-1977.md) flagged both
+ambiguous descriptions and left all 64 previous priorities unchanged.
+None of the historical names exercised the two phrases. Keep the selector
+frozen and broader selection paused. Require independent source review
+for each proposed link, preserve every hold and keep the last 14 visits
+and all 12 proteins reserved. See the [review order and evidence limits](research/registry-review-priorities-1971.md).
 
 - **Done 2026-12-29** — Replayed the 14 visits after #1971 and found
   zero remaining choices under the unchanged InterPro selector. Of the
