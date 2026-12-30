@@ -252,6 +252,11 @@ def extend(first, rest):
                 references=sorted(first["references"] + rest["references"], key=lambda r: r["rank"]))
 
 
+def release(note, plan_pin, control_pin):
+    """#1989. Accept only the lead's decision for this plan and control."""
+    check(note == f"PASS interpro {plan_pin} {control_pin}\n".encode(), "wrong InterPro lead decision")
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
@@ -277,8 +282,8 @@ def main():
         return save(s.plan)
     check(s.plan == read("plan"), "plan drift")
     if full:
-        qa = io.pinned(ROOT.parents[1] / "lead/interpro-control.md", a.qa_pin).decode()
-        check(re.search(r"\bPASS\b", qa) and a.control_pin and a.control_pin in qa, "separate lead PASS required")
+        qa = io.pinned(ROOT.parents[1] / "lead/interpro-control.md", a.qa_pin)
+        release(qa, a.plan_pin, a.control_pin)
     rebuild = stage in ("packet", "repeat", "full-packet", "full-repeat")
     first = visit(s, [s.first]) if rebuild else json.loads(read("packet"))
     if stage == "packet":

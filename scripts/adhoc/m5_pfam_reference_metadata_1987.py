@@ -267,9 +267,9 @@ def run(args):
     if args.stage == "full":
         approved = pinned(LANE / "control.json", args.control_sha256)
         require(approved == pinned(LANE / "repeat.json", args.control_sha256), "repeat drift")
-        release = pinned(LANE.parent / "lead/inventory-control.md", args.release_sha256).decode()
-        require(re.search(r"(?m)^\s*(?:#+\s+)?(?:\*\*)?PASS\b", release) and args.plan_sha256 in release
-                and args.control_sha256 in release, "missing pinned independent release")
+        release = pinned(LANE.parent / "lead/inventory-control.md", args.release_sha256)
+        require(release == f"PASS inventory {args.plan_sha256} {args.control_sha256}\n".encode(),
+                "wrong inventory lead decision")
     else:
         require(args.stage == "control" and not args.control_sha256 and not args.release_sha256, "stage drift")
     result = receipt(args.plan_sha256, pool, context, approved)

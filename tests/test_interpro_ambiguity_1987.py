@@ -65,6 +65,16 @@ def test_written_equivalence_never_changes_routing():
         task.receipt(p, author(p, kind="same_meaning", family=True))
 
 
+def test_release_is_exact_and_bound_to_this_run():
+    plan, control = "a" * 64, "b" * 64
+    note = f"PASS interpro {plan} {control}\n".encode()
+    task.release(note, plan, control)
+    for wrong in (b"", b"NOT " + note, note + b"HOLD\n", note * 2, note.replace(b"interpro", b"pfam"),
+                  note.replace(plan.encode(), control.encode()), note.replace(control.encode(), plan.encode())):
+        with pytest.raises(ValueError):
+            task.release(wrong, plan, control)
+
+
 def test_preserve_control_and_repeated_subject():
     a, b = packet(), packet(1)
     joined = task.extend(a, b)

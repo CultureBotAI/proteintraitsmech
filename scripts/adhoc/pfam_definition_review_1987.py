@@ -22,8 +22,12 @@ from enrich_pfam_definitions import borrowed_source  # noqa: E402
 
 
 SIZES = {
+    # Original control and full audit.
     "ebf4924a51dfe8adc4e2a8f6d5296feeaf856252e53a291b65e2015fb64b9ef6": 1,
     "9449eda5abd461b4920e98d063d8fa4f18aaf2229c408ab988586c8138221e74": 57,
+    # The #1989 replay changed the plan and decision pins. The rows are identical.
+    "dcba1f897b1c6b40f06b39f9419fb258d2d984a9b200ef4dee1e332a89f64f9e": 1,
+    "db859a60e64a9a4065466a41f107cc7c3667e6cb7abab27fe9f36a3da9c9413e": 57,
 }
 
 

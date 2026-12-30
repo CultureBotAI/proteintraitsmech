@@ -60,7 +60,12 @@ lead review are required. Keep every packet and label private.
 2. Run `packet` for one mixed case, verify the two original references
    and bind the control notes to its digest. Run `control` and `repeat`.
    Compare both receipts before independent review.
-3. With the accepted control and decision pins, use `full-packet` for the
+3. The independent lead records exactly `PASS interpro PLAN CONTROL`
+   and one newline in `lead/interpro-control.md`. PLAN and CONTROL stand
+   for the lowercase SHA-256 digests of the plan and control files. Use
+   `--qa-pin` for the digest of the decision file. Keep narrative notes
+   separate.
+4. With the accepted control and decision pins, use `full-packet` for the
    remaining 59 sets. Bind the remaining decisions in `balance.json`.
    Run `full` and `full-repeat`. The complete receipts matched byte for
    byte and included the control once in its original position.

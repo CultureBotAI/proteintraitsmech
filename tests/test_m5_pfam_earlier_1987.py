@@ -95,8 +95,10 @@ def test_control_gate_and_balance(monkeypatch):
 
 
 def test_pass_is_specific():
-    pin = "a" * 64
-    review.release(b"PASS " + pin.encode(), pin)
-    for text in ("PASS", "NOT PASS " + pin, "PENDING " + pin, "PASS " + "b" * 64):
+    plan, control = "a" * 64, "b" * 64
+    note = f"PASS pfam {plan} {control}\n".encode()
+    review.release(note, plan, control)
+    for other in (b"", b"NOT " + note, note + b"HOLD\n", note * 2, note.replace(b"pfam", b"inventory"),
+                  note.replace(plan.encode(), control.encode()), note.replace(control.encode(), plan.encode())):
         with pytest.raises(ValueError):
-            review.release(text.encode(), pin)
+            review.release(other, plan, control)

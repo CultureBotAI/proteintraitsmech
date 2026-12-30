@@ -280,9 +280,9 @@ def verification(raw):
     return serialized(dict(verified_sha256=digest(raw), counts=json.loads(raw)["counts"], passed=True))
 
 
-def release(note, control_sha):
-    check(re.search(rb"\bPASS\b", note) and not re.search(rb"\b(?:NO|NOT)\s+PASS\b", note.upper())
-          and control_sha.encode() in note, "missing lead PASS or control pin")
+def release(note, plan_sha, control_sha):
+    """#1989. Accept one explicit release, never a mention in a narrative."""
+    check(note == f"PASS pfam {plan_sha} {control_sha}\n".encode(), "wrong Pfam lead decision")
 
 
 def main():
@@ -302,7 +302,8 @@ def main():
           and bool(args.qa_sha256) == batch and bool(args.full_sha256) == (stage in {"verify-full", "full-repeat"}),
           "wrong stage pins")
     if batch:
-        release(io.pinned(ROOT.parent.parent / "lead/pfam-control.md", args.qa_sha256), args.control_sha256)
+        release(io.pinned(ROOT.parent.parent / "lead/pfam-control.md", args.qa_sha256),
+                args.plan_sha256, args.control_sha256)
     code = guard()
     state = prepare(args, code)
     if stage == "plan":

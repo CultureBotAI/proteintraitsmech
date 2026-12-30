@@ -143,7 +143,15 @@ def test_frozen_release(fixture, tmp_path, monkeypatch):
         args.release_sha256 = save(note, (status + "\n" + pins).encode())
         with pytest.raises(ValueError):
             task.run(args)
-    args.release_sha256 = save(note, f"**PASS**\n{args.plan_sha256}\n{args.control_sha256}".encode())
+    approval = f"PASS inventory {args.plan_sha256} {args.control_sha256}\n".encode()
+    for wrong in (b"", approval * 2, b"HOLD\n" + approval, approval + b"REVOKED\n",
+                  approval.replace(b"inventory", b"pfam"),
+                  approval.replace(args.plan_sha256.encode(), b"a" * 64),
+                  approval.replace(args.control_sha256.encode(), b"b" * 64)):
+        args.release_sha256 = save(note, wrong)
+        with pytest.raises(ValueError, match="lead decision"):
+            task.run(args)
+    args.release_sha256 = save(note, approval)
     save(lane / "repeat.json", control + b" ")
     with pytest.raises(ValueError):
         task.run(args)

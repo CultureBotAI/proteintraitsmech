@@ -52,8 +52,11 @@ Python environment with `-B`, `umask 077`, `GIT_NO_LAZY_FETCH=1`,
 2. Inspect the plan. Run `control` with `--plan-sha256`, then add
    `--control-sha256` for `verify-control` and `repeat`. Compare the
    control bytes and stop for independent approval.
-3. After approval add `--qa-sha256` for the private decision in
-   `lead/pfam-control.md` alongside the Pfam lane and run `full`.
+3. The independent lead records exactly `PASS pfam PLAN CONTROL` and a
+   single newline in `lead/pfam-control.md`. Replace PLAN and CONTROL
+   with the lowercase SHA-256 digests of the plan and control files.
+   Keep explanations in a separate note. After approval supply this
+   decision file's digest via `--qa-sha256` and run `full`.
    Add `--full-sha256` for `verify-full` and `full-repeat`. Keep all
    receipts private.
 
@@ -72,6 +75,8 @@ grounding errors. The graph audit found no inline graphs in this set.
 For each source, run `plan`, then `control`, and inspect the saved
 target with `record_review.py inspect` before running `full`. Preserve
 the inspected inputs and validation outputs. The [private review formatter](../scripts/adhoc/review_bindings_1987.jq)
-prepares the technical assessment for validation and saving. These checks
-confirm the stored associations only. The source and vocabulary reviews
-remain separate.
+prepares the technical assessment for validation and saving. Pass
+`--slurpfile positions` with the same inspected target file. It checks
+each selector and record path and requires the saved target and graph
+log digests for that source and stage. These checks confirm the stored
+associations only. The source and vocabulary reviews remain separate.
