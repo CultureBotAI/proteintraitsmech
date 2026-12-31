@@ -6,16 +6,17 @@ convention:** update an item when work on it starts or ships (mark
 section with enough context to pick it up cold; keep absolute dates. Reconcile
 against merged PRs + `git log` before trusting it.
 
-_Last reconciled on **2026-12-30** (Pacific time) through #1987 for the M5 sequence examples and Pfam screening.
+_Last reconciled on **2026-12-30** (Pacific time) through #1988 for the M5 sequence examples and Pfam screening.
 Other sections retain their historical dates._
 
 ## M5 sequence examples
 
-**Earlier Pfam names reviewed 2026-12-30** — Of the [20 remaining traits](research/pfam-earlier-wording-1987.md),
-16 had one source-supported option each on 15 proteins. The next decision
-is whether to review those 16 for identity-only links. Recheck the two
-traits that share a protein together. Keep five options on four other
-traits on hold, including both alternatives on one trait. No links added.
+**Pfam identity links prepared 2026-12-30** — Of the [20 traits reviewed in #1988](research/pfam-earlier-wording-1987.md),
+[16 existing examples](research/pfam-sixteen-sequence-links.md) now point to
+15 sequences on the installation branch. Both traits sharing the same
+protein use identical registry fields. The five other options on four
+traits remain on hold. Preserve both alternatives on the unresolved
+trait. All 16 linked examples retain their legacy status.
 
 **InterPro wording follow-up 2026-12-30** — The [29 deferred references](research/interpro-ambiguity-1987.md)
 yielded one full alternate name on the same protein. A similar phrase
