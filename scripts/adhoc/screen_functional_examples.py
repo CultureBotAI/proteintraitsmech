@@ -15,7 +15,9 @@ import yaml
 import audit_example_mappings as audit
 from verify_plant_carbon_evidence import HASHES, RELEASE, canonical_fasta, check, digest
 from fetch_uniprot_registry import Target, _entry_reference, entry_fragment_status
-from ground_uniprot_examples import GroundingError, _merge_protein_reference_rows
+from ground_uniprot_examples import (
+    GroundingError, _merge_protein_reference_rows, _same_protein_reference_except_release,
+)
 from uniprot_membership_snapshot import (
     expected_mapping_method, extract_entry_memberships, fact_evidence_failure,
 )
@@ -37,6 +39,7 @@ PINS = {
     "headers": "cb192cc1938d0d1213a0565e8369733d209f8fcdef4110e3836adbf33e783266",
 }
 LATER = "2026_04"
+CONTROL_PAIRS_SHA256 = "d7c0b58a432da08c94a2df0550ce0e1ada1d6fd769a74266c35234b126a3b77b"
 EXPECTED = {"RHEA": 4124, "GO": 13640}
 TRACKS = {"RHEA": "empty", "GO": "registry"}
 
@@ -118,9 +121,14 @@ def direct_support(raw):
             lines.append(line[9:].strip())
         block = b" ".join(lines).partition(b"PhysiologicalDirection=")[0].rstrip()
         # Evidence on a second field, molecule or directional child cannot qualify the master.
-        if not block.startswith(b"Reaction=") or block.count(b"Reaction=") != 1:
+        fields = [field.strip() for field in block.split(b";")]
+        if (not fields[0].startswith(b"Reaction=") or not fields[0][9:].strip()
+                or block.count(b"Reaction=") != 1):
             continue
-        matches = audit.RHEA.findall(block)
+        xrefs = [field for field in fields[1:] if field.startswith(b"Xref=")]
+        if len(xrefs) != 1:
+            continue
+        matches = audit.RHEA.findall(xrefs[0] + b";")
         evidence = re.search(rb"; Evidence=\{([^{}]+)\};?$", block)
         if len(matches) == 1 and evidence and block.count(b"Evidence=") == 1:
             for token in evidence[1].split(b", "):
@@ -158,7 +166,7 @@ def hold(trait, rec, ref, evidence, reserved):
     return "screened"
 
 
-def scan(rows, refs, records, reserved):
+def collect_pairs(rows, refs, records, reserved):
     pairs = []
     seen = set()
     for raw in rows:
@@ -186,8 +194,24 @@ def scan(rows, refs, records, reserved):
                 "disposition": hold(trait, rec, ref, evidence, reserved),
                 "entry_sha256": digest(raw), "status": "DISCOVERY_ONLY",
             })
-    check(len(seen) == 575748, "incomplete release")
+    return pairs, len(seen)
+
+
+def scan(rows, refs, records, reserved):
+    pairs, count = collect_pairs(rows, refs, records, reserved)
+    check(count == 575748, "incomplete release")
     return pairs
+
+
+def check_control(pairs):
+    # Pin both evidence locators, exact proteins, methods and holds independently of the script version.
+    canonical = json.dumps(pairs, sort_keys=True, separators=(",", ":")) + "\n"
+    check(digest(canonical.encode()) == CONTROL_PAIRS_SHA256, "unexpected control assertions")
+
+
+def check_release_change(ref, later):
+    check(ref["uniprot_release"] == RELEASE and later["uniprot_release"] == LATER
+          and _same_protein_reference_except_release(ref, later), "expected release-only difference")
 
 
 def compare_control(entry, ref, pairs):
@@ -197,6 +221,7 @@ def compare_control(entry, ref, pairs):
     later, errors = _entry_reference(entry, target, LATER)
     check(not errors and later["reviewed"] and later["sequence_version"] == ref["sequence_version"]
           and later["taxon_id"] == ref["taxon_id"] == TAXON, "control identity changed")
+    check_release_change(ref, later)
     facts = extract_entry_memberships(entry, protein_id=PID, sequence_sha256=later["sequence_sha256"],
                                       uniprot_release=LATER)
     check(len(pairs) == 2 and {p["trait"] for p in pairs} == set(CONTROL), "missing control")
@@ -268,6 +293,7 @@ def main():
         previous = json.loads(args.control.read_bytes()) if args.control else {}
         check(previous.get("stage") == "control" and previous.get("inputs") == inputs
               and len(previous.get("pairs", [])) == 2, "run control first")
+        check_control(previous["pairs"])
     records = targets(refs, full)
     pairs = scan(audit.entries(args.dat), refs if full else {PID: refs[PID]}, records, reserved)
     ids = {p["protein"] for p in pairs}
@@ -276,6 +302,7 @@ def main():
           "FASTA mismatch")
     sample = compare_control(entry, refs[PID], [dict(p) for p in pairs
                                                if p["protein"] == PID and p["trait"] in CONTROL])
+    check_control(sample)
     if full:
         check(previous["pairs"] == sample, "control did not reproduce")
         held = {p["trait"]: p for p in sample}

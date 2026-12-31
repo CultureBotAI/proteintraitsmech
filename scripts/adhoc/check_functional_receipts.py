@@ -14,7 +14,7 @@ from uniprot_membership_snapshot import fact_evidence_failure, find_exact_member
 
 ROOT = Path(__file__).resolve().parents[2]
 BATCHES = ROOT / "reports/uniprot-grounding/review-batches"
-INVENTORY = "9f5776eb7a5c131df2c6535163d1fcf2bc90012bc6eb56f47d4190fbe1a5e095"
+INVENTORY = "b8b5cccf037c97f6ff93c1ac968ca61f615fa2b4b70e4110a1ab5d7920674064"
 RECEIPTS = {
     "p19787-rhea23196-001": "c3f6d5b3989e4b8c0e13d7adadfbfaff8384bf73faae2738a42174c991991722",
     "duf-leads-review-001": "c887b02da2737faa2de2d1cb12b4aa97f0d676b8303c6d87dca70f7c7a56483a",

@@ -46,7 +46,8 @@ subtract pair counts from trait counts or sum proteins across cohorts.
   registry, and traits and carriers on records changed since #1971.
   These are conservative exclusions. The historical files are a bounded
   snapshot. Check any subsequent holds before using a shortlist.
-- For Rhea, require one direct reaction identifier and an explicit
+- For Rhea, require nonempty reaction text, one direct reaction identifier
+  in the primary cross-reference field and an explicit
   `ECO:0000269` with a PubMed identifier on that same reaction. Exclude
   molecule-specific comments and direction-only evidence. For GO,
   require a direct `IDA` annotation with a provider and a unique matching
@@ -88,7 +89,7 @@ reuse of an old receipt or establish that other archives lack evidence.
 
 ## Next decision
 
-First test a supported route for the frozen release on O22527. A new
+First test a [supported route for the frozen release on O22527](https://github.com/CultureBotAI/proteintraitsmech/issues/2006). A new
 archive-based evidence path would need to bind the archived entry,
 release, exact assertion, candidate and sequence to a replayable receipt.
 A reference migration would instead require replay of affected existing
@@ -141,9 +142,9 @@ jq 'del(.batches)' "$OUT/overlap.json"
 shasum -a 256 "$OUT/inventory.json" "$OUT/overlap.json"
 ```
 
-The M5 inventory SHA-256 was
-`9f5776eb7a5c131df2c6535163d1fcf2bc90012bc6eb56f47d4190fbe1a5e095`.
+The inventory generated independently on M5 and M1 had SHA-256
+`b8b5cccf037c97f6ff93c1ac968ca61f615fa2b4b70e4110a1ab5d7920674064`.
 The M1 receipt comparison SHA-256 was
-`ba388688b8281cfbae5afcee36f442db6d34fc83f7238f920a2fb94bb5b7fe2e`.
+`cf05e9550d413eba657cf7f68de5c6e9fd7dce8385eec63b8c9fb9a40b8fd5df`.
 The source files, membership rows, private histories and detailed
 pair lists remain outside public Git.

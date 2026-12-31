@@ -42,6 +42,31 @@ def test_ambiguous_or_insufficient_reaction(change):
     assert not screen.direct_support(raw)
 
 
+@pytest.mark.parametrize("fields", [
+    b"Reaction=; Xref=Rhea:RHEA:12345;",
+    b"Reaction=  ; Xref=Rhea:RHEA:12345;",
+    b"Reaction=a; Note=other, Rhea:RHEA:12345;",
+    b"Reaction=a; Xref=ChEBI:CHEBI:1234; Xref=Rhea:RHEA:12345;",
+])
+def test_malformed_master_is_not_a_direct_assertion(fields):
+    raw = b"ID   X\nCC   -!- CATALYTIC ACTIVITY:\nCC       " + fields
+    assert not screen.direct_support(raw + b" Evidence={ECO:0000269|PubMed:12};")
+
+
+def test_altered_control_fails_before_replay():
+    with pytest.raises(ValueError, match="control assertions"):
+        screen.check_control([{"trait": "GO:0047746"}] * 2)
+
+
+def test_release_conflict_diagnostic_rejects_other_reference_drift():
+    ref = {"protein_label": "one", "uniprot_release": screen.RELEASE}
+    later = {**ref, "uniprot_release": screen.LATER}
+    screen.check_release_change(ref, later)
+    for change in ({"protein_label": "two"}, {"uniprot_release": screen.RELEASE}):
+        with pytest.raises(ValueError, match="release-only"):
+            screen.check_release_change(ref, {**later, **change})
+
+
 def test_legacy_and_reservations_never_mix_proteins():
     ref = {"protein_id": "UniProtKB:P12345", "sequence_length": 5, "taxon_id": "NCBITaxon:1",
            "protein_label": "example"}
@@ -79,12 +104,17 @@ def test_summary_mixed_dispositions_and_reservations():
 
 def test_existing_protein_is_never_borrowed_for_another_go_example(monkeypatch):
     raw = b"ID   X\nAC   P12345;\nDR   GO; GO:0000001; F:term; IDA:Test.\n"
-    refs = {"UniProtKB:P12345": {"protein_id": "UniProtKB:P12345"}}
-    rec = {"canonical_examples": [{"protein_id": "UniProtKB:P99999"}]}
+    ref = {"protein_id": "UniProtKB:P12345", "sequence_length": 3, "taxon_id": "NCBITaxon:1"}
+    refs = {ref["protein_id"]: ref}
+    rec = {"canonical_examples": [{**ref, "protein_id": "UniProtKB:P99999"}]}
+    inputs = ([raw], refs, {"GO:0000001": ("f", rec)}, ({"GO:0000001"}, set()))
     monkeypatch.setattr(screen.audit, "registry_agrees", lambda *args: True)
+    assert screen.collect_pairs(*inputs) == ([], 1)
+    rec["canonical_examples"].append(ref)
+    pairs, n = screen.collect_pairs(*inputs)
+    assert n == 1 and [(p["trait"], p["protein"]) for p in pairs] == [("GO:0000001", ref["protein_id"])]
     with pytest.raises(ValueError, match="incomplete release"):
-        screen.scan([raw], refs, {"GO:0000001": ("f", rec)}, (set(), set()))
-    assert not screen.specific_examples(rec, next(iter(refs.values())))
+        screen.scan(*inputs)
 
 
 def test_plant_overlap_requires_both_sources_on_one_screened_carrier():
