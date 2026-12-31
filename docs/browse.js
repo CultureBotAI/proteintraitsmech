@@ -1328,8 +1328,23 @@ function row(dt, ddHtml, always) {
   return `<div><dt>${escapeHTML(dt)}</dt>${ddHtml}</div>`;
 }
 
+// The detail sidecar contains only qualified, record-specific locations in occ.
+// Do not infer a span from e.len, the generic feature track, or UniProt review.
+function exampleCoordinateStatus(e) {
+  return (e.occ || []).some(o => o.ranges?.length || o.positions?.length)
+    ? "WITH_COORDINATES" : "WITHOUT_COORDINATES";
+}
+
 function renderExample(e, lazyPending) {
   const badges = [];
+  if (exampleCoordinateStatus(e) === "WITH_COORDINATES") {
+    badges.push('<span class="pill sta">Trait coordinates available</span>');
+  } else {
+    const label = e.seqsrc === "ProteinReference"
+      ? "Protein association · no trait coordinates"
+      : "Unverified example · no trait coordinates";
+    badges.push(`<span class="pill">${label}</span>`);
+  }
   if (e.rev === true)  badges.push(`<span class="pill sta">reviewed</span>`);
   if (e.rev === false) badges.push(`<span class="pill">unreviewed</span>`);
   if (e.asc)           badges.push(`<span class="pill">annotation ${escapeHTML(String(e.asc))}/5</span>`);

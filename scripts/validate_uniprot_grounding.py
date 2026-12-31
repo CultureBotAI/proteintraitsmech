@@ -49,6 +49,7 @@ from uuid import uuid4
 import yaml
 
 import grounding_registry_layout as layout
+from example_coordinates import coordinate_status
 from go_true_path import DEFAULT_GO_EDGES, GoTruePathError, load_edges, union_index
 from uniprot_membership_snapshot import (
     SWISSPROT_ENTRY_TYPE,
@@ -3758,6 +3759,14 @@ def validate_record(
             continue
         pid = example.get("protein_id", "")
         status = effective_qualification_status(example)
+        if "coordinate_status" in example:
+            expected = coordinate_status(example, trait_id)
+            if example["coordinate_status"] != expected:
+                findings.append(_finding(
+                    "coordinate_status_mismatch",
+                    f"coordinate_status must be {expected} for this example's trait occurrences",
+                    file=file, trait_id=trait_id, protein_id=pid, example_index=example_index,
+                ))
         declared_qualified |= status == QUALIFIED
         if status != QUALIFIED:
             if status != LEGACY_UNVERIFIED:
@@ -3878,7 +3887,7 @@ def iter_yaml_files(paths: Iterable[Path]) -> list[Path]:
 def _qualification_scan_required(text: str, *, require_qualified: bool) -> bool:
     """Conservatively decide whether a trait must be parsed for this validator.
 
-    Every YAML spelling that constructs the exact key ``qualification_status``
+    Every YAML spelling that constructs a qualification or coordinate status key
     either contains that literal text or uses a double-quoted escape, which
     necessarily contains a backslash. Anchors and merge keys must still define
     the scalar somewhere in the same document. This is only a negative
@@ -3886,7 +3895,8 @@ def _qualification_scan_required(text: str, *, require_qualified: bool) -> bool:
     claims are parsed structurally before any validation or registry decision.
     """
 
-    return require_qualified or "qualification_status" in text or "\\" in text
+    return (require_qualified or "qualification_status" in text
+            or "coordinate_status" in text or "\\" in text)
 
 
 def _load_yaml_value(path: Path, text: str | None = None) -> tuple[object, Finding | None]:

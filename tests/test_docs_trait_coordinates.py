@@ -73,6 +73,7 @@ def test_projection_preserves_disjoint_locations_and_existing_feature_track(exam
     original = copy.deepcopy(example)
     projected = BUILD._project_example(example, "IEDB:123", protein_sequences=seq_registry)
     assert example == original
+    assert "coordinate_status" not in projected  # derived from occ in the browser
     assert projected["occ"][0] == {
         "ranges": [[2, 4], [11, 14]],
         "positions": [3, 7, 17],
@@ -180,6 +181,13 @@ vm.runInContext(source.replace(/\nboot\(\);\s*$/, '\n'), context);
 context.example1 = JSON.parse(process.argv[2]);
 const html1 = vm.runInContext('renderExample(example1, false)', context);
 assert.match(html1, /Trait coordinates/);
+assert.match(html1, /Trait coordinates available/);
+assert.equal(vm.runInContext('exampleCoordinateStatus(example1)', context), "WITH_COORDINATES");
+assert.equal(vm.runInContext('exampleCoordinateStatus({occ: [{positions: [3]}]})', context), "WITH_COORDINATES");
+assert.equal(vm.runInContext('exampleCoordinateStatus({len: 9, feats: [[1,9]]})', context), "WITHOUT_COORDINATES");
+const legacy = vm.runInContext('renderExample({len: 9}, false)', context);
+assert.match(legacy, /Unverified example · no trait coordinates/);
+assert.doesNotMatch(legacy, /1-based|Protein association/);
 assert.match(html1, /1-based, inclusive/);
 assert.match(html1, /2–4, 11–14/);
 assert.doesNotMatch(html1, /2–14/);
