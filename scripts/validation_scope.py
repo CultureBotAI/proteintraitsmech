@@ -30,6 +30,7 @@ FULL_VALIDATION_PATHS = frozenset(
         "scripts/uniprot_record_content_gate.py",
         "scripts/validate_strict.py",
         "scripts/validate_uniprot_grounding.py",
+        "scripts/example_coordinates.py",
         # The grounding validator reads the durable registries through it (#801).
         "scripts/grounding_registry_layout.py",
         "scripts/adhoc/check_pdxk_live.py",
