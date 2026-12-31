@@ -3444,8 +3444,8 @@ def _merge_qualified_example(existing: dict, authoritative: dict) -> tuple[dict,
     else:
         occurrences.append(wanted)
     merged["trait_occurrences"] = occurrences
-    # Preserve byte-stable replay for older qualified records without the optional field.
-    if merged != existing:
+    # Recheck explicit labels on replay, but leave an unchanged legacy omission intact.
+    if "coordinate_status" in existing or merged != existing:
         merged["coordinate_status"] = coordinate_status(merged, wanted["trait_id"])
     return merged, merged != existing
 

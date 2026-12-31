@@ -3970,6 +3970,28 @@ def test_repeated_locations_do_not_relax_conflict_guards(mutation):
     assert existing["trait_occurrences"] == [first]
 
 
+@pytest.mark.parametrize(("scope", "expected", "opposite"), [
+    ("LOCALIZED", "WITH_COORDINATES", "WITHOUT_COORDINATES"),
+    ("WHOLE_PROTEIN", "WITHOUT_COORDINATES", "WITH_COORDINATES"),
+])
+def test_replay_corrects_only_explicit_coordinate_status(scope, expected, opposite):
+    occurrence = {"trait_id": "T:1", "protein_id": "UniProtKB:P12345",
+                  "qualification_status": "QUALIFIED", "scope": scope}
+    if scope == "LOCALIZED":
+        occurrence["residue_positions"] = [2]
+    legacy = {"protein_id": occurrence["protein_id"], "source": "UNIPROT_GROUNDING",
+              "qualification_status": "QUALIFIED", "trait_occurrences": [occurrence]}
+    authoritative = {**legacy, "coordinate_status": expected}
+    assert ground._merge_qualified_example(legacy, authoritative) == (legacy, False)
+    assert "coordinate_status" not in legacy
+    for stale in (opposite, None, "UNKNOWN"):
+        existing = {**legacy, "coordinate_status": stale}
+        merged, changed = ground._merge_qualified_example(existing, authoritative)
+        assert changed and merged == authoritative
+        assert existing["coordinate_status"] == stale
+        assert ground._merge_qualified_example(merged, authoritative) == (merged, False)
+
+
 def test_repeated_location_replay_rejects_duplicate_evidence_identity():
     occurrence = {"trait_id": "Pfam:PF00001", "protein_id": "UniProtKB:P12345",
                   "qualification_status": "QUALIFIED",
