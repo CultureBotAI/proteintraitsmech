@@ -93,3 +93,40 @@ SQ   SEQUENCE
     for field, value in (("taxon_id", "NCBITaxon:2"), ("sequence_version", 4),
                          ("sequence_sha256", "a" * 64), ("uniprot_release", "2025_01")):
         assert not groups({**ref, field: value})["registry"]["same_reference"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("code_on_registry_protein", [False, True])
+def test_function_codes_must_be_on_the_matching_protein(reverse, code_on_registry_protein):
+    """#1998. Two proteins share the terms. Only one agrees with the registry."""
+    def entry(accession, accepted):
+        eco, go_code = ("0000269", "IDA") if accepted else ("0000250", "IEA")
+        return f"""ID   EXAMPLE
+AC   {accession};
+DT   01-JAN-2000, sequence version 3.
+OX   NCBI_TaxID=1;
+CC   -!- CATALYTIC ACTIVITY:
+CC       Reaction=test; Xref=Rhea:RHEA:12345;
+CC         Evidence={{ECO:{eco}}};
+DR   GO; GO:0000002; P:example; {go_code}:Mock.
+SQ   SEQUENCE
+     ACD
+""".encode()
+
+    pid = "UniProtKB:P12345"
+    registry = {pid: {"sequence_sha256": audit.digest(b"ACD"), "sequence_version": 3,
+                      "taxon_id": "NCBITaxon:1", "sequence_length": 3,
+                      "reviewed": True, "uniprot_release": audit.RELEASE}}
+    rows = [entry("P12345", code_on_registry_protein), entry("P12346", not code_on_registry_protein)]
+    if reverse:
+        rows.reverse()
+    gaps = {"RHEA:12345": "empty", "GO:0000002": "registry"}
+    existing = {pid: [("GO:0000002", 3, "NCBITaxon:1", False)] * 2}
+    counts = audit.mapping_counts(rows, gaps, existing, registry, set(gaps))["groups"]
+    for group in ("empty", "registry"):
+        assert counts[group]["pairs"] == 2
+        assert counts[group]["explicit_code"] == counts[group]["direct_registry"] == 1
+        assert counts[group]["explicit_code_registry"] == int(code_on_registry_protein)
+    assert counts["registry"]["same_reference"] == 1
+    assert counts["registry"]["same_example_code"] == int(code_on_registry_protein)
+    assert counts["registry"]["same_reference_code"] == int(code_on_registry_protein)
