@@ -71,8 +71,10 @@ set -euo pipefail
 base=166c4e0a7ccda22bf8724bb098538d0c12ba4b5d
 git diff --check "$base" HEAD -- data/traits
 git diff --shortstat "$base" HEAD -- data/traits
-git diff --no-ext-diff --no-textconv --no-renames --no-color --full-index \
-    "$base" HEAD -- data/traits | shasum -a 256
+git -c diff.suppressBlankEmpty=false diff --no-ext-diff --no-textconv \
+    --no-renames --no-color --full-index --no-relative -O/dev/null \
+    --src-prefix=a/ --dst-prefix=b/ --unified=3 --inter-hunk-context=0 \
+    --diff-algorithm=myers --indent-heuristic "$base" HEAD -- data/traits | shasum -a 256
 uv run pytest -q tests/test_m5_pfam_writer_1988.py
 ```
 
@@ -86,13 +88,22 @@ Use the repository tree `65c5d5a699976d79947972353f741c22a794e229`.
 Use an external environment, Python with `-B`, a private umask,
 `GIT_NO_LAZY_FETCH=1`, `GIT_NO_REPLACE_OBJECTS=1` and `GIT_OPTIONAL_LOCKS=0`.
 
-Use the corrected private review directory ending in `recheck/pfam/review`
-for `--review` and the original profile archive for `--profiles`.
+Both `--review` and `--profiles` require canonical absolute paths without
+symlinks or parent-directory segments. Use the corrected private review
+directory ending in `recheck/pfam/review` and the original profile file.
+Each input file must be a regular file with a single hard link.
 Keep the source review decisions in `recheck/lead`. Keep the independent
 preflight and writer decision in `lead` beside the new `pfam` directory.
 Pass `--released-base`, `--released-tree` and `--code-sha256` on every
 call. For the code digest, hash the output of `shasum -a 256` on the
 writer and test in that order with repository-relative paths.
+
+The archived source QA and preflight notes bind their verdicts to the
+reviewed revisions and named input digests. They cover source and identity
+only. The original installation used the writer and test from
+`c2317e5ea98c7e6f50cd9ab7d63a245c4815a920`. The additional checks in
+this PR change the code digest. Recompute the plan and receipt digests
+for a new run and obtain an independent decision on its own control.
 
 Save JSON stdout in `../writer-one` and `../writer-rest`, with filenames
 `plan.json`, `apply.json` and `repeat.json`. Preserve each completed run.

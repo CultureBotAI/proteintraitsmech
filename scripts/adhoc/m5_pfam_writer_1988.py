@@ -42,6 +42,11 @@ def target(base, tree):
                   for name in ("data/traits", "data/grounding")), "wrong queue, branch or source tree")
 
 
+def dependencies():
+    return (old, review, prior, previous, previous.post, io, io.discovery, io.post, q, old.historical,
+            io.writer, sys.modules["record_io"], sys.modules["m5_cdd_writer_1974"])
+
+
 def workspace(args):
     target(args.released_base, args.released_tree)
     check(sys.dont_write_bytecode and ROOT == Path.cwd() == io.ROOT == prior.ROOT == old.ROOT
@@ -56,8 +61,7 @@ def workspace(args):
           and digest(prior.code_pins((SCRIPT, TEST))) == args.code_sha256, "wrong workspace or code")
     check(Path(io.writer.__file__) == ROOT / "scripts/plant_registry_link_apply.py"
           and io.writer.PIN_FIELDS == ("uniprot_release", "sequence_version", "sequence_sha256"), "editor drift")
-    for module in (old, review, prior, previous, previous.post, io, io.discovery, io.post, q, old.historical,
-                   io.writer, sys.modules["record_io"], sys.modules["m5_cdd_writer_1974"]):
+    for module in dependencies():
         path = regular(Path(module.__file__))
         check(io.read(path) == io.blob(BASE, path.relative_to(ROOT).as_posix()), "dependency drift")
 
@@ -109,13 +113,31 @@ def approved(plan, full, control):
     return selected, protected
 
 
+def attestations(source, preflight):
+    """Bind the two historical QA notes to their own stages. Neither releases a write."""
+    def verify(note, heading, pins):
+        lines = note.decode("utf-8").splitlines()
+        check(len(lines) >= 3 and re.match(heading, lines[2]), "wrong QA attestation scope or revision")
+        for label, pin in pins.items():
+            matches = [line for line in lines if line.startswith(f"| {label} |")]
+            check(matches == [f"| {label} | `{pin}` |"], f"wrong QA attestation for {label}")
+
+    common = {"Plan": PLAN, "Control and repeat": CONTROL}
+    verify(source, rf"\*\*PASS for archived source verification only\.\*\* Base `{review.BASE}`\.",
+           {**common, "Decision": DECISION, "Full and repeat": FULL})
+    verify(preflight, r"\*\*PASS for source and identity scope\. HOLD all writes [^*]+\*\* "
+           rf"[^`]*queue candidate `{BASE}`, tree `{TREE}`,",
+           {**common, "Control decision": DECISION, "Full and full-repeat": FULL, "Lead QA": QA})
+
+
 def sealed(folder):
     """Rebuild every receipt from the corrected, immutable review and its exact lead decision."""
     check(PREFLIGHT and folder.parts[-3:] == ("recheck", "pfam", "review"), "unreleased or wrong archive")
-    io.pinned(regular(ROOT.parent.parent / "lead/preflight.md"), PREFLIGHT)
+    preflight = io.pinned(regular(ROOT.parent.parent / "lead/preflight.md"), PREFLIGHT)
     lead = folder.parent.parent / "lead"
     review.release(io.pinned(regular(lead / "pfam-control.md"), DECISION), PLAN, CONTROL)
-    io.pinned(regular(lead / "pfam-qa.md"), QA)
+    source = io.pinned(regular(lead / "pfam-qa.md"), QA)
+    attestations(source, preflight)
     plan_raw = io.pinned(regular(folder / "plan.json"), PLAN)
     plan = json.loads(plan_raw)
     check(plan["code"] == {k: digest(io.blob(BASE, k)) for k in (review.SCRIPT, review.TEST)}, "review code drift")

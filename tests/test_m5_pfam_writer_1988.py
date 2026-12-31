@@ -22,18 +22,70 @@ io, review, save = writer.io, writer.review, fixtures.save
 encode, digest = writer.serialized, writer.digest
 
 
+def workspace(f, monkeypatch):
+    """Run the real workspace checks on isolated files with the fixture's Git stub."""
+    root = io.ROOT
+    f.branch = writer.BRANCH
+    f.refs.update({"HEAD^{tree}": writer.TREE, "--show-toplevel": str(root),
+                   review.BASE + ":data/traits": f.refs[writer.BASE + ":data/traits"]})
+    f.cached = b""
+    f.others = f"{writer.SCRIPT}\0{writer.TEST}\0".encode()
+    f.checks = []
+    raw_git, raw_blob = io.git, io.blob
+
+    def git(*args):
+        if "--cached" in args:
+            f.checks.append(len(f.calls))
+            return f.cached
+        if "--others" in args:
+            return f.others
+        return raw_git(*args)
+
+    blobs = {review.TEST: review.TEST.encode()}
+    for module in writer.dependencies():
+        name = Path(module.__file__).relative_to(ROOT).as_posix()
+        blobs[name] = name.encode()
+        save(root / name, blobs[name])
+        monkeypatch.setattr(module, "__file__", str(root / name))
+    for name in (writer.SCRIPT, writer.TEST):
+        save(root / name, name.encode())
+    monkeypatch.setattr(writer, "__file__", str(root / writer.SCRIPT))
+    monkeypatch.setattr(io, "git", git)
+    monkeypatch.setattr(io, "blob", lambda base, key: blobs[key] if key in blobs else raw_blob(base, key))
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_NO_LAZY_FETCH", "1")
+    monkeypatch.setenv("GIT_NO_REPLACE_OBJECTS", "1")
+    monkeypatch.setenv("GIT_OPTIONAL_LOCKS", "0")
+    return digest(writer.prior.code_pins((writer.SCRIPT, writer.TEST)))
+
+
+def notes(lead, archive, monkeypatch):
+    """Construct separate synthetic attestations after the full receipt is sealed."""
+    rows = f"| Plan | `{writer.PLAN}` |\n| Control and repeat | `{writer.CONTROL}` |\n"
+    source = ("# Source\n\n**PASS for archived source verification only.** "
+              f"Base `{review.BASE}`.\n\n{rows}| Decision | `{writer.DECISION}` |\n"
+              f"| Full and repeat | `{writer.FULL}` |\n")
+    monkeypatch.setattr(writer, "QA", save(archive / "pfam-qa.md", source.encode()))
+    preflight = ("# Identity\n\n**PASS for source and identity scope. HOLD all writes pending QA.** "
+                 f"Fixture queue candidate `{writer.BASE}`, tree `{writer.TREE}`, checked.\n\n{rows}"
+                 f"| Control decision | `{writer.DECISION}` |\n| Full and full-repeat | `{writer.FULL}` |\n"
+                 f"| Lead QA | `{writer.QA}` |\n")
+    monkeypatch.setattr(writer, "PREFLIGHT", save(lead / "preflight.md", preflight.encode()))
+
+
 @pytest.fixture
 def sample(fixture_1986, monkeypatch):
     """Adapt the old synthetic cohort, retaining a different shared pair from the real one."""
     f = fixture_1986
     monkeypatch.setattr(writer, "ROOT", io.ROOT)
     monkeypatch.setattr(writer, "BASE", fixtures.BASE)
-    monkeypatch.setattr(writer, "workspace", lambda _: None)
+    code_pin = workspace(f, monkeypatch)
     lead = io.ROOT.parent.parent / "lead"
     folder = lead.parent / "recheck/pfam/review"
-    raw_blob = io.blob
     code = {name: name.encode() for name in (review.SCRIPT, review.TEST)}
-    monkeypatch.setattr(io, "blob", lambda base, key: code[key] if key in code else raw_blob(base, key))
     order = [1, *f.ranks[:15], f.ranks[27], 5, 11, 24]
     slots, rows, paths = [], [], {}
     for rank, n in enumerate(order, 1):
@@ -57,17 +109,16 @@ def sample(fixture_1986, monkeypatch):
     old_lead = folder.parent.parent / "lead"
     note = f"PASS pfam {writer.PLAN} {writer.CONTROL}\n".encode()
     monkeypatch.setattr(writer, "DECISION", save(old_lead / "pfam-control.md", note))
-    monkeypatch.setattr(writer, "QA", save(old_lead / "pfam-qa.md", b"sealed source QA"))
-    monkeypatch.setattr(writer, "PREFLIGHT", save(lead / "preflight.md", b"sealed preflight"))
     full = review.receipt(state, rows, writer.CONTROL, writer.DECISION)
     monkeypatch.setattr(writer, "FULL", save(folder / "full.json", full))
     save(folder / "full-repeat.json", full)
     save(folder / "verify-full.json", review.verification(full))
+    notes(lead, old_lead, monkeypatch)
     pins = {}
 
     def run(stage="plan", scope="one", **overrides):
         args = dict(stage=stage, scope=scope, review=folder, profiles=f.profiles, released_base=writer.BASE,
-                    released_tree=writer.TREE, code_sha256=digest(b"writer"), write_scope=None if stage == "plan" else scope,
+                    released_tree=writer.TREE, code_sha256=code_pin, write_scope=None if stage == "plan" else scope,
                     plan_sha256=pins.get((scope, "plan")) if stage != "plan" else None,
                     apply_sha256=pins.get((scope, "apply")) if stage == "repeat" else None,
                     first_sha256=pins.get(("one", "apply")) if scope == "rest" else None,
@@ -98,12 +149,16 @@ def test_end_to_end(sample):
     with pytest.raises(ValueError):
         sample.run("apply", plan_sha256="0" * 64)
     assert not sample.calls
+    sample.checks.clear()
     assert sample.run("apply")["writes"] == 1
+    assert sample.checks == [0, 0, 1]
     one = snapshot()
     assert [n for n in start if one[n] != start[n]] == [2]
     with pytest.raises(ValueError):
         sample.run(scope="rest")
+    sample.checks.clear()
     assert sample.run("repeat")["writes"] == 0 and one == snapshot()
+    assert sample.checks == [1, 1, 2]
     with pytest.raises(ValueError):
         sample.run(scope="rest")
     for fault in (dict(prefix=b"NOT "), dict(suffix=b"HOLD\n"), dict(lane="pfam")):
@@ -160,7 +215,7 @@ def test_fixed_dispositions(sample, fault):
         writer.approved(sample.plan, sample.full, sample.control)
 
 
-@pytest.mark.parametrize("fault", ["no_preflight", "snapshot", "bound", "protected", "code", "phase", "receipt"])
+@pytest.mark.parametrize("fault", ["no_preflight", "snapshot", "bound", "protected", "phase", "receipt"])
 def test_stop_before_edit(sample, monkeypatch, fault):
     if fault == "no_preflight":
         monkeypatch.setattr(writer, "PREFLIGHT", None)
@@ -175,9 +230,6 @@ def test_stop_before_edit(sample, monkeypatch, fault):
         sample.bound.add(sample.full["rows"][1]["record_path"])
     elif fault == "protected":
         sample.paths[20].write_bytes(b"unexpected change")
-    elif fault == "code":
-        sample.plan["code"][review.SCRIPT] = "0" * 64
-        monkeypatch.setattr(writer, "PLAN", save(sample.folder / "plan.json", encode(sample.plan)))
     elif fault == "phase":
         with pytest.raises(ValueError):
             sample.run(write_scope="one")
@@ -189,6 +241,79 @@ def test_stop_before_edit(sample, monkeypatch, fault):
     with pytest.raises(ValueError):
         sample.run("apply" if fault == "receipt" else "plan")
     assert not sample.calls
+
+
+@pytest.mark.parametrize("name", [review.SCRIPT, review.TEST])
+def test_review_code_drift(sample, monkeypatch, name):
+    # Keep the approved plan and decision intact. Exercise the archive check
+    # directly so that workspace dependency checks cannot mask it.
+    blob = io.blob
+    monkeypatch.setattr(io, "blob", lambda base, key: b"changed" if key == name else blob(base, key))
+    with pytest.raises(ValueError, match="review code drift"):
+        writer.sealed(sample.folder)
+    assert not sample.calls and not sample.seen
+
+
+@pytest.mark.parametrize("source,field", [
+    (True, "scope"), (True, "base"), (True, "full"), (True, "duplicate"),
+    (False, "scope"), (False, "base"), (False, "tree"), (False, "qa"),
+    (False, "plan"), (False, "control"), (False, "decision"), (False, "unbound"),
+])
+def test_repinned_note_must_attest_the_review(sample, monkeypatch, source, field):
+    preflight = sample.lead / "preflight.md"
+    path = sample.folder.parent.parent / "lead/pfam-qa.md" if source else preflight
+    original = path.read_text()
+    fields = dict(base=review.BASE if source else writer.BASE, tree=writer.TREE, scope="PASS",
+                  full=writer.FULL, qa=writer.QA, plan=writer.PLAN, control=writer.CONTROL,
+                  decision=writer.DECISION)
+    if field == "duplicate":
+        changed = original + f"| Plan | `{writer.PLAN}` |\n"
+    elif field == "unbound":
+        changed = "unrelated QA"
+    else:
+        changed = original.replace(fields[field], "mismatch")
+    assert changed != original
+    if source:
+        # Even the preflight now names the changed source note.
+        pin = save(path, changed.encode())
+        changed = preflight.read_text().replace(writer.QA, pin)
+        monkeypatch.setattr(writer, "QA", pin)
+    monkeypatch.setattr(writer, "PREFLIGHT", save(preflight, changed.encode()))
+    with pytest.raises(ValueError, match="wrong QA attestation"):
+        sample.run()
+    assert not sample.calls and not sample.seen
+
+
+@pytest.mark.parametrize("fault", [
+    "released_base", "released_tree", "bytecode", "cwd", "git", "index", "extra", "code", "editor", "dependency",
+])
+def test_workspace_stops_before_projection(sample, monkeypatch, fault):
+    message = "wrong workspace or code"
+    overrides = {}
+    if fault in ("released_base", "released_tree"):
+        overrides[fault] = "f" * 40
+        message = "wrong queue"
+    elif fault == "bytecode":
+        monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    elif fault == "cwd":
+        monkeypatch.chdir(io.ROOT.parent)
+    elif fault == "git":
+        monkeypatch.setenv("GIT_INDEX_FILE", "other")
+    elif fault == "index":
+        sample.cached = b"staged"
+    elif fault == "extra":
+        sample.others += b"extra\0"
+    elif fault == "code":
+        (io.ROOT / writer.TEST).write_bytes(b"changed")
+    elif fault == "editor":
+        monkeypatch.setattr(io.writer, "PIN_FIELDS", ())
+        message = "editor drift"
+    elif fault == "dependency":
+        (io.ROOT / review.SCRIPT).write_bytes(b"changed")
+        message = "dependency drift"
+    with pytest.raises(ValueError, match=message):
+        sample.run(**overrides)
+    assert not sample.calls and not sample.seen
 
 
 def test_target(monkeypatch):
