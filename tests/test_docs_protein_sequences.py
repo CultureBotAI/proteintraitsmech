@@ -208,6 +208,7 @@ def test_bad_binding_fails_before_existing_site_files_are_replaced(tmp_path, mon
 @pytest.mark.parametrize("input_path", [
     "data/grounding/protein_registry.jsonl",
     "scripts/docs_protein_sequences.py",
+    "scripts/example_coordinates.py",
     "scripts/validate_uniprot_grounding.py",
     "scripts/grounding_registry_layout.py",
     "scripts/uniprot_membership_snapshot.py",
@@ -237,6 +238,7 @@ vm.runInContext(source.replace(/\nboot\(\);\s*$/, '\n'), context);
 context.example = JSON.parse(process.argv[2]);
 const html = vm.runInContext('renderExample(example, false)', context);
 assert.match(html, /Release-pinned UniProt sequence/);
+assert.match(html, /Protein association · no trait coordinates/);
 assert.match(html, /sequence version 2/);
 assert.ok(html.includes(context.example.seqsha));
 assert.match(html, /no feature annotations stored/);

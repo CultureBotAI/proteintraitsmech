@@ -1670,8 +1670,9 @@ classes:
 
   CanonicalExample:
     description: >-
-      An exemplar protein for a trait — a reference sequence that
-      exhibits it. Several provenance-bearing selection routes coexist on a
+      An example protein associated with this trait. Association with a
+      protein does not imply that the trait spans its entire sequence.
+      Several provenance-bearing selection routes coexist on a
       record, including curator-picked archetypes, API-fetched hits, profile
       selections, and examples promoted through the fail-closed UniProt
       grounding pipeline. Instance-level fields
@@ -1786,6 +1787,15 @@ classes:
           ledger rather than in canonical_examples; only QUALIFIED assertions
           may be promoted as new canonical examples.
         range: GroundingQualificationStatusEnum
+      coordinate_status:
+        description: >-
+          Availability of record-specific trait coordinates on this protein.
+          Optional for compatibility. When absent, derive WITH_COORDINATES
+          if any qualified occurrence for this example and trait is LOCALIZED
+          with positions or intervals, otherwise WITHOUT_COORDINATES. An
+          explicit value must agree. Sequence identity, evidence qualification
+          and location are independent. Generic features do not count.
+        range: ExampleCoordinateStatusEnum
       trait_occurrences:
         description: >-
           Record-specific assertions locating or otherwise instantiating this
@@ -1907,8 +1917,9 @@ classes:
     description: >-
       Evidence that one exact ProteinTraitRecord is instantiated by one exact,
       versioned UniProt protein. LOCALIZED assertions carry UniProt-frame
-      coordinates; WHOLE_PROTEIN assertions carry exact annotation or
-      membership evidence and must not fabricate a 1..length interval.
+      coordinates. WHOLE_PROTEIN assertions associate the trait with the
+      protein by exact annotation or membership without specifying residues.
+      Never manufacture a full-length interval from an association.
     attributes:
       trait_id:
         required: true
@@ -3887,14 +3898,28 @@ enums:
       QUALIFIED:
       REJECTED:
 
+  ExampleCoordinateStatusEnum:
+    description: Availability of trait coordinates on a canonical example, independent of sequence length.
+    permissible_values:
+      WITH_COORDINATES:
+        description: >-
+          At least one qualified, localized occurrence identifies residues
+          or intervals in the example's UniProt coordinate frame. A directly
+          supported full-length interval also belongs here.
+      WITHOUT_COORDINATES:
+        description: >-
+          A protein association with no qualified location for this trait.
+          It says nothing about the extent of the trait on the sequence
+          and confers no evidence or qualification by itself.
+
   TraitOccurrenceScopeEnum:
     permissible_values:
       LOCALIZED:
         description: Trait occurs at one or more declared sequence positions or intervals.
       WHOLE_PROTEIN:
         description: >-
-          Entry/entity-level trait supported by exact annotation or membership;
-          no residue interval is asserted.
+          Protein-level association supported by exact annotation or
+          membership. No residue interval or full-sequence extent is asserted.
 
   ProteinCoordinateFrameEnum:
     permissible_values:

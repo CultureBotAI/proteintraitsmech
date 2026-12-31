@@ -51,6 +51,7 @@ from typing import Any, Iterable, Iterator
 import yaml
 
 import grounding_registry_layout as layout
+from example_coordinates import coordinate_status
 from go_true_path import (
     DEFAULT_GO_EDGES,
     DEFAULT_GO_OBO,
@@ -3363,6 +3364,7 @@ def _authoritative_example(row: dict[str, Any]) -> dict[str, Any]:
         "qualification_status": "QUALIFIED",
         "trait_occurrences": [occurrence],
     }
+    example["coordinate_status"] = coordinate_status(example, occurrence["trait_id"])
     if row.get("sequence_version") is not None:
         example["sequence_version"] = row["sequence_version"]
     return example
@@ -3409,7 +3411,7 @@ def _merge_qualified_example(existing: dict, authoritative: dict) -> tuple[dict,
     merged = copy.deepcopy(existing)
     original_source = merged.get("source")
     for key, value in authoritative.items():
-        if key not in {"source", "trait_occurrences"}:
+        if key not in {"source", "trait_occurrences", "coordinate_status"}:
             merged[key] = value
     merged["source"] = original_source or authoritative["source"]
     occurrences = merged.get("trait_occurrences") or []
@@ -3442,6 +3444,9 @@ def _merge_qualified_example(existing: dict, authoritative: dict) -> tuple[dict,
     else:
         occurrences.append(wanted)
     merged["trait_occurrences"] = occurrences
+    # Recheck explicit labels on replay, but leave an unchanged legacy omission intact.
+    if "coordinate_status" in existing or merged != existing:
+        merged["coordinate_status"] = coordinate_status(merged, wanted["trait_id"])
     return merged, merged != existing
 
 

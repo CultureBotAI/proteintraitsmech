@@ -102,6 +102,7 @@ CONTENT_COMPONENT = Path(__file__).resolve().parents[1] / "docs" / "record-conte
 sys.path.insert(0, str(CONTENT_COMPONENT))
 from facets import Facets, verify as verify_content_component  # noqa: E402
 from docs_protein_sequences import ProteinSequenceRegistry  # noqa: E402
+from example_coordinates import localized_occurrences  # noqa: E402
 
 # The bucket count is calculated from serialized detail size. This target sits below the
 # post-build 1 MB hard budget so a successful build cannot require a multi-megabyte fetch.
@@ -466,26 +467,18 @@ def _project_example(ex: dict, trait_id: str = "", *,
     # this record on this exact protein. Do not overlay the optional legacy
     # sequence: it is not the authoritative ProteinReference sequence.
     occurrences = []
-    if ex.get("qualification_status") == "QUALIFIED":
-        for occurrence in ex.get("trait_occurrences") or []:
-            if (occurrence.get("qualification_status") != "QUALIFIED"
-                    or occurrence.get("trait_id") != trait_id
-                    or occurrence.get("protein_id") != ex.get("protein_id")
-                    or occurrence.get("scope") != "LOCALIZED"):
-                continue
-            ranges = [[r["start"], r["end"]] for r in occurrence.get("intervals") or []]
-            positions = list(occurrence.get("residue_positions") or [])
-            if not ranges and not positions:
-                continue
-            item = {key: occurrence[key] for key in (
-                "coordinate_frame", "mapping_method", "evidence_source",
-                "source_trait_id", "source_release",
-            ) if occurrence.get(key)}
-            if ranges:
-                item["ranges"] = ranges
-            if positions:
-                item["positions"] = positions
-            occurrences.append(item)
+    for occurrence in localized_occurrences(ex, trait_id):
+        ranges = [[r["start"], r["end"]] for r in occurrence.get("intervals") or []]
+        positions = list(occurrence.get("residue_positions") or [])
+        item = {key: occurrence[key] for key in (
+            "coordinate_frame", "mapping_method", "evidence_source",
+            "source_trait_id", "source_release",
+        ) if occurrence.get(key)}
+        if ranges:
+            item["ranges"] = ranges
+        if positions:
+            item["positions"] = positions
+        occurrences.append(item)
     if occurrences:
         proj["occ"] = occurrences
         if ex.get("sequence_version"):

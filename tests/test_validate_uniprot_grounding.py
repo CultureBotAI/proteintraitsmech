@@ -312,6 +312,49 @@ def test_qualified_localized_occurrence_passes_semantic_validation():
     assert validate_record(record(), registry) == []
 
 
+def test_coordinate_status_in_closed_schema_and_grounding(tmp_path):
+    path = tmp_path / "example.yaml"
+    data = record()
+    item = data["canonical_examples"][0]
+    registry = {"UniProtKB:P12345": reference()}
+    for label in ("WITH_COORDINATES", "WITHOUT_COORDINATES", "WHOLE_SEQUENCE"):
+        item["coordinate_status"] = label
+        path.write_text(yaml.safe_dump(data))
+        assert bool(validate_one(path)) == (label == "WHOLE_SEQUENCE")
+        findings = codes(validate_record(data, registry))
+        assert findings == (set() if label == "WITH_COORDINATES" else {"coordinate_status_mismatch"})
+
+
+def test_legacy_status_cannot_create_a_location_or_qualify(tmp_path):
+    path = tmp_path / "legacy.yaml"
+    legacy = {"protein_id": "UniProtKB:P12345", "protein_label": "test", "sequence": SEQUENCE,
+              "coordinate_status": "WITHOUT_COORDINATES",
+              "features": [{"start": 1, "end": len(SEQUENCE), "feature_type": "CHAIN"}]}
+    data = record(canonical_examples=[legacy])
+    assert validate_record(data, {}) == []
+    assert "legacy_unverified_example" in codes(validate_record(data, {}, require_qualified=True))
+    legacy["coordinate_status"] = "WITH_COORDINATES"
+    path.write_text(yaml.safe_dump(data))
+    assert "qualification_status" not in path.read_text()
+    assert codes(V.validate_yaml_file(path, {})) == {"coordinate_status_mismatch"}
+
+
+def test_coordinate_status_is_per_example_and_accepts_explicit_full_length():
+    data = example()
+    loc = data["trait_occurrences"][0]
+    loc["intervals"] = [{"start": 1, "end": data["sequence_length"]}]
+    other = dict(loc, scope="WHOLE_PROTEIN")
+    other.pop("intervals")
+    other.pop("coordinate_frame")
+    data["trait_occurrences"] = [other, loc]
+    assert V.coordinate_status(data, loc["trait_id"]) == "WITH_COORDINATES"
+    loc.pop("intervals")
+    loc["residue_positions"] = [2]
+    assert V.coordinate_status(data, loc["trait_id"]) == "WITH_COORDINATES"
+    data["trait_occurrences"] = [other]
+    assert V.coordinate_status(data, loc["trait_id"]) == "WITHOUT_COORDINATES"
+
+
 def test_inline_sequence_is_not_required_because_registry_owns_it():
     assert "sequence" not in example()
     assert validate_record(record(), {"UniProtKB:P12345": reference()}) == []

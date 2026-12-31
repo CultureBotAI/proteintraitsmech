@@ -34,7 +34,7 @@ just validate-all             # closed LinkML + UniProt grounding semantics
 
 - **ProteinTraitRecord** — root class, one per YAML file. Carries `identifier` (preferably an existing InterPro / Pfam / PROSITE / CATH / SCOP / MEROPS / PR CURIE), `label`, `definition`, `parent_traits`, `xrefs`, `synonyms`, `trait_axis` (SEQUENCE / STRUCTURE / SEQUENCE_STRUCTURE / FUNCTION / EVOLUTION), `trait_category`, `term_kind`, optional `canonical_examples`, optional `evidence`, optional `curation_history`, and optional inline `causal_graphs`.
 - **CausalGraph / CausalNode / CausalEdge** — evidence-backed causal mechanism graphs. Nodes represent proteins, domains, motifs, residues, PTMs, ligands, pathways, molecular functions, biological processes, phenotypes, or diseases. Every `CausalEdge` must carry at least one `EvidenceItem`.
-- **CanonicalExample** — reference exemplar proteins (UniProtKB accession + taxon) that archetypally exhibit the trait.
+- **CanonicalExample** — a protein linked to a trait, with separate indicators for qualification and the availability of trait coordinates.
 - **ProteinReference / TraitOccurrence** — release-pinned UniProt sequence/organism
   registry rows and record-specific localized or whole-protein grounding assertions.
 - **TraitSynonym / EvidenceItem / CurationEvent** — ancillary classes.
@@ -260,14 +260,31 @@ supports them, and can also be added by curators:
     are intentionally unmapped — extend `CATEGORY_MAPPINGS` when a
     non-obsolete term is identified).
 
-- **`canonical_examples`** — reference proteins that exhibit the exact record trait.
-  The grounding workflow is fail-closed: existing examples without
+- **`canonical_examples`** — proteins associated with this trait.
+  Existing examples without
   `qualification_status` are interpreted as `LEGACY_UNVERIFIED`, while a newly promoted
   example must carry `qualification_status: QUALIFIED` and at least one matching
   `TraitOccurrence`. A qualified occurrence is tied to the same exact UniProt accession,
   pinned full sequence/checksum, organism, source release, and record-specific evidence.
-  Whole-protein annotations use `scope: WHOLE_PROTEIN`; they never fabricate a
-  `[1, sequence_length]` localized interval.
+  Each example has an effective `coordinate_status`. The promoter records it for
+  new examples. For existing records the validator and browser can derive it
+  from `trait_occurrences`, preserving the original evidence bindings.
+
+  | Coordinate status | Meaning |
+  | --- | --- |
+  | `WITH_COORDINATES` | At least one qualified `LOCALIZED` occurrence for the same trait and protein supplies intervals or positions. Keep separate intervals separate. |
+  | `WITHOUT_COORDINATES` | The example identifies a protein and makes no qualified claim about residue positions. The association may be qualified or legacy-unverified. |
+
+  The occurrence scope `WHOLE_PROTEIN` denotes a protein-level annotation
+  or membership. It gives **no sequence extent**. Use `[1, sequence_length]`
+  only when direct evidence actually locates a trait over that interval.
+  A Swiss-Prot cross-reference alone cannot provide those coordinates.
+  The validator rejects a stored coordinate status that conflicts with the
+  evidence. Neither status establishes sequence identity or changes the
+  evidence required for qualification.
+
+  See the [Swiss-Prot mapping census](research/uniprot-example-mapping-coverage.md)
+  for the two example classes and the next sets to review.
 
   Full sequences are normalized in the versioned `ProteinReference` JSONL registry under
   `data/grounding/`; trait files retain the checksum and occurrence assertion. Exact

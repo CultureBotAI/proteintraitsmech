@@ -3970,6 +3970,28 @@ def test_repeated_locations_do_not_relax_conflict_guards(mutation):
     assert existing["trait_occurrences"] == [first]
 
 
+@pytest.mark.parametrize(("scope", "expected", "opposite"), [
+    ("LOCALIZED", "WITH_COORDINATES", "WITHOUT_COORDINATES"),
+    ("WHOLE_PROTEIN", "WITHOUT_COORDINATES", "WITH_COORDINATES"),
+])
+def test_replay_corrects_only_explicit_coordinate_status(scope, expected, opposite):
+    occurrence = {"trait_id": "T:1", "protein_id": "UniProtKB:P12345",
+                  "qualification_status": "QUALIFIED", "scope": scope}
+    if scope == "LOCALIZED":
+        occurrence["residue_positions"] = [2]
+    legacy = {"protein_id": occurrence["protein_id"], "source": "UNIPROT_GROUNDING",
+              "qualification_status": "QUALIFIED", "trait_occurrences": [occurrence]}
+    authoritative = {**legacy, "coordinate_status": expected}
+    assert ground._merge_qualified_example(legacy, authoritative) == (legacy, False)
+    assert "coordinate_status" not in legacy
+    for stale in (opposite, None, "UNKNOWN"):
+        existing = {**legacy, "coordinate_status": stale}
+        merged, changed = ground._merge_qualified_example(existing, authoritative)
+        assert changed and merged == authoritative
+        assert existing["coordinate_status"] == stale
+        assert ground._merge_qualified_example(merged, authoritative) == (merged, False)
+
+
 def test_repeated_location_replay_rejects_duplicate_evidence_identity():
     occurrence = {"trait_id": "Pfam:PF00001", "protein_id": "UniProtKB:P12345",
                   "qualification_status": "QUALIFIED",
@@ -4130,6 +4152,10 @@ def test_promote_is_dry_run_then_validated_apply_and_idempotent(
     example = record["canonical_examples"][0]
     assert example["source"] == "UNIPROT_GROUNDING"
     assert example["qualification_status"] == "QUALIFIED"
+    assert example["coordinate_status"] == "WITH_COORDINATES"
+    # Replay of an older equivalent record must not invalidate its preimage binding.
+    previous = {k: v for k, v in example.items() if k != "coordinate_status"}
+    assert ground._merge_qualified_example(previous, example) == (previous, False)
     assert example["trait_occurrences"][0]["qualification_status"] == "QUALIFIED"
     assert "sequence" not in example  # normalized once in protein_registry.jsonl
     # The original record digest is now stale, but an exact installed occurrence is a
@@ -4173,6 +4199,9 @@ def test_membership_promotion_installs_only_reviewed_fact_and_is_idempotent(
     assert ground.main(_promote_args(local_sources, approved, apply=True)) == 0
     assert writes == [local_sources["record"]]
     assert _jsonl_rows(local_sources["durable_membership"]) == [membership]
+    promoted = yaml.safe_load(local_sources["record"].read_text())["canonical_examples"][0]
+    assert promoted["coordinate_status"] == "WITHOUT_COORDINATES"
+    assert "intervals" not in promoted["trait_occurrences"][0]
     durable_bytes = {
         key: local_sources[key].read_bytes()
         for key in (
