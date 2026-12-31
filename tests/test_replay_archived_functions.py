@@ -40,6 +40,11 @@ def test_only_one_exact_reaction_with_local_evidence():
 @pytest.mark.parametrize(("before", "after", "result"), [
     (b"RX   PubMed=123", b"RX   PubMed=234", "hold_reference"),
     (b"10001", b"10005", "hold_direction_conflict"),
+    (b"left-to-right", b"unknown", "hold_direction_conflict"),
+    (b"left-to-right", b"left-to-right; PhysiologicalDirection=left-to-right", "hold_direction_conflict"),
+    (b"123};", b"123, NOT|PubMed:123};", "hold_reference"),
+    (b"123};", b"123, ECO:0000305|PubMed:234};", "hold_reference"),
+    (b"123};", b"123, ECO:0000269|PubMed:123};", "hold_reference"),
     (b"a = b", b"a = c", "hold_equation"),
     (b"CHEBI:2", b"CHEBI:3", "hold_participants"),
     (b"1.2.3.4", b"1.2.3.5", "hold_ec"),
@@ -57,6 +62,47 @@ def test_go_is_always_held_even_for_a_single_ida():
     assert verdict(line, "GO:0000001") == "hold_go_qualifiers"
     for raw in (line * 2, line.replace(b"IDA", b"NOT|IDA"), line.replace(b"IDA", b"IEA"), b""):
         assert verdict(raw, "GO:0000001") == "hold_go_ambiguous"
+
+
+def test_direction_field_cannot_be_empty():
+    assert verdict(RAW.split(b"left-to-right")[0]) == "hold_direction_conflict"
+    assert verdict(RAW.split(b"\nCC       PhysiologicalDirection=")[0]) == "review_reaction"
+
+
+def test_native_dry_run_requires_same_identity_and_only_expected_blocker(monkeypatch):
+    row = {"protein_id": "UniProtKB:P12345", "candidate_id": "original"}
+    expected = ["missing:exact_uniprot_membership"]
+    result = dict(candidate_id="original", candidate_status="REJECTED",
+                  qualification_status="REJECTED", reasons=expected)
+    path = Path("example.yaml")
+    monkeypatch.setattr(archive.native, "_resolve_candidate", lambda *_: (result, None))
+    assert archive.dry_run(row, {}, {}, path) == expected
+    for extra, ref in [({"candidate_id": "other"}, None), ({"reasons": expected + ["mismatch"]}, None),
+                       ({"qualification_status": "QUALIFIED"}, None), ({}, {})]:
+        monkeypatch.setattr(archive.native, "_resolve_candidate", lambda *_, r={**result, **extra}, s=ref: (r, s))
+        with pytest.raises(ValueError, match="native outcome"):
+            archive.dry_run(row, {}, {}, path)
+
+
+def test_helpers_bound_to_revision_even_when_data_unchanged(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(archive, "ROOT", tmp_path)
+    module = SimpleNamespace(__file__=str(tmp_path / "helper.py"))
+    path = Path(module.__file__)
+    path.write_bytes(b"known")
+    monkeypatch.setattr(archive.audit, "git", lambda *_: b"known")
+    assert archive.helper_pins([module]) == {"helper.py": archive.digest(b"known")}
+    path.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="changed replay helper"):
+        archive.helper_pins([module])
+
+
+def test_distinct_counts_preserve_alternatives():
+    rows = [dict(candidate=dict(trait_id=t, protein_id=p), native_rejection=[], assessment="review")
+            for t, p in [("a", "X"), ("a", "Y"), ("b", "Y")]]
+    assert archive.summarize(rows)["outcomes"]["review"] == {
+        "pairs": 3, "traits": 2, "proteins": 2, "traits_with_one_candidate": 1,
+    }
 
 
 def test_primary_canonical_identity():

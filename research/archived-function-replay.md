@@ -1,7 +1,7 @@
 # Replaying archived Swiss-Prot associations in Arabidopsis
 
-**157 empty Rhea traits have at least one candidate for curator inspection.**
-The screen found 165 protein–reaction pairs across those traits. All remain
+**152 empty Rhea traits have at least one candidate for curator inspection.**
+The screen found 160 protein–reaction pairs across 87 proteins. All remain
 unqualified. No canonical example, registry reference, curator decision or
 evidence ledger changed.
 
@@ -25,11 +25,17 @@ same control and then on a separate panel. The PTM snapshot is
 
 | First outcome for a pair | Pairs | Distinct traits |
 | --- | ---: | ---: |
-| Rhea reaction ready for inspection | 165 | 157 |
+| Rhea reaction ready for inspection | 160 | 152 |
 | Hold for reaction field or evidence scope | 72 | 60 |
 | Hold for equation differences | 61 | 60 |
+| Hold for additional evidence in the master field | 5 | 5 |
 | Hold GO pending the original annotation qualifiers | 254 | 243 |
 | **All** | **552** | **520** |
+
+Of the 152 Rhea traits, 144 have a single passing candidate. Eight have
+two each. Keep both for review. The first pass had accepted five more
+pairs because it checked selected tokens alone. Checking the complete
+field moved those five to hold for manual interpretation.
 
 The same panel receipt replayed on M5 and matched M1 byte for byte.
 All 552 attempts at native resolution stopped at
@@ -54,8 +60,10 @@ Do not infer a site, a whole-sequence interval or ISA evidence.
 3. Each Rhea claim needs one catalytic block, the exact master in the
    release-141 directions table, matching reaction text after whitespace
    normalization, matching ChEBI participant sets and compatible EC when
-   both supply one. Evidence must occur on the master and include a
+   both supply one. Every token on the master must be a distinct
    publication-backed ECO:0000269 token with a corresponding entry citation.
+   The optional direction field must be well formed and refer to a child
+   of the same master. The screen makes no physiological direction claim.
    A direction alone cannot support a master. A held equation may reflect a
    naming difference. Never silently convert it to a match.
 4. GO DR lines omit annotation qualifiers. Even an exact IDA match stays
@@ -67,11 +75,15 @@ Do not infer a site, a whole-sequence interval or ISA evidence.
    status. Use the full canonical receipt for replay. A candidate ID alone
    cannot distinguish evidence edits. The dry run checks the reference
    merge and invokes PTM's resolver with an empty membership provider.
+   It requires the same candidate ID and exactly the expected rejection.
+   The receipt pins the script and eight direct helper implementations.
+   Changed helpers or changed data require a new assessment.
    The archive produces no REST fact and cannot authorize promotion.
 
 ## Next decision
 
-Review the O22527 reaction first. For [#2006](https://github.com/CultureBotAI/proteintraitsmech/issues/2006),
+Review the O22527 reaction first, then prioritize the 144 traits with
+one candidate each. For [#2006](https://github.com/CultureBotAI/proteintraitsmech/issues/2006),
 a production archive provider would have to replay the receipt and actual
 source assertion in resolution, promotion and installed-evidence audits.
 Bind any review decision to that specific evidence and recheck current

@@ -19,13 +19,18 @@ from tempfile import TemporaryDirectory
 import yaml
 
 import audit_example_mappings as audit
+import check_functional_receipts
 from check_functional_receipts import INVENTORY, paired_plant_screen
 import screen_functional_examples as screen
+import verify_plant_carbon_evidence as carbon
 from verify_plant_carbon_evidence import HASHES, RELEASE, canonical_fasta, check, digest
+import cross_mech_proteins
 from cross_mech_proteins import (
     CANDIDATE_RESOLUTION_REASONS, RHEA_DIRECTIONS_SHA256, load_rhea_directions,
 )
 import ground_uniprot_examples as native
+import uniprot_membership_snapshot
+import uniprot_record_content_gate
 from uniprot_membership_snapshot import expected_mapping_method
 
 REVISION = "eae48ba61c67236fcc4a2f77cf34cc91d8e5d39e"
@@ -38,10 +43,26 @@ SOURCE = {
     "members": {f"uniprot_sprot.{k}.gz": HASHES[k] for k in ("dat", "fasta")},
 }
 PANEL = {"proteins": 147, "distinct_traits": {"RHEA": 277, "GO": 243}}
+ROOT = Path(__file__).resolve().parents[2]
+HELPERS = (
+    audit, screen, carbon, native, check_functional_receipts, cross_mech_proteins,
+    uniprot_membership_snapshot, uniprot_record_content_gate,
+)
 
 
 def encode(report):
     return (json.dumps(report, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
+def helper_pins(modules):
+    pins = {}
+    for module in modules:
+        path = Path(module.__file__).resolve()
+        name = path.relative_to(ROOT).as_posix()
+        expected = audit.git("cat-file", "blob", REVISION + ":" + name)
+        check(path.read_bytes() == expected, f"changed replay helper: {name}")
+        pins[name] = digest(expected)
+    return pins
 
 
 def stream_digest(stream):
@@ -122,16 +143,19 @@ def evidence(raw, trait, rec, tokens, directions):
             blocks.append(block)
     if len(blocks) != 1:
         return "hold_ambiguous_reaction"
-    master, _, direction = blocks[0].partition(" PhysiologicalDirection=")
+    master, separator, direction = blocks[0].partition(" PhysiologicalDirection=")
     match = re.fullmatch(
         r"Reaction=([^;]+); Xref=Rhea:(RHEA:\d+)((?:, ChEBI:CHEBI:\d+)+); "
         r"(?:EC=([\d.-]+); )?Evidence=\{([^{}]+)\};", master)
     if not match or match[2] != trait:
         return "hold_reaction_scope"
-    if direction:
-        children = re.findall(r"Rhea:(RHEA:\d+)", direction)
-        if (len(children) != 1 or children[0] == trait or directions.get(children[0]) != trait
-                or "Reaction=" in direction):
+    if separator:
+        child = re.fullmatch(
+            r"(?:left-to-right|right-to-left|bidirectional); Xref=Rhea:(RHEA:\d+);"
+            r"(?: Evidence=\{ECO:\d{7}(?:\|[^, {};]+)?(?:, ECO:\d{7}(?:\|[^, {};]+)?)*\};)?",
+            direction,
+        )
+        if not child or child[1] == trait or directions.get(child[1]) != trait:
             return "hold_direction_conflict"
     if " ".join(match[1].split()) != " ".join(rec["label"].split()):
         return "hold_equation"
@@ -142,9 +166,10 @@ def evidence(raw, trait, rec, tokens, directions):
     if ecs and match[4] and "EC:" + match[4] not in ecs:
         return "hold_ec"
     cited = set(re.findall(rb"\nRX   PubMed=(\d+);", raw))
-    if not tokens or any(
+    # Discovery extracts only the positive tokens. Account for the entire field.
+    if not tokens or sorted(match[5].split(", ")) != sorted(set(tokens)) or any(
         not re.fullmatch(r"ECO:0000269\|PubMed:[1-9]\d*", token)
-        or token not in match[5].split(", ") or token.split(":")[-1].encode() not in cited
+        or token.split(":")[-1].encode() not in cited
         for token in tokens
     ):
         return "hold_reference"
@@ -192,8 +217,9 @@ def dry_run(row, ref, rebuilt, path):
     )
     # Never substitute archive attestations for the resolver's REST memberships.
     result, selected = native._resolve_candidate({**row, "record_path": str(path)}, context, path.parent)
-    check(selected is None and result["qualification_status"] == "REJECTED"
-          and "missing:exact_uniprot_membership" in result["reasons"],
+    check(selected is None and result["qualification_status"] == result["candidate_status"] == "REJECTED"
+          and result["candidate_id"] == row["candidate_id"]
+          and result["reasons"] == ["missing:exact_uniprot_membership"],
           f"unexpected native outcome: {result['reasons']}")
     return result["reasons"]
 
@@ -222,25 +248,32 @@ def assess(pair, raw, ref, rebuilt, path, directions):
 
 
 def summarize(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["assessment"]].append(row["candidate"])
+    outcomes = {}
+    for name, group in groups.items():
+        counts = Counter(r["trait_id"] for r in group)
+        outcomes[name] = {
+            "pairs": len(group), "traits": len(counts),
+            "proteins": len({r["protein_id"] for r in group}),
+            "traits_with_one_candidate": sum(n == 1 for n in counts.values()),
+        }
     return {
         "proteins": len({r["candidate"]["protein_id"] for r in rows}),
         "pairs": len(rows),
-        "outcomes": {
-            k: {"pairs": len(group), "traits": len({r["candidate"]["trait_id"] for r in group})}
-            for k in sorted({r["assessment"] for r in rows})
-            for group in [[r for r in rows if r["assessment"] == k]]
-        },
+        "outcomes": outcomes,
         "native_blockers": dict(Counter(reason for r in rows for reason in r["native_rejection"])),
     }
 
 
-def report(stage, rows, control=None):
+def report(stage, rows, helpers, control=None):
     check(len({row["candidate"]["candidate_id"] for row in rows}) == len(rows), "duplicate ID")
     return encode({
         "stage": stage, "revision": REVISION, "provider": "SWISSPROT_ARCHIVE_REVIEW_ONLY",
         "release": RELEASE, "source": SOURCE, "registry": HASHES["registry"],
         "directions": RHEA_DIRECTIONS_SHA256, "inventory": INVENTORY,
-        "script": digest(Path(__file__).read_bytes()), "control_sha256": control,
+        "script": digest(Path(__file__).read_bytes()), "helpers": helpers, "control_sha256": control,
         "summary": summarize(rows), "rows": rows,
     })
 
@@ -250,6 +283,7 @@ def same(path, expected):
 
 
 def run(args):
+    helpers = helper_pins(HELPERS)
     check(audit.git("rev-parse", "HEAD:data") == audit.git("rev-parse", REVISION + ":data")
           == audit.git("rev-parse", screen.BASE + ":data"), "different PTM snapshot")
     control, panel = cohort(args.inventory)
@@ -287,10 +321,10 @@ def run(args):
         check({r["candidate"]["trait_id"]: r["assessment"] for r in sample}
               == {"RHEA:19605": "review_reaction", "GO:0047746": "hold_go_qualifiers"},
               f"control outcomes: {summarize(sample)}")
-        result = report("control", sample)
+        result = report("control", sample, helpers)
         if full:
             same(args.control, result)
-            result = report("panel", review(panel), digest(result))
+            result = report("panel", review(panel), helpers, digest(result))
     if args.replay:
         same(args.replay, result)
         return encode(json.loads(result)["summary"])
