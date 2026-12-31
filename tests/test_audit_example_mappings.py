@@ -50,6 +50,24 @@ def test_example_and_trait_denominators_are_distinct():
         audit.inventory([("f", record), ("g", record)], {})
 
 
+@pytest.mark.parametrize("flag", ["Fragment", "Fragments"])
+def test_fragment_only_alias_is_not_a_secondary_lead(flag):
+    raw = b"ID   EXAMPLE\nAC   P12345; P12346;\n"
+    fragment = raw + f"DE   Flags: {flag};\n".encode()
+    gaps = {"T:1": "other_accession"}
+    existing = {"UniProtKB:P12346": [("T:1", 3, "NCBITaxon:1", False)]}
+
+    def counts(rows):
+        result = audit.mapping_counts(rows, gaps, existing, {}, set())
+        assert result["reviewed_entries"] == len(rows)
+        return result["groups"]["other_accession"]["secondary_lead"]
+
+    assert counts([raw]) == 1
+    assert counts([fragment]) == 0
+    assert counts([fragment, raw.replace(b"P12345", b"P12347")]) == 1
+    assert counts([raw, fragment.replace(b"P12345; P12346", b"P12346")]) == 0
+
+
 def test_hits_on_another_carrier_cannot_verify_an_existing_example():
     raw = b"""ID   EXAMPLE
 AC   P12345; P12347;

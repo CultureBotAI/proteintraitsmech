@@ -164,14 +164,15 @@ def mapping_counts(raw_rows, gaps, existing, refs, protein_scope):
         pid = "UniProtKB:" + acc
         check(acc and pid not in primary, "duplicate or missing primary accession")
         primary.add(pid)
+        # Keep every primary for collision checks, but only nonfragments can supply leads.
+        if re.search(rb"\nDE   Flags:[^\n]*\bFragments?\b", raw):
+            continue
         for line in raw.split(b"\nAC   ")[1:]:
             aliases = line.partition(b"\n")[0].rstrip(b";").split(b"; ")
             for alias in aliases:
                 old = "UniProtKB:" + alias.decode("ascii")
                 if old != pid and old in existing:
                     secondary.add(old)
-        if re.search(rb"\nDE   Flags:[^\n]*\bFragments?\b", raw):
-            continue
         ids, tagged = direct_ids(raw)
         # set.intersection(dict) can traverse every gap for every protein.
         matched = {tid for tid in ids if tid in gaps}

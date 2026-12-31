@@ -92,7 +92,7 @@ whole-protein trait to avoid obtaining coordinates.
 
 Among the 64,481 other accession gaps, 36,763 have a nonfragment reviewed
 primary match and 30,172 also have a direct trait mapping. Only 88 more
-have a secondary accession lead in this archive without a nonfragment
+have a secondary accession on a nonfragment entry without a nonfragment
 primary match. Secondary accessions can be ambiguous or obsolete. Use
 [UniProt batch ID mapping](https://www.ebi.ac.uk/training/online/courses/uniprot-exploring-protein-sequence-and-functional-info/how-to-use-uniprot-tools-clone/batch-retrieval-id-mapping/)
 for reconciliation with explicit history, taxon, isoform and checksum
@@ -200,7 +200,7 @@ shasum -a 256 "$OUT/full.json"
 ```
 
 The M5 aggregate JSON SHA-256 was
-`29046d99cd517c56e016b9e53faf62f0fa73493dea50a186d3d3a582b3d91a56`.
+`2cd5aff4e41866220b1081ffcd44dd8e73101ea60688bbebeedd8501f30f1a61`.
 The trait counters in JSON assign mixed traits to `WITH_COORDINATES`.
 Add `both_example_classes` to `WITHOUT_COORDINATES` to recover the
 overlapping count in the first table. The per-prefix counters use
@@ -209,7 +209,9 @@ the browser's source labels.
 
 The control checks one InterPro trait against the entire pinned release.
 For the census each reviewed entry is parsed once. Flagged fragments are
-excluded from direct matches. The audit uses the signature and membership
+excluded from direct matches and secondary leads. All primary accessions
+remain reserved, including those of fragments, so an alias cannot override
+a primary ID. The audit uses the signature and membership
 namespaces implemented in PTM, including Gene3D to CATH, GO annotations
 excluding ND, complete DE-line EC numbers and direct catalytic-activity Rhea
 identifiers. It makes no inference through ontology parents, text matches,
