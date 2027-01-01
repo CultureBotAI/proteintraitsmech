@@ -1337,8 +1337,9 @@ function exampleCoordinateStatus(e) {
 
 function renderExample(e, lazyPending) {
   const badges = [];
-  if (exampleCoordinateStatus(e) === "WITH_COORDINATES") {
-    badges.push('<span class="pill sta">Trait coordinates available</span>');
+  const hasCoordinates = exampleCoordinateStatus(e) === "WITH_COORDINATES";
+  if (hasCoordinates) {
+    badges.push('<span class="pill sta">Trait coordinates · qualified</span>');
   } else {
     const label = e.seqsrc === "ProteinReference"
       ? "Protein association · no trait coordinates"
@@ -1351,8 +1352,12 @@ function renderExample(e, lazyPending) {
   if (e.len)           badges.push(`<span class="pill">${escapeHTML(String(e.len))} aa</span>`);
   if (e.src === "UNIPROTKB_API") badges.push(`<span class="pill src">UniProtKB API</span>`);
   else if (e.src === "CURATOR")  badges.push(`<span class="pill src">curator</span>`);
-  // Profile-matrix picks are ranked suggestions, not curated archetypes — say so.
-  else if (e.src === "SWISSPROT_PROFILE") badges.push(`<span class="pill src">Swiss-Prot profile · suggested</span>`);
+  else if (e.src === "UNIPROT_GROUNDING") badges.push('<span class="pill src">UniProt grounding</span>');
+  else if (e.src === "SWISSPROT_PROFILE") {
+    const label = hasCoordinates || e.seqsrc === "ProteinReference"
+      ? "Swiss-Prot profile" : "Swiss-Prot profile · suggested";
+    badges.push(`<span class="pill src">${label}</span>`);
+  }
 
   const families = (e.fams || []).length
     ? `<div class="ex-families">${e.fams.map(curieLink).join(" ")}</div>`
