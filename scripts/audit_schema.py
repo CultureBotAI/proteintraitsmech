@@ -269,6 +269,8 @@ def main() -> int:
     ap.add_argument("--schema", default=str(SCHEMA))
     ap.add_argument("--traits", default=str(TRAITS),
                     help="traits directory (its sibling profiles directory is included)")
+    ap.add_argument("--schema-only", action="store_true",
+                    help="check the schema without reading records or counting enum usage")
     ap.add_argument("--show", type=int, default=12)
     ap.add_argument(
         "--allow-empty-corpus",
@@ -359,6 +361,10 @@ def main() -> int:
             print(f"  {category}")
     if not dead_rules and not uncovered:
         print("  every category prefix is bound to an axis by a rule: yes")
+
+    if args.schema_only:
+        print("\nEnum usage skipped (--schema-only).")
+        return 1 if failures else 0
 
     usage, records_read = enum_usage(schema, Path(args.traits))
     if records_read == 0 and not args.allow_empty_corpus:

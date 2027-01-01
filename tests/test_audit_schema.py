@@ -258,6 +258,37 @@ def test_enum_usage_counts_LIST_ITEM_keys(tmp_path):
     assert sum(kinds.values()) == 3, sum(kinds.values())
 
 
+def test_schema_only_skips_records_but_keeps_schema_failures(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["audit_schema.py", "--schema-only", "--traits", str(tmp_path)])
+    monkeypatch.setattr(A, "enum_usage", lambda *_: pytest.fail("unexpected corpus scan"))
+    assert A.main() == 0
+    assert "total unused" not in capsys.readouterr().out
+
+    broken = A.load_schema(A.SCHEMA)
+    broken["classes"]["ProteinTraitRecord"]["attributes"]["trait_axis"]["range"] = "MissingAxis"
+    schema = tmp_path / "broken.yaml"
+    schema.write_text(yaml.safe_dump(broken))
+    monkeypatch.setattr(sys, "argv", ["audit_schema.py", "--schema-only", "--schema", str(schema)])
+    assert A.main() == 1
+    assert "MissingAxis" in capsys.readouterr().out
+
+
+def test_ci_checks_for_trait_files_before_the_fast_audit(tmp_path):
+    workflow = yaml.safe_load((REPO / ".github/workflows/checks.yml").read_text())
+    steps = workflow["jobs"]["checks"]["steps"]
+    audits = {s.get("if"): s["run"] for s in steps if "just audit-schema" in s.get("run", "")}
+    assert audits["github.event_name == 'push'"] == "just audit-schema"
+    fast = audits["github.event_name != 'push'"]
+    assert "just audit-schema --schema-only" in fast
+    traits = tmp_path / "data/traits"
+    (traits / "empty.yaml").mkdir(parents=True)
+    (traits / ".gitkeep").touch()
+    command = ["bash", "-ec", "just() { :; }\n" + fast]
+    assert subprocess.run(command, cwd=tmp_path).returncode == 1
+    (traits / "one.yml").touch()
+    assert subprocess.run(command, cwd=tmp_path).returncode == 0
+
+
 def test_an_unreadable_corpus_is_a_failure_not_a_clean_pass(tmp_path):
     """A probe that read no records must not report a coherent schema (#534).
 

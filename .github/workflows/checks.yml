@@ -103,9 +103,18 @@ jobs:
       # unreachable network must not fail a pull request here.
       - run: just check-cross-mech-proteins --remote
 
-      # Schema checks and advisory enum counts across traits and profiles.
-      # This reads YAML without running full record or graph validation.
-      - run: just audit-schema
+      # PRs and merge groups need the schema gates and a nonempty corpus.
+      - if: github.event_name != 'push'
+        run: |
+          if [ -z "$(find data/traits -type f \( -name '*.yaml' -o -name '*.yml' \) -print -quit)" ]; then
+            echo "::error::No trait records found under data/traits"
+            exit 1
+          fi
+          just audit-schema --schema-only
+
+      # Include the advisory enum counts on main.
+      - if: github.event_name == 'push'
+        run: just audit-schema
 
       # Writer-safety audit (#492). Same reason, same cost: no data/raw, seconds to run.
       - run: just audit-writers

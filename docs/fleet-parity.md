@@ -39,6 +39,9 @@ explicit `range: string` prompt review for a more precise type. A name alone
 cannot establish that the type is wrong. The second report lists permissible
 enum values unused in trait and profile YAML. It follows each field's owning
 class so a free-text field with the same name cannot count as an enum use.
+Local runs and pushes to main include both reports. Pull requests and merge
+groups check for a trait YAML file and run `just audit-schema --schema-only`,
+which skips the record scan.
 
 [TraitMech's audit](https://github.com/CultureBotAI/TraitMech/blob/84fa53a5f9af1c6f656e239c14072f6298ff8e69/scripts/audit_schema.py)
 uses the same command. It reports undefined ranges and possible string typing
