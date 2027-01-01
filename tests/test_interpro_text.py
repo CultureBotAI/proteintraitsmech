@@ -163,3 +163,28 @@ def test_asymmetric_inline_references_keep_their_accessions(cleaner):
         assert clean_api_description([{"text": raw}]) == expected
     else:
         assert clean_abstract(raw) == expected
+
+
+def test_text_audit_reports_only_the_recognized_broken_xrefs(tmp_path, monkeypatch, capsys):
+    import audit_text_quality as audit
+
+    monkeypatch.setattr(audit, "REPO", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["audit-text", str(tmp_path), "--list"])
+    records = {
+        "swissprot": "{swissprot:D4GXU1]",
+        "interpro": "{interpro:IPR028204]",
+        "ec": "{ec:3.2.1.-]",
+    }
+    for name, marker in records.items():
+        (tmp_path / f"{name}.yaml").write_text(f"identifier: Test:{name}\ndefinition: See {marker}.\n")
+    clean = tmp_path / "chemical.yaml"
+    clean.write_text("identifier: Test:clean\ndefinition: Keep [(2~{S}), [ec:3.2.1.-] and {ec:bad].\n")
+
+    assert audit.main() == 1
+    report = capsys.readouterr().out
+    for name in records:
+        assert f"{name}.yaml" in report
+    assert "chemical.yaml" not in report
+    for name in records:
+        (tmp_path / f"{name}.yaml").unlink()
+    assert audit.main() == 0

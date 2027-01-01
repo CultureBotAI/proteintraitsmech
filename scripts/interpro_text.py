@@ -77,7 +77,7 @@ DB_PREFIX: dict[str, str] = {
 
 _DB_XREF = re.compile(r'<db_xref\s+[^>]*?db="([^"]+)"\s+dbkey="([^"]+)"[^>]*/>')
 # Three inline reference forms in release prose have an opening brace and closing bracket.
-_ASYMMETRIC_XREF = re.compile(
+ASYMMETRIC_XREF = re.compile(
     r"\{(swissprot:[A-Z][0-9](?:[A-Z0-9]{3}|[A-Z0-9]{7})[0-9]"
     r"|interpro:IPR[0-9]{6}|ec:(?:[0-9]+|-)(?:\.(?:[0-9]+|-)){3})\]", re.I)
 _CITE = re.compile(r"<cite\s+[^>]*/>")
@@ -105,7 +105,7 @@ def render_xref(db: str, key: str) -> str:
 
 
 def _clean_asymmetric_xrefs(text: str) -> str:
-    return _ASYMMETRIC_XREF.sub(lambda match: render_xref(*match[1].split(":", 1)), text)
+    return ASYMMETRIC_XREF.sub(lambda match: render_xref(*match[1].split(":", 1)), text)
 
 
 def clean_abstract(raw: str) -> str:
