@@ -137,12 +137,14 @@ def test_map_coverage_compares_identities_without_changing_points(tmp_path, monk
 def test_license_policy_is_present_on_every_page_shell():
     policy = (ROOT / "LICENSE").read_text()
     assert "CC-BY-4.0" in policy and "BSD-3-Clause" in policy and "Third-party" in policy
-    for name in ["_layouts/default.html", "index.html", "browse.html", "map.html"]:
+    base = "https://github.com/CultureBotAI/proteintraitsmech/blob/main"
+    for name in ["_layouts/default.html", "index.html", "browse.html", "map.html", "slc10.html"]:
         page = (ROOT / "docs" / name).read_text()
-        assert "LICENSE-DATA" in page and "CC BY 4.0" in page
-        assert "LICENSE-CODE" in page and "BSD-3-Clause" in page
-        assert "Third-party terms and attribution apply" in page
-        assert "CC0-1.0" not in page.split("<footer", 1)[1]
+        footer = page.split("<footer", 1)[1].split("</footer>", 1)[0]
+        assert f'<a href="{base}/LICENSE-DATA">CC BY 4.0</a>' in footer, name
+        assert f'<a href="{base}/LICENSE-CODE">BSD-3-Clause</a>' in footer, name
+        assert "Third-party terms and attribution apply" in footer, name
+        assert "CC0-1.0" not in footer, name
 
 
 def test_browser_error_recovery_identity_and_navigation():
