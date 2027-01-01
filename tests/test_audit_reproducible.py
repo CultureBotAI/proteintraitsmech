@@ -78,21 +78,20 @@ def test_a_prose_change_is_not_reported_as_structural():
 def test_the_baseline_key_carries_the_bucket():
     """A record moving from `description` to `structure` is a NEW fact, not the same one at
     a different severity -- so the bucket is part of its identity."""
-    p = pathlib.Path("data/traits/function/resistance/aro/x.yaml")
-    a = A.baseline_key("description", "ARO:1", p)
-    b = A.baseline_key("structure", "ARO:1", p)
+    a = A.baseline_key("description", "ARO:1")
+    b = A.baseline_key("structure", "ARO:1")
     assert a != b
-    assert A.baseline_key("description", "ARO:1", p) == a
+    assert A.baseline_key("description", "ARO:1") == a
 
 
 def test_diff_baseline_reports_both_directions():
-    known = {"description|ARO:1|p": 1, "structure|ARO:2|p": 1}
+    known = {"description|ARO:1": 1, "structure|ARO:2": 1}
     fixed, new = A.diff_baseline(dict(known), known)
     assert (fixed, new) == ([], [])
     # a SWAP: one fixed, one appeared, total unchanged -- the case a ceiling cannot see
-    swapped = {"description|ARO:1|p": 1, "structure|ARO:3|p": 1}
+    swapped = {"description|ARO:1": 1, "structure|ARO:3": 1}
     fixed, new = A.diff_baseline(swapped, known)
-    assert new == ["structure|ARO:3|p"] and fixed == ["structure|ARO:2|p"]
+    assert new == ["structure|ARO:3"] and fixed == ["structure|ARO:2"]
 
 
 def test_it_refuses_a_tree_with_no_promoter_owned_records(tmp_path):
@@ -158,8 +157,37 @@ def test_the_baseline_is_not_empty_and_names_real_records():
     passed. And a key naming a record that no longer exists is stale, not clean."""
     known = json.loads(BASELINE.read_text(encoding="utf-8"))
     assert known, "an empty baseline makes the identity gate vacuous"
+    record_ids = {match[1] for path in A.P.ARO_DIR.glob("*.yaml")
+                  if (match := A.IDENT.search(path.read_text(encoding="utf-8")))}
     for key in known:
-        bucket, ident, rel = key.split("|", 2)
+        bucket, ident = key.split("|", 2)[:2]
         assert bucket in A.BUCKETS and bucket != "failed", bucket
         assert ident.startswith("ARO:"), ident
-        assert (REPO / rel).exists(), f"baseline names a missing record: {rel}"
+        assert ident in record_ids, f"baseline names a missing record: {ident}"
+
+
+def test_baseline_survives_a_rename_and_reports_the_new_path(tmp_path, monkeypatch, capsys):
+    from collections import Counter
+
+    obo = tmp_path / "release.obo"
+    obo.touch()
+    record = tmp_path / "renamed.yaml"
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps({"description|ARO:1|original.yaml": 1}))
+    monkeypatch.setattr(A.P.E, "parse_obo", lambda _: {})
+    monkeypatch.setattr(A.P.D, "obo_names", lambda _: {})
+    rows = [("description", "ARO:1", record)]
+    monkeypatch.setattr(A, "audit", lambda *_: (rows, Counter(r[0] for r in rows), {}))
+    args = ["audit", "--obo", str(obo), "--aro-dir", str(tmp_path), "--baseline", str(baseline)]
+    monkeypatch.setattr(sys, "argv", args)
+    assert A.main() == 0
+    assert "0 FIXED · 0 NEW" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", args + ["--update-baseline"])
+    assert A.main() == 0
+    assert json.loads(baseline.read_text()) == {"description|ARO:1": 1}
+    rows[:] = [("structure", "ARO:1", record)]
+    monkeypatch.setattr(sys, "argv", args)
+    assert A.main() == 1
+    out = capsys.readouterr().out
+    assert "1 FIXED · 1 NEW" in out
+    assert any(str(record) in line for line in out.splitlines() if line.startswith("  NEW "))
