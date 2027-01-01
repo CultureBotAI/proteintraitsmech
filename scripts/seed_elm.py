@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -120,7 +120,7 @@ def build_yaml(acc, elm_id, site_name, desc, regex, category, examples):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     args = ap.parse_args()
     if not RAW.exists():
         print("missing data/raw/elm/elm_classes.tsv; run `just fetch-elm`", file=sys.stderr)

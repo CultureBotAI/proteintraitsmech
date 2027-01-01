@@ -262,3 +262,19 @@ def test_biolip_colliding_ligands_get_different_filenames():
         a = mod.target_path(_Lig(name))
         b = mod.target_path(_Lig(name.upper()))
         assert a != b, f"{name!r} and {name.upper()!r} write to the same file: {a.name}"
+
+
+def test_force_help_explains_the_merge_and_definition_refresh():
+    import subprocess
+    import sys
+
+    import record_io
+
+    help_text = subprocess.check_output([sys.executable, str(SCRIPTS / "seed_pfam.py"), "--help"], text=True)
+    assert "merge" in help_text and "PTM_RESEED_REFRESH_DEFINITIONS" in help_text
+    for seeder in SCRIPTS.glob("seed_*.py"):
+        for call in ast.walk(ast.parse(seeder.read_text())):
+            if isinstance(call, ast.Call) and any(isinstance(v, ast.Constant) and v.value == "--force" for v in call.args):
+                help_arg = next((kw.value for kw in call.keywords if kw.arg == "help"), None)
+                assert isinstance(help_arg, ast.Name) and help_arg.id == "RESEED_FORCE_HELP", seeder.name
+    assert "curated" in record_io.RESEED_FORCE_HELP

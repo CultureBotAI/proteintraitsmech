@@ -48,7 +48,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import slugify as _slugify, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -278,8 +278,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true",
                         help="write YAMLs (default: dry-run)")
-    parser.add_argument("--force", action="store_true",
-                        help="overwrite existing files")
+    parser.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     parser.add_argument("--max-examples", type=int, default=5,
                         help="max canonical_examples per F-group (default 5)")
     parser.add_argument("--levels", default="A,X,H,T,F",
