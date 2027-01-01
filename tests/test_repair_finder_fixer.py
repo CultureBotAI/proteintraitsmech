@@ -122,6 +122,34 @@ def test_on_edge_still_narrows_the_near_matcher():
                                         "snippet": drifted}) is None
 
 
+def test_caro_keeps_its_own_evidence():
+    text = (SNIPPETS.ARO_DIR / "caro-aro3003808.yaml").read_text(encoding="utf-8")
+    record = yaml.safe_load(text)
+    own = {(edge["subject"], edge["object"])
+           for graph in record["causal_graphs"] for edge in graph["edges"]
+           for ev in edge["evidence"] if ev["reference"] == record["identifier"]}
+    assert {("determinant", "resistance"), ("determinant", "influx")} <= own
+    out, _, count, cannot = SNIPPETS.repair_record(text)
+    assert (out, count, cannot) == (None, 0, {})
+
+
+@pytest.mark.parametrize("target", ["resistance", "influx"])
+def test_caro_example_only_applies_to_other_records(target):
+    rep = next(r for r in SNIPPETS.REPAIRS if r.get("on_edge") == ("determinant", target))
+    other = _record(rep["ref_from"], rep["old"], obj=target)
+    out, _, count, cannot = SNIPPETS.repair_record(other)
+    assert (count, cannot) == (1, {})
+    item = yaml.safe_load(out)["causal_graphs"][0]["edges"][0]["evidence"][0]
+    assert item["reference"] == rep["ref_to"]
+    assert item["snippet"] == rep["new"]
+
+    drift = _record(rep["ref_from"], rep["old"] + " Extra.", obj=target)
+    assert SNIPPETS.repair_record(drift)[3] == {"drifted": 1}
+    own = drift.replace("identifier: ARO:1", f'identifier: "{rep["ref_from"]}"')
+    out, _, count, cannot = SNIPPETS.repair_record(own)
+    assert (out, count, cannot) == (None, 0, {})
+
+
 def test_the_corpus_has_no_stranded_snippets_today():
     """The claim in the module comment, asserted rather than asserted-in-prose. If this
     breaks, a snippet drifted and the repair table no longer covers it."""
@@ -133,18 +161,21 @@ def test_the_corpus_has_no_stranded_snippets_today():
     # 7,211 records to answer a question about three strings, and was the slowest test in
     # the repo at 139s.
     refs = {r["ref_from"] for r in SNIPPETS.REPAIRS}
-    stranded, examined = [], 0
+    stranded, proposed, examined = [], [], 0
     for path in sorted(aro.glob("*.yaml")):
         text = path.read_text(encoding="utf-8")
         if not any(ref in text for ref in refs):
             continue
         examined += 1
-        _, reason, _, cannot = SNIPPETS.repair_record(text)
+        out, reason, count, cannot = SNIPPETS.repair_record(text)
+        if out is not None or count:
+            proposed.append((path.name, count))
         if cannot:
             stranded.append((path.name, reason))
     # #418/#469: a sweep that examined nothing must not certify a clean corpus.
     assert examined, f"no record under {aro} cites any of {sorted(refs)}"
     assert not stranded, stranded[:5]
+    assert not proposed, proposed[:5]
 
 
 # --- repair_pfam_interpro_xrefs: an xref shape the rewrite cannot parse -------------------

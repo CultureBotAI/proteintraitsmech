@@ -374,7 +374,8 @@ def repair_record(text: str) -> tuple[str | None, str, int, dict[str, int]]:
     lines = text.splitlines(keepends=True)
     block = "".join(lines[span[0]:span[1]])
     try:
-        doc = yaml.safe_load(block)
+        record = yaml.safe_load(text)
+        doc = {"causal_graphs": record["causal_graphs"]}
     except Exception as exc:                                   # pragma: no cover
         return None, f"unparseable causal_graphs block: {exc}", 0, {"unreadable": 1}
     # Count the matches BEFORE deciding whether the block may be rewritten, so a record
@@ -382,17 +383,17 @@ def repair_record(text: str) -> tuple[str | None, str, int, dict[str, int]]:
     # same silent "skipped" as the 54 that need nothing. A skip that reads as "nothing to
     # do" when the truth is "could not do it" is how a repair run reports success at 41 of
     # 47.
-    matches = sum(1 for graph in doc.get("causal_graphs") or []
-                  for edge in graph.get("edges") or []
-                  for ev in edge.get("evidence") or []
-                  if _match(edge, ev) is not None)
+    # A record citing itself is not using another record's example (#2020).
+    # Use the same candidates for exact matches, drift and replacement.
+    items = [(edge, ev) for graph in doc["causal_graphs"] or []
+             for edge in graph.get("edges") or []
+             for ev in edge.get("evidence") or []
+             if ev.get("reference") != record.get("identifier")]
+    matches = sum(_match(edge, ev) is not None for edge, ev in items)
     # And, with the BROADER pattern, items this table is about but can no longer rewrite
     # (#462). Counted separately from `matches`: "needs a repair I can make" and "needs a
     # repair I cannot" are different answers, and collapsing them is the bug.
-    near = [ev for graph in doc.get("causal_graphs") or []
-            for edge in graph.get("edges") or []
-            for ev in edge.get("evidence") or []
-            if _near_match(edge, ev) is not None]
+    near = [ev for edge, ev in items if _near_match(edge, ev) is not None]
     drift = (f" -- AND {len(near)} DRIFTED item(s) citing "
              + ", ".join(sorted({str(ev.get("reference")) for ev in near}))
              + " that this table recognises but can no longer rewrite") if near else ""
@@ -407,17 +408,15 @@ def repair_record(text: str) -> tuple[str | None, str, int, dict[str, int]]:
             _causes(unwrappable=matches, drifted=len(near))
 
     changed = 0
-    for graph in doc.get("causal_graphs") or []:
-        for edge in graph.get("edges") or []:
-            for ev in edge.get("evidence") or []:
-                rep = _match(edge, ev)
-                if rep is None:
-                    continue
-                ev["reference"] = rep["ref_to"]
-                ev["snippet"] = _norm(rep["new"])
-                if rep.get("notes"):
-                    ev["notes"] = _norm(rep["notes"])
-                changed += 1
+    for edge, ev in items:
+        rep = _match(edge, ev)
+        if rep is None:
+            continue
+        ev["reference"] = rep["ref_to"]
+        ev["snippet"] = _norm(rep["new"])
+        if rep.get("notes"):
+            ev["notes"] = _norm(rep["notes"])
+        changed += 1
     if not changed:
         return None, ("STRANDED" + drift) if near else "no matching snippet", 0,\
             _causes(drifted=len(near))
