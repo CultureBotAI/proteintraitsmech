@@ -1890,6 +1890,10 @@ audit-reproducible *args:
     uv run python scripts/audit_reproducible.py \
         --max-drift 410 --baseline audit/reproducible-baseline.json {{args}}
 
+# Verify snippet replacements against the local ARO release and KB. Dry run unless --apply.
+repair-misattributed-snippets *args:
+    uv run python scripts/repair_misattributed_snippets.py {{args}}
+
 # Restore the ASCII spelling in the serine-hydrolysis note (#466)
 # LOCAL ONLY -- defaults to data/traits/function/resistance/aro (override with --path).
 # Dry-run by default; pass --apply to write.

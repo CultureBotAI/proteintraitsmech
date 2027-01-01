@@ -4307,6 +4307,50 @@ def test_the_archetype_gate_turns_itself_off_rather_than_zeroing_its_baseline(tm
     assert out.returncode == 0, out.stdout[-800:]
 
 
+def test_snippet_repair_recipe_forwards_the_canary_without_applying():
+    import shutil
+    import subprocess
+
+    if not shutil.which("just"):
+        pytest.skip("just is not installed")
+    result = subprocess.run(
+        ["just", "--no-dotenv", "--dry-run", "repair-misattributed-snippets", "--limit", "1"],
+        cwd=pathlib.Path(__file__).resolve().parents[1], capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.strip().endswith("scripts/repair_misattributed_snippets.py --limit 1")
+
+
+def test_snippet_repairs_match_the_promoters_actual_evidence():
+    from repair_misattributed_snippets import REPAIRS
+
+    families = promote.FAMILY_SNIPPETS
+    hydrolysis, = (cfg for cfg in families["ARO:3000557"] if cfg["reference"] == "ARO:3000187")
+    domain = families["ARO:3000210"]["protein_traits"]["domain"]
+    caro = families["ARO:3000270"]
+    influx, = (edge for edge in caro["extra_edges"]
+               if (edge["subject"], edge["object"]) == ("determinant", "influx"))
+    targets = {
+        ("ARO:3000187", None): hydrolysis["det_res"][0],
+        ("Pfam:PF04563", None): {"reference": domain[0], "snippet": domain[3]},
+        ("ARO:3000270", ("determinant", "resistance")): caro["det_res"][1],
+        ("ARO:3000244", ("determinant", "influx")): influx["evidence"][0],
+    }
+    for repair in REPAIRS:
+        item = targets.pop((repair["ref_to"], repair.get("on_edge")))
+        assert item["reference"] == repair["ref_to"]
+        assert item["snippet"] == repair["new"]
+        if "notes" in repair:
+            assert item["notes"] == repair["notes"]
+    assert not targets
+    expected = hydrolysis["det_res"][0]["snippet"]
+    assert hydrolysis["mech"]["ARO:3000187"] == hydrolysis["mech_res"] == expected
+    assert hydrolysis["res_drug"] == expected
+    for edge in hydrolysis["extra_edges"][:2]:
+        assert edge["evidence"][0]["reference"] == hydrolysis["reference"]
+        assert edge["evidence"][0]["snippet"] == expected
+
+
 def test_the_repair_scripts_two_refusals_actually_refuse(tmp_path):
     """#440: the script is shaped entirely around two guards and neither was tested.
 
