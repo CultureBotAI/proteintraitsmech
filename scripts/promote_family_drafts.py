@@ -8813,18 +8813,17 @@ def main() -> int:
         graphs.append(graph)
         history = list(doc.get("curation_history") or [])
         event = curation_entry(record_cfg, graph, args.family)
-        # REPLACE this family's previous event, never dedup-and-skip. `if event not in
-        # history` looked harmless and made the fingerprint go stale: promote with config
-        # A, then B, then A again, and A's identical event is already present so it is not
-        # re-appended -- leaving B's event last while the disk holds A's graph. The next A
-        # run then refuses its own writes as "edited" with nothing edited. Keying on
-        # (curator, emitted_for) also keeps exactly one event per family instead of one per
-        # distinct hash.
-        history = [e for e in history
-                   if not (isinstance(e, dict)
-                           and e.get("curator") == "edison-causal-graphs"
-                           and e.get("emitted_for") == args.family)]
-        history.append(event)
+        # Refresh the current owner's event in place, before any later human edits.
+        # A takeover (A -> B -> A) must still make A the latest promoter for #204.
+        slots = [i for i, e in enumerate(history)
+                 if isinstance(e, dict) and e.get("curator") == "edison-causal-graphs"
+                 and e.get("emitted_for") == args.family]
+        if slots and last_owner in (None, args.family):
+            history[slots.pop()] = event
+        else:
+            history.append(event)
+        for index in reversed(slots):  # retire any superseded entries for this family
+            del history[index]
         new = RIO.replace_block(text, "causal_graphs", "\n".join(_dump({"causal_graphs": graphs})))
         new = RIO.replace_block(new, "curation_history",
                                 "\n".join(_dump({"curation_history": history})))

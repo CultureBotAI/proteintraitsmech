@@ -241,6 +241,25 @@ def test_A_then_B_then_A_does_not_refuse_its_own_write(tmp_path, run_family):
     assert ": 1 records written" in run_family()
 
 
+def test_repromotion_refreshes_its_event_before_later_edits(tmp_path, run_family):
+    path = _record(tmp_path, 1)
+    doc = yaml.safe_load(path.read_text())
+    legacy = promote.curation_entry({})
+    original = doc["curation_history"][0]
+    human = {"curator": "reviewer", "timestamp": "2026-12-21T00:00:00Z", "action": "Edit label"}
+    doc["curation_history"] = [legacy, original, human]
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
+
+    assert ": 1 records written" in run_family("--apply")
+    first = path.read_bytes()
+    updated = yaml.safe_load(first)
+    event = promote.curation_entry({}, updated["causal_graphs"][0], FAMILY)
+    assert event["emitted_hash"] != original["emitted_hash"]
+    assert updated["curation_history"] == [legacy, event, human]
+    assert ": 1 records written" in run_family("--apply")
+    assert path.read_bytes() == first
+
+
 def test_repromote_edited_alone_is_refused_not_silently_ignored():
     """The flag is only read inside the re-promote guard, so without `--repromote` it did
     nothing and the run exited 0 having written nothing — while the REFUSED line that sends
