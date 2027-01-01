@@ -44,3 +44,15 @@ def test_keep_each_asserted_role_regardless_of_order_or_id_length(generate, reve
              (4, "300", "200"), (4, "300", "200"), (4, "300", "201"), (4, "300", "999")]
     graph = generate(edges[::-1] if reverse else edges)
     assert graph[seed.rid("300")] == [seed.rid("200"), seed.rid("201")]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_filter_role_parents_after_collecting_all_edges(generate, reverse):
+    edges = [(5, "200", "100"), (5, "201", "100"),
+             (5, "300", "100"), (5, "300", "999"),
+             (5, "400", "200"), (5, "400", "200"), (5, "400", "201")]
+    graph = generate(edges[::-1] if reverse else edges)
+    assert graph[seed.rid("300")] == [seed.rid("100")]
+    assert graph[seed.rid("400")] == [seed.rid("200"), seed.rid("201")]
+    assert seed.rid("999") not in graph
+    assert graph[seed.rid("100")] == []

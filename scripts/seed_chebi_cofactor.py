@@ -51,9 +51,8 @@ def clean(t: str) -> str:
 
 
 def load_relations():
-    """(role_parent, role_children, mol_roles) restricted to the cofactor subtree."""
+    """Return the role subtree, direct parents within it and molecule roles."""
     isa_child: dict[str, list[str]] = {}
-    isa_parent: dict[str, str] = {}
     hasrole: dict[str, list[str]] = {}
     with gzip.open(REL, "rt", errors="replace") as fh:
         next(fh)
@@ -64,7 +63,6 @@ def load_relations():
             t, init, final = c[1], c[2], c[3]
             if t == "5":
                 isa_child.setdefault(final, []).append(init)
-                isa_parent[init] = final
             elif t == "4":
                 hasrole.setdefault(init, []).append(final)
     # role subtree under COFACTOR_ROOT
@@ -75,11 +73,15 @@ def load_relations():
             continue
         sub.add(r)
         stack += isa_child.get(r, [])
-    role_parent = {r: isa_parent.get(r) for r in sub
-                   if isa_parent.get(r) in sub}
+    # Invert only edges from reachable parents. A later, unrelated parent
+    # must never displace a link within the subtree.
+    role_parents: dict[str, set[str]] = {}
+    for parent in sub:
+        for child in isa_child.get(parent, []):
+            role_parents.setdefault(child, set()).add(parent)
     mol_roles = {m: [r for r in rs if r in sub]
                  for m, rs in hasrole.items() if any(r in sub for r in rs)}
-    return sub, role_parent, mol_roles
+    return sub, role_parents, mol_roles
 
 
 def load_names():
@@ -137,7 +139,7 @@ def main() -> int:
         print("missing ChEBI relation/compounds; run `just fetch-chebi`",
               file=sys.stderr)
         return 2
-    sub, role_parent, mol_roles = load_relations()
+    sub, role_parents, mol_roles = load_relations()
     name, defn = load_names()
 
     written = skipped = 0
@@ -155,11 +157,11 @@ def main() -> int:
             written += 1
 
     n_roles = n_mols = 0
-    # role classes (parent = its parent role in the subtree, if any)
+    # Role classes can have several direct parents within the subtree.
     for r in sorted(sub, key=int):
         if r not in name:
             continue
-        parents = [rid(role_parent[r])] if role_parent.get(r) in name else []
+        parents = [rid(p) for p in role_parents.get(r, ()) if p in name]
         emit(r, build(r, name[r], defn, parents, is_role=True))
         n_roles += 1
     # Each named, in-scope has_role edge supplies a parent, even when another
