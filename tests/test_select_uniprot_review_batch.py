@@ -1803,6 +1803,13 @@ def test_the_manifest_records_the_preference_deduplicated_in_priority_order(tmp_
     assert manifest["candidate_jsonl_sha256"] == hashlib.sha256(paths[0].read_bytes()).hexdigest()
 
 
+def test_prefer_taxon_help_and_skill_describe_priority_order():
+    skill = REPO / ".claude/skills/ground-protein-example/SKILL.md"
+    for text in (selector._parser().format_help(), skill.read_text(encoding="utf-8")):
+        assert "priority order" in " ".join(text.split())
+        assert "unordered" not in text
+
+
 def test_prefer_taxon_order_ranks_preferred_organisms(tmp_path):
     """Earlier --prefer-taxon values lead later preferred alternatives."""
     queue = _taxon_queue(tmp_path)
