@@ -94,15 +94,26 @@ def classify(old: dict, new: dict) -> str:
     """Which bucket a record's difference falls in. `old`/`new` are parsed graphs."""
     if old == new:
         return "reproduces"
-    differing = {k for k in set(old) | set(new) if old.get(k) != new.get(k)}
+    differing = (old.keys() ^ new.keys()) | {k for k in old.keys() & new.keys() if old[k] != new[k]}
+
+    def edges(graph, *, evidence=True):
+        # Compare a multiset, including the endpoints, predicate and any qualifiers.
+        # Parallel edges may share a triple and differ only in their evidence.
+        return Counter(
+            json.dumps(edge if evidence else {k: v for k, v in edge.items() if k != "evidence"},
+                       sort_keys=True)
+            for edge in graph["edges"]
+        )
+
+    if "edges" in differing and isinstance(old.get("edges"), list) and isinstance(new.get("edges"), list):
+        if edges(old) == edges(new):
+            differing.remove("edges")
+        elif differing == {"edges"} and edges(old, evidence=False) == edges(new, evidence=False):
+            return "evidence"
+    if not differing:
+        return "reproduces"
     if differing <= {"description", "title"}:
         return "description"
-    if differing == {"edges"}:
-        oe, ne = old.get("edges") or [], new.get("edges") or []
-        if len(oe) == len(ne) and all(
-                {f for f in set(a) | set(b) if a.get(f) != b.get(f)} <= {"evidence"}
-                for a, b in zip(oe, ne)):
-            return "evidence"
     return "structure"
 
 
