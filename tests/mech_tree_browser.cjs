@@ -244,9 +244,17 @@ async function run() {
       await returnToCategory.click();
       await pane.getByRole("button", {name: "Retry"}).click();
       await pane.getByRole("heading", {name: "Optics · Page 2 of 2"}).waitFor();
-      const note = "This tree shows classification. See the full record for links.";
+      for (const query of ["", "?note=", "?note=+%09+"]) {
+        await page.goto("https://tree.test/trait-tree.html" + query + "#record=C");
+        await pane.getByRole("heading", {name: "Clear"}).waitFor();
+        assert.equal(await pane.locator(".mt-muted").textContent(),
+          "No outgoing relationships are listed for this record.", query);
+      }
+      const note = "See <details> & more.";
       await page.goto("https://tree.test/trait-tree.html?note=" + encodeURIComponent(note) + "#record=C");
-      await pane.getByText(note).waitFor();
+      await pane.getByRole("heading", {name: "Clear"}).waitFor();
+      assert.equal(await pane.locator(".mt-muted").textContent(), note);
+      assert.equal(await pane.locator(".mt-muted *").count(), 0);
       await page.goto("https://tree.test/trait-tree.html?note=" + encodeURIComponent(note) + "#record=A");
       await pane.getByRole("link", {name: "Blue B"}).waitFor();
       assert.equal(await pane.getByText(note).count(), 0);

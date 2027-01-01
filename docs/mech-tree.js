@@ -210,9 +210,11 @@
         categories.map(id => group?.children.find(c => c.id === id)?.label || id).join(", ")) : null;
       const recordURL = sourceLink("Open full record", record.url);
       const relationships = element("h3", "", "Outgoing relationships");
-      const note = adapter.relationshipsNote || "No outgoing relationships are listed for this record.";
+      const note = adapter.relationshipsNote;
+      const emptyMessage = typeof note === "string" && note.trim()
+        ? note : "No outgoing relationships are listed for this record.";
       return [recordContext(state), name, element("p", "mt-id mt-primary-id", record.id), membership, recordURL,
-        relationships, record.relations.length ? items : element("p", "mt-muted", note)];
+        relationships, record.relations.length ? items : element("p", "mt-muted", emptyMessage)];
     }
 
     async function route(focus = false) {
