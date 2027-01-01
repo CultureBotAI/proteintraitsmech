@@ -303,6 +303,20 @@ def test_disjoint_yaml_merge_is_refused(tmp_path):
     assert "field name is not a string" in done.stderr
 
 
+@pytest.mark.parametrize("value", ["omitted", [], None])
+def test_canonical_list_presence(tmp_path, value):
+    record, _ = control_trait()
+    if value != "omitted":
+        record["canonical_examples"] = value
+    done = run_control(tmp_path, raw=yaml.safe_dump(record).encode())
+    if value is None:
+        assert done.returncode != 0 and done.stdout == ""
+        assert "malformed canonical example list" in done.stderr
+    else:
+        assert done.returncode == 0, done.stderr
+        assert json.loads(done.stdout)["coverage"]["traits_without_canonical_examples"] == 1
+
+
 def test_explicit_string_tags_are_counted(tmp_path):
     record, protein = control_trait()
     listed = f"!!str canonical_examples:\n- !!str protein_id: !!str {protein}\n"

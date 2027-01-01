@@ -62,3 +62,7 @@ identifier, a conflicting identity or a different axis or category stops the aud
 Write fields out explicitly. The audit refuses YAML merge keys (`<<`) in
 any mapping, even when the merged fields are disjoint and the strict
 validator can read the result. It stops without reporting coverage.
+
+Omit `canonical_examples` or give it a list. An omitted field and an
+empty list both count as zero examples. An explicit
+`canonical_examples: null` stops the audit as a malformed list.
