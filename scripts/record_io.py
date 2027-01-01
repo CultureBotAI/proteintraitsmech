@@ -850,10 +850,11 @@ def _publish_ncbifam_seed(path: Path, text: str, encoding: str) -> None:
 def write_record(
     path, text: str | Callable[[], str], encoding: str = "utf-8", *, merge: bool = True,
     validate: bool = False, dry_run: bool = False, owned_sources: re.Pattern[str] | None = None,
-) -> None:
+) -> str | None:
     """Write a seeded record, folding it into whatever curation the file already has.
 
-    With dry_run=True, count definition holds without writing or creating directories.
+    With dry_run=True, return the preview text and count definition holds without
+    writing or creating directories. An unused lazy builder returns no preview.
     A seeder may pass a zero-argument builder instead of text. It runs synchronously
     and only if the record is needed for a write or a definition comparison.
 
@@ -895,10 +896,12 @@ def write_record(
         # A new or unsourced record cannot trigger a hold (#455).
         if merge and path.is_file():
             existing = path.read_text(encoding=encoding)
-            if definition_source(existing) is not None:
-                merge_on_reseed(existing, text() if callable(text) else text,
-                                dry_run=True, owned_sources=owned_sources)
-        return
+            if not callable(text) or definition_source(existing) is not None:
+                return merge_on_reseed(
+                    existing, text() if callable(text) else text,
+                    dry_run=True, owned_sources=owned_sources,
+                )
+        return None if callable(text) else text
     if callable(text):
         text = text()
     if merge or validate:

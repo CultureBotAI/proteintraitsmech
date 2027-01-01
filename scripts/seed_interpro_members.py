@@ -729,21 +729,19 @@ def main() -> int:
         )
 
         text, subdir, ident = build_yaml(db, sig, entry, parents, titles)
-        out_dir = TRAITS_DIR / subdir
-        path = out_dir / f"{slugify(resolve_label(sig, titles), fallback)}-{acc.lower()}.yaml"
-
         existing = by_identifier.get(ident)
         if existing is not None and not args.force:
             bump("skipped: already present")
             continue
 
-        write_record(path, text, dry_run=not args.apply, owned_sources=definition_sources(prefix, acc))
-        if args.apply:
-            if existing is not None and existing != path:
-                existing.unlink()
-                bump("renamed: removed the stale file at the old label's path")
-        elif written == 0:
-            print(text)
+        path = existing or (
+            TRAITS_DIR / subdir / f"{slugify(resolve_label(sig, titles), fallback)}-{acc.lower()}.yaml"
+        )
+        preview = write_record(
+            path, text, dry_run=not args.apply, owned_sources=definition_sources(prefix, acc)
+        )
+        if not args.apply and written == 0:
+            print(preview, end="")
         written += 1
         bump(f"written: {subdir}")
         if args.limit and written >= args.limit:

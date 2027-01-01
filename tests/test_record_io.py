@@ -1334,13 +1334,21 @@ def test_reseed_refreshes_only_the_members_own_sources(tmp_path, prefix, acc, st
              else seed_interpro_members.definition_sources(prefix, acc))
     for old in (stub, abstract.replace("IPR000001", "IPR000002")):
         path.write_text(record(old, "Old text"))
+        before = path.read_bytes()
+        preview = write_record(path, fresh, owned_sources=owned, dry_run=True)
+        assert path.read_bytes() == before
         write_record(path, fresh, owned_sources=owned)
+        assert preview == path.read_text()
         assert yaml.safe_load(path.read_text()) == yaml.safe_load(fresh)
 
     for source, status in [(stub, "REVIEWED"), ("Enricher", "SEEDED"),
                            (abstract.replace(acc, "OTHER"), "SEEDED")]:
         path.write_text(record(source, "Protected", status))
+        before = path.read_bytes()
+        preview = write_record(path, fresh, owned_sources=owned, dry_run=True)
+        assert path.read_bytes() == before
         write_record(path, fresh, owned_sources=owned)
+        assert preview == path.read_text()
         kept = yaml.safe_load(path.read_text())
         assert (kept["definition"], kept["definition_source"]) == ("Protected", source)
 

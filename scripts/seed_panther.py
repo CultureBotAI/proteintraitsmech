@@ -434,12 +434,6 @@ def main() -> int:
                 continue
 
         ann = parse_annotations(parts)
-        path = OUT_DIR / f"{slugify(label)}-{pid.lower()}.yaml"
-        # Skip on the IDENTIFIER, not the filename. The filename embeds the slugified
-        # label, so if a release renames a family the old path no longer exists and a
-        # second file would be written carrying the same `identifier: PANTHER:…`.
-        # The 229 families whose label comes from InterPro are the most exposed,
-        # since they track a second, independently-versioned source.
         existing = by_identifier.get(f"PANTHER:{pid}")
         if existing is not None and not args.force:
             bump("skipped: already present")
@@ -452,15 +446,10 @@ def main() -> int:
         if ipr and ipr["abstract"] and not curated:
             bump("  ...LLM abstract kept in definitions[] but not promoted")
         bump("written")
-        write_record(path, text, dry_run=not args.apply, owned_sources=definition_sources(pid))
-        if args.apply:
-            # A rename leaves the record at a stale path; remove it so the
-            # identifier stays unique in the corpus.
-            if existing is not None and existing != path:
-                existing.unlink()
-                bump("renamed: removed the stale file at the old label's path")
-        elif written == 0:
-            print(text)
+        path = existing or OUT_DIR / f"{slugify(label)}-{pid.lower()}.yaml"
+        preview = write_record(path, text, dry_run=not args.apply, owned_sources=definition_sources(pid))
+        if not args.apply and written == 0:
+            print(preview, end="")
         written += 1
         if args.limit and written >= args.limit:
             break
