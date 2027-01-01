@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import audit_snippets as audit
@@ -81,3 +82,42 @@ def test_unused_options_are_rejected(offline, args, capsys):
         offline(*args)
     assert exc.value.code == 2
     assert "--config" in capsys.readouterr().err
+
+
+def test_term_boundaries_and_unique_ownership(offline, tmp_path, capsys):
+    audit.OBO.write_text(
+        "[Term]\nid: ARO:1\nname: shared phrase\nunique    phrase\nlast words\n"
+        "[Typedef]\nid: ARO:9\nrelation prose\n"
+        "[Term]\nid: ARO:2\nfirst words\nname: shared phrase\n"
+        "[Term]\nid: ARO:3\nname: cited source\n"
+    )
+    assert audit._norm("unique\n  phrase") == "unique phrase"
+    stanzas = audit.load_obo_stanzas()
+    assert set(stanzas) == {"ARO:1", "ARO:2", "ARO:3"}
+    assert stanzas["ARO:1"].endswith("unique phrase last words")
+    assert stanzas["ARO:2"].startswith("first words")
+    assert not any("last words first words" in body for body in stanzas.values())
+
+    def check(*quotes):
+        evidence = [{"reference": "ARO:3", "snippet": text} for text in quotes]
+        graph = {"edges": [{"subject": "a", "object": "b", "evidence": evidence}]}
+        (tmp_path / "sample.yaml").write_text(yaml.safe_dump({"causal_graphs": [graph]}))
+        return offline("--strict"), capsys.readouterr().out
+
+    assert check("cited\nsource")[0] == 0
+    rc, out = check("unique\nphrase", "shared phrase", "last words first words")
+    assert rc == 1
+    assert re.search(r"misattributed .*: 1$", out, re.M)
+    assert re.search(r"needs reading .*: 2$", out, re.M)
+    assert "1x  ARO:3  ->  ARO:1" in out
+    assert check("cited source")[0] == 0
+
+
+def test_kb_lookup_checks_identity_and_normalizes_folded_text(offline, tmp_path):
+    (tmp_path / "decoy-pf001.yaml").write_text("identifier: Pfam:OTHER\nlabel: unrelated\n")
+    (tmp_path / "unknown.yaml").write_text(
+        'identifier: "Pfam:PF001"\ndefinition: >-\n  first\n  second\n'
+    )
+    found = audit.load_kb_definitions({"Pfam:PF001", "Pfam:absent"})
+    assert set(found) == {"Pfam:PF001"}
+    assert "first second" in found["Pfam:PF001"]

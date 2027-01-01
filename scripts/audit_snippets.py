@@ -99,6 +99,7 @@ def load_obo_stanzas() -> dict[str, str]:
     if not OBO.exists():
         return {}
     out: dict[str, str] = {}
+    in_term = False
     current: str | None = None
     body: list[str] = []
     for line in OBO.read_text(encoding="utf-8").splitlines():
@@ -106,7 +107,8 @@ def load_obo_stanzas() -> dict[str, str]:
             if current:
                 out[current] = _norm(" ".join(body))
             current, body = None, []
-        elif line.startswith("id: ARO:"):
+            in_term = line.strip() == "[Term]"
+        elif in_term and line.startswith("id: ARO:"):
             current = line[4:].strip()
         elif current:
             body.append(line)
