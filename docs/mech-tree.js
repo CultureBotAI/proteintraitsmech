@@ -100,7 +100,7 @@
       const shortBranch = groups.find(group => group.children.length > 0 && group.children.length <= 2);
       for (const group of groups) {
         const branch = element("details", "mt-branch");
-        branch.open = groups.length === 1 || group === shortBranch;
+        branch.open = (groups.length === 1 && group.children.length > 0) || group === shortBranch;
         const summary = element("summary", "mt-group");
         summary.append(element("span", "mt-group-label", group.label),
           element("span", "mt-count", fmt(group.count)));
@@ -223,7 +223,7 @@
       const page = Number(params.get("page")) || 1;
       const state = {group: group?.id, category: category?.id, page: Number.isSafeInteger(page) && page >= 1 ? page : 1};
       for (const b of branches) {
-        if (b.id === group?.id) b.branch.open = true;
+        if (b.id === group?.id && b.links.size) b.branch.open = true;
         for (const [id, link] of b.links) {
           if (!params.get("record") && b.id === group?.id && id === category?.id) link.setAttribute("aria-current", "true");
           else link.removeAttribute("aria-current");

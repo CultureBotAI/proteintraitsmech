@@ -29,7 +29,9 @@ function configureFixture() {
   window.ProteinTraitTree = {
     title: "Test Mech", groupsPartitionRecords: true,
     relationshipsNote: new URLSearchParams(location.search).get("note"),
-    groups: async () => [{id: "colour", label: "Colour", count: 3, children: [category, ...otherCategories]}],
+    groups: async () => new URLSearchParams(location.search).has("empty")
+      ? [{id: "empty", label: "Empty", count: 0, children: []}]
+      : [{id: "colour", label: "Colour", count: 3, children: [category, ...otherCategories]}],
     async records(group, cat, page) {
       if (group === "colour" && otherCategories.some(c => c.id === cat))
         return {items: [rows.C], total: 1, pages: 1, page: 1};
@@ -135,11 +137,19 @@ async function run() {
           return route.fulfill({status: 404});
         return route.fulfill({path: path.join(__dirname, "../docs", asset)});
       });
+      await page.goto("https://tree.test/trait-tree.html?empty");
+      const disclosure = page.locator(".mt-branch");
+      await disclosure.waitFor();
+      assert.equal(await disclosure.evaluate(el => el.open), false, "empty group");
+      await page.goto("https://tree.test/trait-tree.html?empty#group=empty");
+      await page.getByRole("heading", {name: "Empty", exact: true}).waitFor();
+      assert.equal(await disclosure.evaluate(el => el.open), false, "empty group link");
       await page.goto("https://tree.test/trait-tree.html");
       await page.getByText("3 records · 10 categories across 1 group").waitFor();
       const pane = page.getByRole("region", {name: "Tree selection"});
       const nav = page.getByRole("navigation", {name: "Category tree"});
       const branch = nav.locator("summary");
+      assert.equal(await disclosure.evaluate(el => el.open), true, "populated group");
       const lastCategory = nav.getByRole("link", {name: "Tone 8 1"});
       assert.equal(await pane.getByRole("link", {name: /Tone 8/}).count(), 0);
       assert.equal(await lastCategory.isVisible(), true);
