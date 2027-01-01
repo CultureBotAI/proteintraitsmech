@@ -43,6 +43,43 @@ TRAITS = REPO_ROOT / "data" / "traits"
 LICENSE = "CC-BY 4.0 (UniProt)"
 _SLUG_RE = re.compile(r"[^A-Za-z0-9]+")
 
+# Apply local copyedits only to these source accessions and phrases.
+_DEFINITION_EDITS = {
+    "KW-0114": (
+        ("3',5'- cyclic", "3',5'-cyclic"),
+    ),
+    "KW-0140": (
+        ("3',5'- cyclic", "3',5'-cyclic"),
+    ),
+    "KW-0147": (
+        ("N- acetylated", "N-acetylated"),
+        ("cysteines residues", "cysteine residues"),
+    ),
+    "KW-0148": (
+        ("most oygenic green organisms", "most green organisms that carry out oxygenic photosynthesis"),
+    ),
+    "KW-0373": (
+        ("hyaluronic acic", "hyaluronic acid"),
+    ),
+    "KW-0547": (
+        (
+            "a nucleoside consisting of a purine or pyrimidine base linked to ribose or "
+            "deoxyribose phosphates.",
+            "a nucleoside. A nucleoside consists of a purine or pyrimidine base linked to "
+            "ribose or deoxyribose.",
+        ),
+    ),
+    "KW-0608": (
+        ("binds or transport pigments", "binds or transports pigments"),
+    ),
+    "KW-0683": (
+        ("one of the active form of", "one of the active forms of"),
+    ),
+    "KW-0846": (
+        ("a tetrapyrrol ring structure (corrin ring)", "a corrin ring"),
+    ),
+}
+
 # Biological-process keyword names that denote an environmental / stress response.
 _ENV_RE = re.compile(
     r"stress|heat shock|cold|osmotic|oxidative|starvation|hypox|"
@@ -108,7 +145,10 @@ def immediate_parent(kw, name2ac):
 def build_yaml(kw, axis, cat, parent_ac):
     lines = [f"identifier: UniProtKB-KW:{kw['ac']}",
              f"label: {yaml_escape(kw['name'])}"]
-    f = folded(kw["defn"] or kw["name"])
+    definition = kw["defn"]
+    for old, new in _DEFINITION_EDITS.get(kw["ac"], ()):
+        definition = definition.replace(old, new)
+    f = folded(definition or kw["name"])
     lines += [f"definition: {f[0]}", *f[1:]]
     lines += ["definition_source: UniProt Keywords (keywlist.txt)",
               f"trait_axis: {axis}", f"trait_category: {cat}",
