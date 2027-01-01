@@ -306,9 +306,11 @@ def iter_config_snippets():
                     if ref and snip:
                         yield family, field, ref, snip
             for edge in cfg.get("extra_edges", ()):
+                predicate = edge.get("predicate_id") or edge.get("predicate")
+                arrow = f"-{predicate}->" if predicate else "->"
+                field = f"extra_edges[{edge['subject']}{arrow}{edge['object']}]"
                 for ev in edge.get("evidence", ()):
                     if ev.get("reference") and ev.get("snippet"):
-                        field = f"extra_edges[{edge['subject']}->{edge['object']}]"
                         yield family, field, ev["reference"], ev["snippet"]
             pt = cfg.get("protein_traits") or {}
             for key, val in pt.items():

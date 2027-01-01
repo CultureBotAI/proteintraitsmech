@@ -36,6 +36,18 @@ def test_config_fields_are_covered_without_the_obo():
     assert fields >= minimum, minimum - fields
 
 
+def test_parallel_acrr_edges_keep_distinct_predicates():
+    keys = [audit.config_key(family, field, ref, text)
+            for family, field, ref, text in audit.iter_config_snippets()
+            if family == "ARO:3000451" and ref == "ARO:3000702"
+            and "determinant" in field and "repression" in field]
+    assert len(keys) == 2
+    assert {key.split("|", 3)[1] for key in keys} == {
+        "extra_edges[determinant-RO:0002327->repression]",
+        "extra_edges[determinant-RO:0002212->repression]",
+    }
+
+
 def test_installed_configs_still_check_kb_sources_without_an_obo(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(audit, "TRAITS", tmp_path)
     monkeypatch.setattr(audit, "OBO", tmp_path / "missing.obo")
