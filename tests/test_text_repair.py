@@ -261,13 +261,9 @@ def test_repair_text_is_a_guarded_dry_run_and_reaches_a_fixed_point(tmp_path, mo
 
 
 def test_names_that_are_not_confident_are_left_alone():
-    """Whatever is in UNRESOLVED stays damaged — `just audit-text` keeps counting it.
-
-    UNRESOLVED is empty since #146, so today this asserts nothing about any name. It is
-    written as a loop rather than a `parametrize` for exactly that reason: an empty
-    `parametrize` collects as one skipped test, which reads like a passing invariant
-    while checking nothing. The disjointness assertion below always runs.
-    """
+    """Only the compound surname has enough context for a repair (#186)."""
+    assert "Cu_v" in UNRESOLVED
+    assert repair_lossy("Ó Cu" + FFFD + "v") == "Ó Cu" + FFFD + "v"
     for damaged in sorted(UNRESOLVED):
         text = "author " + damaged.replace("_", FFFD) + " et al."
         assert repair_lossy(text) == text, f"{damaged} must stay damaged"
