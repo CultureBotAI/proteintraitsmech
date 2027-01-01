@@ -13,8 +13,7 @@ Emits YAMLs to:
   data/traits/sequence/domain/prosite/<slug>.yaml — ProRule entries with DC=Domain (SEQ_DOMAIN)
   data/traits/sequence/prorule/<slug>.yaml   — ProRule entries with DC=Site (non-Domain)
 
-Idempotent: skips existing YAMLs by default; pass --force to overwrite.
-Dry-run by default; pass --apply to write. Stdlib-only.
+Skips existing YAMLs by default. Dry-run unless --apply. Stdlib-only.
 """
 
 from __future__ import annotations

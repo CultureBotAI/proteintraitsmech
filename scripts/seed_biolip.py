@@ -45,8 +45,8 @@ Inputs (fetch via `just fetch-biolip`, gitignored under data/raw/biolip/):
 open license. Project-authored data use CC-BY-4.0, so every BioLiP record is
 stamped with the BioLiP license and FLAGGED. See download.yaml.
 
-Idempotent (skips existing files by path); dry-run unless --apply.
---force overwrites; --min-occurrences N drops ligands seen < N times;
+Skips existing files by default. Dry-run unless --apply.
+--min-occurrences N drops ligands seen fewer than N times.
 --limit N caps records. Stdlib-only.
 """
 

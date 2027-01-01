@@ -46,7 +46,7 @@ term_kind: CLASS, mapping_status: SEEDED, parent_traits (same-ontology
 is_a targets), synonyms, xrefs (OBO xref lines + grounding CURIEs from
 the def source list), and license.
 
-Idempotent by default; --force overwrites. Dry-run unless --apply.
+Skips existing files by default. Dry-run unless --apply.
 Stdlib-only.
 
 Usage:

@@ -31,7 +31,7 @@ Every emitted record carries:
   - license: CC-BY-4.0
   - mapping_status: SEEDED
 
-Idempotent by default; --force overwrites. Dry-run unless --apply.
+Skips existing files by default. Dry-run unless --apply.
 Stdlib-only.
 """
 

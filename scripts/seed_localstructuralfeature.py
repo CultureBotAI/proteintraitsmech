@@ -8,7 +8,6 @@ Source:
 Behaviour:
   - Default: dry-run — print per-term action and per-category counts.
   - --apply: write YAMLs.
-  - --force: overwrite existing YAMLs when applying (default preserves them).
 
 Stdlib-only (no PyYAML dep) — YAML is templated as text so a fresh checkout
 can seed before `just install`.
@@ -643,7 +642,7 @@ def main() -> int:
     counts: dict[str, int] = {}
     written = 0
     skipped = 0
-    would_overwrite = 0
+    would_merge = 0
 
     for entry in TERMS:
         path = target_path(entry)
@@ -654,12 +653,12 @@ def main() -> int:
             action = "SKIP (exists)"
             skipped += 1
         elif path.exists() and args.force:
-            action = "OVERWRITE" if args.apply else "would-overwrite"
+            action = "MERGE" if args.apply else "would-merge"
             if args.apply:
                 write_record(path, yaml_for(entry), validate=True)
                 written += 1
             else:
-                would_overwrite += 1
+                would_merge += 1
         else:
             action = "WRITE" if args.apply else "would-write"
             if args.apply:
@@ -678,9 +677,9 @@ def main() -> int:
         print(f"Wrote {written} file(s); skipped {skipped} existing.")
     else:
         planned = len(TERMS) - skipped
-        print(f"Dry-run — would write {planned} file(s); {skipped} already exist.")
-        if would_overwrite:
-            print(f"  (of which {would_overwrite} would be overwritten by --force)")
+        print(f"Dry-run — would write {planned} file(s) and skip {skipped} existing file(s).")
+        if would_merge:
+            print(f"  --force would merge {would_merge} existing record(s).")
         print("Re-run with --apply to write.")
     return 0
 

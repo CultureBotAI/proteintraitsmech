@@ -12,8 +12,7 @@ SS-element topology string) — the comparable 2D representation.
 
 Grounding: DSSP 8-state codes (H,G,I,E,B,T,S,P,C) live in the representation;
 SO / LocalStructuralFeature xrefs ground the motif classes where available.
-Idempotent (writes by path); dry-run by default, `--apply` to write, `--force`
-to overwrite existing seeded records (e.g. to enrich the original 8).
+Dry-run by default. Use --apply to write and --force to merge existing records.
 Stdlib-only.
 """
 
@@ -178,7 +177,7 @@ def main() -> int:
     args = ap.parse_args()
 
     recs = build_records()
-    created = enriched = skipped = 0
+    created = merged = skipped = 0
     for rec in recs:
         path = rec["path"]
         exists = path.exists()
@@ -189,15 +188,15 @@ def main() -> int:
             OUT_DIR.mkdir(parents=True, exist_ok=True)
             write_record(path, emit(rec), validate=True)
         if exists:
-            enriched += 1
+            merged += 1
         else:
             created += 1
-        print(f"  {'ENRICH' if exists else 'CREATE'} {path.relative_to(REPO_ROOT)}")
+        print(f"  {'MERGE' if exists else 'CREATE'} {path.relative_to(REPO_ROOT)}")
 
     verb = "wrote" if args.apply else "would write"
-    print(f"\n{verb} {created} new + {enriched} enriched, {skipped} skipped "
+    print(f"\n{verb} {created} new + {merged} merged, {skipped} skipped "
           f"({len(recs)} taxonomy records). "
-          + ("" if args.apply else "Dry-run — pass --apply (and --force to enrich the 8)."))
+          + ("" if args.apply else "Dry-run — use --apply to write and --force to merge existing records."))
     return 0
 
 
