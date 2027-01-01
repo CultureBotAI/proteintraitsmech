@@ -403,6 +403,17 @@ def _writes_in_scope(nodes, roots, iterated) -> bool:
     return False
 
 
+def calls_write_record(tree: ast.AST) -> bool:
+    """Count direct and qualified calls, ignoring mentions in comments and strings."""
+    return any(
+        isinstance(node, ast.Call) and (
+            isinstance(node.func, ast.Name) and node.func.id == "write_record"
+            or isinstance(node.func, ast.Attribute) and node.func.attr == "write_record"
+        )
+        for node in ast.walk(tree)
+    )
+
+
 def calls_validated_route(tree: ast.AST, *, allow_transaction: bool = False) -> bool:
     names = {"write_validated_record"}
     if allow_transaction:
@@ -439,7 +450,7 @@ def main() -> int:
             findings.append((stem, f"does not parse: {exc}"))
             continue
         examined += 1
-        uses_choke_point = "write_record(" in src
+        uses_choke_point = calls_write_record(tree)
         uses_validated_write = calls_validated_route(
             tree, allow_transaction=stem == "repair_tigrfams_attribution"
         )
