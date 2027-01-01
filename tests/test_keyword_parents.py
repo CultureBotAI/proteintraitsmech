@@ -42,6 +42,11 @@ def test_keyword_paths_contribute_all_seeded_immediate_parents(tmp_path, monkeyp
 
 @pytest.mark.parametrize("paths, expected", [
     pytest.param({"Child": ["Left", "Right"]}, {"Child": ["Left", "Right"]}, id="two-roots"),
+    pytest.param(
+        {"One": ["Left", "Shared"], "Two": ["Right", "Shared"]},
+        {"One": ["Left", "Shared"], "Two": ["Right", "Shared"]},
+        id="shared-and-distinct",
+    ),
 ])
 @pytest.mark.parametrize("reverse", [False, True])
 def test_local_keyword_ancestry(tmp_path, monkeypatch, paths, expected, reverse):
