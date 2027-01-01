@@ -9,7 +9,7 @@ prosthetic group, siderophore, …) are the abstract cofactor classes, and every
 molecular entity that `has_role` one of those roles (FAD, FMN, heme, coenzyme A,
 enterobactin, …) is a concrete cofactor. We emit one FUNC_COFACTOR_REQUIREMENT
 record per role class and per cofactor molecule, ChEBI-grounded and parent-linked
-(molecule → its role class → cofactor). UniProtKB `CC COFACTOR` is the per-protein
+(molecule → each asserted in-scope role → cofactor). UniProtKB `CC COFACTOR` is the per-protein
 evidence layer (not seeded here — the class + ChEBI grounding is the deliverable).
 
 Inputs (fetch via `just fetch-chebi`, gitignored):
@@ -51,9 +51,8 @@ def clean(t: str) -> str:
 
 
 def load_relations():
-    """(role_parent, role_children, mol_roles) restricted to the cofactor subtree."""
+    """Return the role subtree, direct parents within it and molecule roles."""
     isa_child: dict[str, list[str]] = {}
-    isa_parent: dict[str, str] = {}
     hasrole: dict[str, list[str]] = {}
     with gzip.open(REL, "rt", errors="replace") as fh:
         next(fh)
@@ -64,7 +63,6 @@ def load_relations():
             t, init, final = c[1], c[2], c[3]
             if t == "5":
                 isa_child.setdefault(final, []).append(init)
-                isa_parent[init] = final
             elif t == "4":
                 hasrole.setdefault(init, []).append(final)
     # role subtree under COFACTOR_ROOT
@@ -75,11 +73,15 @@ def load_relations():
             continue
         sub.add(r)
         stack += isa_child.get(r, [])
-    role_parent = {r: isa_parent.get(r) for r in sub
-                   if isa_parent.get(r) in sub}
+    # Invert only edges from reachable parents. A later, unrelated parent
+    # must never displace a link within the subtree.
+    role_parents: dict[str, set[str]] = {}
+    for parent in sub:
+        for child in isa_child.get(parent, []):
+            role_parents.setdefault(child, set()).add(parent)
     mol_roles = {m: [r for r in rs if r in sub]
                  for m, rs in hasrole.items() if any(r in sub for r in rs)}
-    return sub, role_parent, mol_roles
+    return sub, role_parents, mol_roles
 
 
 def load_names():
@@ -105,7 +107,7 @@ def load_names():
 def rid(chid): return f"proteintraitsmech:COFACTOR_REQ_CHEBI_{chid}"
 
 
-def build(chid, name, defn, parent_curie, is_role, roles=()):
+def build(chid, name, defn, parent_curies, is_role, roles=()):
     lab = f"{name} cofactor class" if is_role else f"requires {name}"
     if is_role:
         d = f"The requirement for a {name} — a cofactor class."
@@ -121,8 +123,8 @@ def build(chid, name, defn, parent_curie, is_role, roles=()):
     lines += ["definition_source: ChEBI", "trait_axis: FUNCTION",
               "trait_category: FUNC_COFACTOR_REQUIREMENT", "term_kind: CLASS",
               "mapping_status: SEEDED"]
-    if parent_curie:
-        lines += ["parent_traits:", f"  - {parent_curie}"]
+    if parent_curies:
+        lines += ["parent_traits:"] + [f"  - {curie}" for curie in sorted(set(parent_curies))]
     lines += ["xrefs:", f"  - CHEBI:{chid}"]
     lines.append(f"license: {LICENSE}")
     return "\n".join(lines) + "\n"
@@ -137,7 +139,7 @@ def main() -> int:
         print("missing ChEBI relation/compounds; run `just fetch-chebi`",
               file=sys.stderr)
         return 2
-    sub, role_parent, mol_roles = load_relations()
+    sub, role_parents, mol_roles = load_relations()
     name, defn = load_names()
 
     written = skipped = 0
@@ -155,21 +157,23 @@ def main() -> int:
             written += 1
 
     n_roles = n_mols = 0
-    # role classes (parent = its parent role in the subtree, if any)
+    # Role classes can have several direct parents within the subtree.
     for r in sorted(sub, key=int):
         if r not in name:
             continue
-        parent = rid(role_parent[r]) if r in role_parent and role_parent[r] in name else ""
-        emit(r, build(r, name[r], defn, parent, is_role=True))
+        parents = [rid(p) for p in role_parents.get(r, ()) if p in name]
+        emit(r, build(r, name[r], defn, parents, is_role=True))
         n_roles += 1
-    # cofactor molecules (parent = its most specific role class)
+    # Each named, in-scope has_role edge supplies a parent, even when another
+    # asserted role reaches it indirectly. Sorting affects presentation only.
     for m, roles in mol_roles.items():
         if m not in name:
             continue
-        prole = min(roles, key=lambda r: len(role_parent.get(r, "")) or 0) if roles else None
-        parent = rid(prole) if prole in name else rid(COFACTOR_ROOT)
+        parents = [rid(r) for r in roles if r in name]
+        if not parents and COFACTOR_ROOT in name:
+            parents = [rid(COFACTOR_ROOT)]
         rn = [name.get(r, r) for r in roles]
-        emit(m, build(m, name[m], defn, parent, is_role=False, roles=rn))
+        emit(m, build(m, name[m], defn, parents, is_role=False, roles=rn))
         n_mols += 1
 
     print(f"ChEBI cofactor: {n_roles} role classes + {n_mols} cofactor molecules "
