@@ -2736,6 +2736,8 @@ def _review_flags(row: dict[str, Any]) -> list[str]:
         flags.append("UNIPROT_FRAGMENT")
     elif row.get("scope") == "LOCALIZED" and row.get("uniprot_fragment") is None:
         flags.append("UNIPROT_FRAGMENT_UNKNOWN")
+    if row.get("duplicate_sequence"):
+        flags.append("DUPLICATE_SEQUENCE")
     if row.get("candidate_state") == "AMBIGUOUS_LOCAL_EXACT_CANDIDATES":
         flags.append("MULTI_CANDIDATE")
     for finding in row.get("record_content_findings") or []:
@@ -2874,6 +2876,22 @@ def resolve(args: argparse.Namespace) -> int:
                 row["reasons"] = sorted(row["reasons"] + ["mismatch:protein_reference_in_batch"])
             else:
                 fresh_references[protein_id] = reference
+    # Distinct accessions may share one sequence on the same record. Repeated
+    # locations on a single protein do not constitute an alternative example.
+    carriers = defaultdict(set)
+    for path, record in gate_records.items():
+        for example in record.get("canonical_examples") or []:
+            if not isinstance(example, dict) or example.get("qualification_status") != "QUALIFIED":
+                continue
+            sha = _clean_text(example.get("sequence_sha256"))
+            protein = _clean_text(example.get("protein_id"))
+            if sha and protein:
+                carriers[_display_path(path), sha].add(protein)
+    for row in resolved:
+        row.pop("duplicate_sequence", None)
+        if row["qualification_status"] == "QUALIFIED":
+            carriers[row["record_path"], row["sequence_sha256"]].add(row["protein_id"])
+
     duplicate_ids = sorted(
         candidate_id
         for candidate_id, count in Counter(row["candidate_id"] for row in resolved).items()
@@ -2919,6 +2937,8 @@ def resolve(args: argparse.Namespace) -> int:
             raise GroundingError(f"existing evidence registry is invalid: {detail}")
     for row in resolved:
         if row["qualification_status"] == "QUALIFIED":
+            if len(carriers[row["record_path"], row["sequence_sha256"]]) > 1:
+                row["duplicate_sequence"] = True
             if "pdxk-public-site" not in context.providers:
                 row["provider_evidence"].append(registry_evidence_by_id[row["protein_id"]])
             row["provider_evidence"] = sorted(

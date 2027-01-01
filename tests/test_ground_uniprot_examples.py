@@ -3816,6 +3816,27 @@ def test_promote_review_minimum_is_capped_by_available_unique_trait_records(loca
     assert "review coverage: Pfam=1/1" in capsys.readouterr().out
 
 
+def test_identical_sequences_flag_both_distinct_accessions_for_review(local_sources):
+    _add_second_interpro_candidate(local_sources)
+    assert ground.main(_resolve_args(local_sources)) == 0
+    _, rows = _review_tsv(local_sources)
+    assert len(rows) == 2
+    for row in rows:
+        assert row["qualification_status"] == "QUALIFIED"
+        assert "DUPLICATE_SEQUENCE" in row["review_flags"].split(";")
+
+
+@pytest.mark.parametrize("protein, expected", [("UniProtKB:P12345", False), ("UniProtKB:Q67890", True)])
+def test_sequence_review_checks_already_installed_examples(local_sources, protein, expected):
+    example = {"protein_id": protein, "sequence_sha256": local_sources["candidate"]["sequence_sha256"],
+               "qualification_status": "QUALIFIED"}
+    with local_sources["record"].open("a") as stream:
+        yaml.safe_dump({"canonical_examples": [example]}, stream)
+    assert ground.main(_resolve_args(local_sources)) == 0
+    flags = _review_row(local_sources)["review_flags"].split(";")
+    assert ("DUPLICATE_SEQUENCE" in flags) is expected
+
+
 def test_promote_installs_multiple_approved_alternatives_for_one_trait_record(
     local_sources, monkeypatch
 ):
