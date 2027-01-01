@@ -27,7 +27,9 @@ Swiss-Prot DAT was a UniProt REST response.
    assertion, DAT record, publication evidence and candidate identity.
    The reaction is a protein association without coordinates. It implies
    no span of the sequence. The preview records the nonfragment check
-   separately from the existing registry row.
+   in a private, deduplicated staging registry. Each provider pointer
+   must match that file, its primary key and the exact enriched row.
+   The existing registry remains unchanged.
 4. Build an example in memory. Validate the record with qualification
    required, replay its membership and check the link to the evidence
    object. Bind the result to the native review template using the
@@ -59,7 +61,7 @@ later membership implementation.
 Run from the preview checkout, with Git history and the Rhea trait
 directory available. Use an existing, private `OUT` directory outside
 the checkout. Output subdirectories must be new. Keep the original
-receipt paths stable since the native evidence includes its source path.
+receipt and output paths stable since the native evidence includes its source paths.
 
 ```bash
 set -euo pipefail
@@ -77,9 +79,11 @@ sources=(--inventory "$INVENTORY" --dat "$DAT" --fasta "$FASTA"
 
 Inspect the control before the panel. The plan checks the cohort and
 input paths. The real stages re-read the release members. Each writes
-a private `preview.json` and unadjudicated `preview.review.tsv`. The
+a private `preview.json`, `preview-source.jsonl` and unadjudicated
+`preview.review.tsv`. Review flags identify preview-only rows and
+surface the original release hold on O22527. The
 panel replays the saved control before examining the wider group.
-Verification compares both artifacts byte for byte. The two hosts
+Verification compares all three artifacts byte for byte. The two hosts
 independently reproduced the same files.
 
 ## Remaining decisions

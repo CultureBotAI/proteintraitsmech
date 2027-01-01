@@ -2711,6 +2711,11 @@ def _review_flags(row: dict[str, Any]) -> list[str]:
     """Return deterministic flags whose cases the review protocol samples exhaustively."""
 
     flags: list[str] = []
+    preview = row.get("archive_review_only")
+    if isinstance(preview, dict):
+        flags.append("ARCHIVE_PREVIEW_ONLY_NO_REST_RECEIPT")
+        if preview.get("previous_status") == "HOLD_RELEASE_CONFLICT":
+            flags.append("PRIOR_HOLD_RELEASE_CONFLICT")
     protein_id = _clean_text(row.get("protein_id")) or ""
     match = _UNIPROT.fullmatch(protein_id)
     if match and match.group(2):

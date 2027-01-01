@@ -86,6 +86,24 @@ def test_preview_is_not_serializable_as_a_rest_fact(monkeypatch, tmp_path):
     assert lookup([]) is None
 
 
+def test_archive_marker_survives_envelope_relabelling(monkeypatch):
+    fact = lookup(synthetic_proof(monkeypatch, [sample()]))
+    fact.update(api_endpoint=membership.UNIPROT_SEARCH, schema_version=membership.SCHEMA_VERSION)
+    fact["membership_id"] = membership.compute_membership_id(fact)
+    with pytest.raises(membership.MembershipSnapshotError, match="archive preview provenance"):
+        membership.merge_memberships([fact])
+
+
+@pytest.mark.parametrize("tokens", [
+    None, [], "ECO:0000269|PubMed:22", [False], ["ECO:0000269|PubMed:0"],
+    ["NOT|ECO:0000269|PubMed:2"], ["ECO:0000269|Other:32"], ["ECO:0000269|PubMed:1"] * 2,
+    ["ECO:0000269|PubMed:41", "ECO:0000250|PubMed:42"],
+])
+def test_no_citation_is_reinterpreted_as_experimental(monkeypatch, tokens):
+    with pytest.raises(membership.MembershipSnapshotError, match="citation"):
+        lookup(synthetic_proof(monkeypatch, [dict(sample(), evidence=tokens)]))
+
+
 def test_preview_outputs_are_new_private_and_exact(tmp_path):
     directory = tmp_path / "dry"
     files = {"preview.json": b"{}", "preview.review.tsv": b"decision\n"}
@@ -117,7 +135,15 @@ def test_real_resolver_and_semantic_replay_with_synthetic_receipt(monkeypatch, t
     receipt = tmp_path / "control.json"
     receipt.write_bytes(proof.receipt)
     assert preview.choose(proof) == [obs]
-    row = preview.resolve(obs, ref, record, proof, receipt)
+    source = tmp_path / preview.SOURCE
+    row = preview.resolve(obs, ref, record, proof, receipt, source)
+    raw = preview.source_bytes([row], {pid: ref}, source)
+    assert raw == encode(dict(ref, fragment=False))
+    assert "fragment" not in ref
+    with pytest.raises(ValueError, match="source reference"):
+        preview.source_bytes([row], {pid: ref}, tmp_path / "unrelated.jsonl")
+    with pytest.raises(ValueError, match="source reference"):
+        preview.source_bytes([row], {pid: dict(ref, sequence_version=2)}, source)
     assert row["archive_review_only"]["previous_status"] == "HOLD_RELEASE_CONFLICT"
     assert row["candidate_id"] == candidate["candidate_id"]
     assert row["resolution_digest"] == native._resolution_digest(row)
@@ -128,6 +154,11 @@ def test_real_resolver_and_semantic_replay_with_synthetic_receipt(monkeypatch, t
     tsv = native.render_review_tsv([row], interpro={})
     review, = csv.DictReader(io.StringIO(tsv), delimiter="\t")
     assert review["decision"] == review["reviewer"] == ""
+    assert set(review["review_flags"].split(";")) == {
+        "ARCHIVE_PREVIEW_ONLY_NO_REST_RECEIPT", "PRIOR_HOLD_RELEASE_CONFLICT",
+    }
+    ordinary = {key: value for key, value in row.items() if key != "archive_review_only"}
+    assert native._review_flags(ordinary) == []
     assert review["resolution_digest"] == row["resolution_digest"]
     row["grounding_evidence"]["provider_entry_sha256"] = "0" * 64
     with pytest.raises(ValueError, match="validation failed"):

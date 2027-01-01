@@ -20,7 +20,11 @@ import validate_uniprot_grounding as validator
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "3710234ac3e286d26f5b4466361a1646659a010b"
-MEMBERSHIP_SHA = "cdfc06774190368febeb2ee3fe5b14d825cf2b5c0504bc0883af806c2d2d95b4"
+PREVIEW_HELPERS = {
+    membership: "8e0300f48a6d913fdf2a22265a6ba0c71705e07316c440cd2f5e161102db37d4",
+    native: "bc9282210bafc43a6f6adbdc495cbf7780f673eb7c014b3d95d64d4042bcdfe6",
+}
+SOURCE = "preview-source.jsonl"
 
 
 def inputs(args):
@@ -32,7 +36,7 @@ def inputs(args):
     for module in modules:
         path = Path(module.__file__).resolve()
         name = path.relative_to(ROOT).as_posix()
-        expected = MEMBERSHIP_SHA if module is membership else digest(audit.git("show", BASE + ":" + name))
+        expected = PREVIEW_HELPERS.get(module) or digest(audit.git("show", BASE + ":" + name))
         check(digest(path.read_bytes()) == expected, f"unexpected helper: {name}")
         pins[name] = expected
     pins["preview"] = digest(Path(__file__).read_bytes())
@@ -83,13 +87,13 @@ def validate_projection(row, reference, rec, proof, receipt):
     return digest(encode(record))
 
 
-def resolve(observation, ref, record, proof, receipt):
+def resolve(observation, ref, record, proof, receipt, source):
     c = observation["candidate"]
     # The reviewed, nonfragment entry was verified by archive.reference.
     # Fragment status is a staging input, not a change to the durable reference.
     context = native.ProviderContext(
         providers={"protein-registry", "uniprot-membership"}, residue_path=Path("."),
-        registry={ref["protein_id"]: dict(ref, fragment=False)}, registry_evidence_path=audit.REGISTRY,
+        registry={ref["protein_id"]: dict(ref, fragment=False)}, registry_path=source,
         memberships=proof, membership_path=receipt, durable_membership_path=receipt,
         content_gate=screen.RecordContentGate([record]),
     )
@@ -120,7 +124,21 @@ def promotion_guard(rows):
         raise ValueError("review-only evidence passed the production receipt gate")
 
 
-def build(stage, args, pins, directions, pairs):
+def source_bytes(rows, references, source):
+    """Bind every source pointer to the exact fragment-enriched row it names."""
+    projected = {pid: dict(references[pid], fragment=False) for pid in {r["protein_id"] for r in rows}}
+    for row in rows:
+        links = [p for p in row["provider_evidence"] if p["kind"] == "source_protein_registry"]
+        pid = row["protein_id"]
+        check(len(links) == 1 and links[0]["key"] == pid
+              and links[0]["path"] == native._display_path(source)
+              and links[0]["entry_sha256"] == native._value_digest(projected[pid]),
+              "source reference does not replay")
+    return b"".join(encode(projected[pid]) for pid in sorted(projected))
+
+
+def build(stage, args, pins, directions, pairs, directory):
+    source = directory.resolve() / SOURCE
     receipt = getattr(args, stage).resolve()
     proof = membership.ArchivedRheaPreview(stage, receipt.read_bytes())
     selected = choose(proof)
@@ -143,9 +161,10 @@ def build(stage, args, pins, directions, pairs):
         rebuilt = archive.reference(raw, fasta[pid], ref)
         before = archive.assess(discovery[pid, trait], raw, ref, rebuilt, path, directions)
         check(encode(before) == encode(obs), "assertion does not replay")
-        resolved.append(resolve(obs, ref, yaml.safe_load(data), proof, receipt))
+        resolved.append(resolve(obs, ref, yaml.safe_load(data), proof, receipt, source))
     check(receipt.read_bytes() == proof.receipt, "source receipt changed during replay")
     promotion_guard(resolved)
+    registry = source_bytes(resolved, refs, source)
     tsv = native.render_review_tsv(resolved, interpro={}).encode()
     summary = {
         "traits": len(resolved), "proteins": len(ids),
@@ -155,11 +174,13 @@ def build(stage, args, pins, directions, pairs):
     payload = encode({
         "stage": stage, "base": BASE, "review_only": True, "source_sha256": digest(proof.receipt),
         "helpers": pins, "summary": summary, "rows": resolved, "review_sha256": digest(tsv),
+        "preview_registry_sha256": digest(registry),
     })
-    return {"preview.json": payload, "preview.review.tsv": tsv}
+    return {"preview.json": payload, "preview.review.tsv": tsv, SOURCE: registry}
 
 
 def verify(directory, files):
+    check(directory.is_dir() and not directory.is_symlink(), "missing or redirected preview")
     for name, expected in files.items():
         path = directory / name
         check(not path.is_symlink() and path.read_bytes() == expected, f"changed preview: {name}")
@@ -193,10 +214,11 @@ def main():
         return
     check(args.out or args.verify, "specify --out or --verify")
     check(bool(args.control_preview) == (args.stage == "panel"), "panel requires --control-preview")
-    files = build("control", args, pins, directions, control)
+    directory = args.out or args.verify
+    files = build("control", args, pins, directions, control, args.control_preview or directory)
     if args.stage == "panel":
         verify(args.control_preview, files)
-        files = build("panel", args, pins, directions, panel)
+        files = build("panel", args, pins, directions, panel, directory)
     if args.verify:
         verify(args.verify, files)
     else:
