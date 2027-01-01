@@ -227,8 +227,7 @@ def test_the_multiline_detector_sees_a_wrapped_definition():
 
 
 def test_the_multiline_detector_leaves_a_one_line_definition_alone():
-    """Every record in the corpus is this shape; a detector that fired here would strand
-    all 68,900."""
+    """A flat definition should reach the single-line comparison."""
     flat = ("identifier: InterPro:IPR000001\ndefinition: >-\n"
             "  the whole abstract on one line\n"
             "definition_source: InterPro\nlicense: CC0\n")
@@ -236,7 +235,7 @@ def test_the_multiline_detector_leaves_a_one_line_definition_alone():
 
 
 def test_no_targeted_record_wraps_today():
-    """The measured claim in the module comment. 0 of 68,900."""
+    """Check the current emitter layout for records citing InterPro."""
     traits = REPO / "data" / "traits"
     if not traits.is_dir():
         pytest.skip("records absent")
@@ -252,7 +251,7 @@ def test_no_targeted_record_wraps_today():
         examined += 1
         if ABSTRACTS._DEF_MULTILINE.search(text):
             bad.append(path.name)
-    assert examined > 1_000, f"expected ~68,900 InterPro-sourced records, saw {examined}"
+    assert examined > 1_000, f"expected more than 1,000 InterPro-sourced records, saw {examined}"
     assert not bad, bad[:5]
 
 
@@ -556,3 +555,11 @@ def test_verbatim_preflight_controls_writes(tmp_path, monkeypatch, capsys, probl
         assert rc == 0 and "REFUSING" not in output
         repair.assert_called_once_with(original)
         assert record.read_text(encoding="utf-8") == _record(rep["ref_to"], rep["new"])
+
+
+def test_repair_notes_do_not_repeat_the_two_unverified_population_claims():
+    assert "12,581 evidence items" not in SNIPPETS._near_match.__doc__
+    comments = " ".join(line.lstrip("# ") for line in
+                        pathlib.Path(ABSTRACTS.__file__).read_text().splitlines()
+                        if line.lstrip().startswith("#"))
+    assert "every wrapped definition in the corpus" not in comments

@@ -278,8 +278,8 @@ def _near_match(edge: dict, ev: dict) -> dict | None:
     NOT a match when the snippet already equals `new`: that is a repaired record, and
     re-reporting it every run is how a stranded count becomes noise people learn to skip.
 
-    0 of the corpus's 12,581 evidence items are near-matches today. This exists to make the
-    next reword loud, not to fix a present miss.
+    The corpus regression checks records citing a repair reference. It reports
+    drift for manual inspection and leaves the exact rewrite rules unchanged.
     """
     # ASK THE FIXER FIRST, and globally rather than per entry. The first version tested
     # `snippet == old` inside the loop, so an item that entry #2 could repair EXACTLY was

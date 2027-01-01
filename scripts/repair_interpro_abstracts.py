@@ -48,15 +48,10 @@ DEF_CAP = 1800
 
 _IPR_IN_SOURCE = re.compile(r"(IPR\d{6})")
 _DEF = re.compile(r"^definition: >-\n  (.*)$", re.M)
-# DETECTION, broader than `_DEF` (#462). `_DEF` captures the FIRST line of a folded scalar
-# and the comparison below tests that capture against the old cleaners' output. A record
-# whose definition wraps across lines therefore compares unequal no matter what it says,
-# and is skipped as "unchanged" -- a miss that reads exactly like nothing to do, which is
-# the shape #461, #431 and #444 each produced.
-#
-# 0 of the 68,900 records this script targets wrap today, because the emitter writes folded
-# scalars on one line. That is a property of the emitter, not of YAML, and it is one
-# `width=` away from changing.
+# The detector recognizes more block styles than the single-line rewrite.
+# Only report a wrapped definition after identifying its InterPro source,
+# finding the raw abstract and matching repairable old output. A curator's
+# revised text and definitions already correct are outside this check.
 _DEF_MULTILINE = re.compile(
     r"^definition:[ \t]*[|>][-+]?[ \t]*(?:#[^\n]*)?\n"
     r"(?:(?:[ \t]*\n)* +\S.*(?:\n|$)){2,}", re.M)
