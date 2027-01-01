@@ -33,6 +33,9 @@ from record_io import merge_on_reseed
      "N5-acetyl-N5-hydroxy-L-ornithyl residues.",
      "A homodetic cyclic peptide composed of three glycyl and three "
      "N5-acetyl-N5-hydroxy-L-ornithyl residues."),
+    ("73113",
+     "the carboxy group of divinyl chlorophyll a with the hydroxy group",
+     "the carboxy group of divinyl chlorophyllide a with the hydroxy group"),
 ])
 def test_cofactor_wording(chid, imported, corrected):
     path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")

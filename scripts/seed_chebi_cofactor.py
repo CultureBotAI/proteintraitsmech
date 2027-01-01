@@ -118,6 +118,11 @@ _DEFINITION_EDITS = {
         "composed from two units of three glycyl and three",
         "composed of three glycyl and three",
     ),
+    # CHEBI:73113 has functional parent CHEBI:38259.
+    "73113": (
+        "carboxy group of divinyl chlorophyll a with",
+        "carboxy group of divinyl chlorophyllide a with",
+    ),
 }
 
 
