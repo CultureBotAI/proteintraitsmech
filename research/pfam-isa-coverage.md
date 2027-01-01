@@ -66,3 +66,8 @@ validator can read the result. It stops without reporting coverage.
 Omit `canonical_examples` or give it a list. An omitted field and an
 empty list both count as zero examples. An explicit
 `canonical_examples: null` stops the audit as a malformed list.
+
+The audit checks for duplicate and non-string keys in every mapping.
+It checks field-name spelling, including trailing spaces, only at the
+trait root and in each canonical example. A misspelled synonym field
+can pass this audit. Use the strict validator to check the full schema.

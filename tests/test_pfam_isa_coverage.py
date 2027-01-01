@@ -317,6 +317,26 @@ def test_canonical_list_presence(tmp_path, value):
         assert json.loads(done.stdout)["coverage"]["traits_without_canonical_examples"] == 1
 
 
+@pytest.mark.parametrize("where", ["trait", "example", "synonym"])
+def test_field_name_scope(tmp_path, where):
+    record, protein = control_trait()
+    record["canonical_examples"] = [{"protein_id": protein}]
+    record["synonyms"] = [{"synonym_text": "Vicilin_N"}]
+    parent, key = {
+        "trait": (record, "canonical_examples"),
+        "example": (record["canonical_examples"][0], "protein_id"),
+        "synonym": (record["synonyms"][0], "synonym_text"),
+    }[where]
+    parent[key + " "] = parent.pop(key)
+    done = run_control(tmp_path, raw=yaml.safe_dump(record).encode())
+    if where == "synonym":
+        assert done.returncode == 0, done.stderr
+        assert json.loads(done.stdout)["coverage"]["pairs_in_canonical_examples"] == 1
+    else:
+        assert done.returncode != 0 and done.stdout == ""
+        assert "malformed field name" in done.stderr
+
+
 def test_explicit_string_tags_are_counted(tmp_path):
     record, protein = control_trait()
     listed = f"!!str canonical_examples:\n- !!str protein_id: !!str {protein}\n"
