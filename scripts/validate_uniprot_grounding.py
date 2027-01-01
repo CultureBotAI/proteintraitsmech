@@ -4455,7 +4455,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"semantic findings: {len(findings)}", file=sys.stderr)
         for code, count in sorted(by_code.items(), key=lambda item: (-item[1], item[0])):
             print(f"  {code}: {count}", file=sys.stderr)
-        print(f"TSV: {args.out}", file=sys.stderr)
+        # Saved reviews capture this summary across different checkout roots.
+        report = args.out
+        if report.is_relative_to(ROOT):
+            report = report.relative_to(ROOT)
+        elif report.is_absolute():
+            report = f"{report.name} (external output)"
+        print(f"TSV: {report}", file=sys.stderr)
     if findings and args.fail_on == "error":
         return 1
     return 0
