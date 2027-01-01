@@ -25,7 +25,7 @@ Coordinate providers (`--providers`, comma list, union; default `stored` =
 offline). A record is localized on each exemplar protein by any active provider:
   • `stored`   — `sequence_pattern` regex hits against the stored
     `canonical_examples[].sequence` (PROSITE syntax → regex), plus
-    `canonical_examples[].features[]` intervals whose `trait_category` equals the
+    `canonical_examples[].features[]` coordinates whose `trait_category` equals the
     record's own (e.g. an M-CSA STRUCT_ACTIVE_SITE record picks up its exemplar's
     ACT_SITE residues — 606 of them carry these). Offline; the default.
   • `interpro` — InterPro API match locations for a member-DB signature record
@@ -72,12 +72,16 @@ import json
 import re
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from http_cache import Http  # noqa: E402  (was a class here until #445 needed it too)
+from residue_coordinates import (  # noqa: E402
+    bounds_error, feature_coordinates, frame_feature, is_disulfide, supported_frame_feature_schema,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAITS = REPO_ROOT / "data" / "traits"
@@ -86,11 +90,9 @@ OUT_FUNC = REPO_ROOT / "data" / "equivalence" / "seq_struct_func_sites.tsv"
 CACHE_DIR = REPO_ROOT / "data" / "raw" / "align_cache"
 RESIDUE_FRAME = CACHE_DIR / "residue_frame.json"
 
-# {accession: {"seq": str, "ft": [[start, end, trait_category], ...]}} — the
-# `profile` provider's coordinate source, built by fetch_residue_frame.py. Held
-# once here rather than inlined per record: phases 5-9 made one protein an
-# exemplar of up to 574 records, so inlining would repeat the same sequence and
-# feature table hundreds of times.
+# The `profile` provider reads sequences and routed features by accession from
+# fetch_residue_frame.py. A disulfide row names its bonded residues. Other rows
+# cover inclusive spans. Records that share an exemplar reuse this feature table.
 _FRAME: dict = {}
 _FRAME_META: dict = {}
 
@@ -133,8 +135,10 @@ def load_residue_frame(path: Path = RESIDUE_FRAME) -> dict:
             return {}
         blob = json.loads(path.read_text(encoding="utf-8"))
         # sidecars gained a provenance header in phase 13; accept both shapes
-        _FRAME = blob.get("proteins", blob) if isinstance(blob, dict) else {}
         meta = blob.get("_meta") if isinstance(blob, dict) else None
+        if not supported_frame_feature_schema(meta or {}):
+            raise ValueError(f"unsupported residue-frame feature schema in {path}")
+        _FRAME = blob.get("proteins", blob) if isinstance(blob, dict) else {}
         _FRAME_META = meta or {}
         if meta:
             print(f"residue frame: {len(_FRAME):,} proteins, "
@@ -303,12 +307,61 @@ def prosite_to_regex(pattern: str) -> str | None:
     return p
 
 
-def _feature_residues(feat: dict) -> set[int]:
+def _covered_positions(coordinates: dict) -> list[int] | range:
+    if "residue_positions" in coordinates:
+        return coordinates["residue_positions"]
+    return range(coordinates["start"], coordinates["end"] + 1)
+
+
+# CanonicalExample.sequence in the LinkML schema. Stripping separators would shift coordinates.
+_STORED_SEQUENCE_RE = re.compile(r"^[ACDEFGHIKLMNPQRSTVWYUOBZJX*]+$")
+
+
+def _stored_sequence_length(seq, declared) -> int:
+    """Require a usable upper bound from the example carrying the feature."""
+    if seq is not None and not isinstance(seq, str):
+        raise ValueError("non-string sequence")
+    if declared is not None and (type(declared) is not int or declared < 1):
+        raise ValueError(f"invalid sequence_length {declared!r}")
+    if seq:
+        if _STORED_SEQUENCE_RE.fullmatch(seq) is None:
+            raise ValueError("invalid inline sequence: character outside the protein alphabet")
+        length = len(seq)
+        if declared is not None and length != declared:
+            raise ValueError(f"inline sequence length {length} disagrees with sequence_length {declared}")
+        return length
+    if declared is None:
+        raise ValueError("no sequence or sequence_length")
+    return declared
+
+
+def _stored_residues(rec: dict, ex: dict, rx: str | None) -> Iterator[int]:
+    """Yield pattern hits and validated own-category feature coordinates on this exemplar."""
+    category = rec.get("trait_category")
+    features = [f for f in ex.get("features") or ()
+                if isinstance(f, dict) and f.get("trait_category") == category]
+    seq = ex.get("sequence")
+    if not features and not (rx and seq):
+        return
+    context = f"{rec.get('identifier', '?')} {ex['protein_id']}"
     try:
-        s, e = int(feat["start"]), int(feat["end"])
-    except (KeyError, TypeError, ValueError):
-        return set()
-    return set(range(min(s, e), max(s, e) + 1)) if s and e else set()
+        length = _stored_sequence_length(seq, ex.get("sequence_length"))
+    except ValueError as error:
+        print(f"{context}: skipped stored {category} example: {error}", file=sys.stderr)
+        return
+    if rx and seq:
+        for match in re.finditer(rx, seq):
+            yield from range(match.start() + 1, match.end() + 1)  # 1-indexed
+
+    for feature in features:
+        start, end = feature.get("start"), feature.get("end")
+        reason = bounds_error(start, end, length)
+        if reason:
+            print(f"{context}: skipped stored {category} feature {start!r}..{end!r}: {reason}",
+                  file=sys.stderr)
+            continue
+        bond = is_disulfide(feature.get("feature_type")) or is_disulfide(category)
+        yield from _covered_positions(feature_coordinates(start, end, bond))
 
 
 def located_residues(rec: dict, providers=("stored",),
@@ -336,13 +389,7 @@ def located_residues(rec: dict, providers=("stored",),
             continue
         res: set[int] = set()
         if "stored" in providers:
-            seq = ex.get("sequence")
-            if rx and seq:
-                for m in re.finditer(rx, seq):
-                    res |= set(range(m.start() + 1, m.end() + 1))  # 1-indexed
-            for f in (ex.get("features") or []):
-                if isinstance(f, dict) and f.get("trait_category") == cat:
-                    res |= _feature_residues(f)
+            res.update(_stored_residues(rec, ex, rx))
         if "profile" in providers and _FRAME:
             # SWISSPROT_PROFILE exemplars carry no sequence/features of their
             # own; take both from the sidecar keyed by accession.
@@ -352,9 +399,10 @@ def located_residues(rec: dict, providers=("stored",),
                 if rx and seq:
                     for m in re.finditer(rx, seq):
                         res |= set(range(m.start() + 1, m.end() + 1))
-                for s, e, fcat in fr.get("ft") or ():
-                    if fcat == cat:
-                        res |= set(range(min(s, e), max(s, e) + 1))
+                for feature in fr.get("ft") or ():
+                    coordinates = frame_feature(feature, len(seq) if seq else None)
+                    if coordinates and coordinates["trait_category"] == cat:
+                        res.update(_covered_positions(coordinates))
         if "interpro_frame" in providers and _IPFRAME:
             for s, e in (_IPFRAME.get(pid.split(":", 1)[-1], {})
                          .get(rec.get("identifier") or "", ())):

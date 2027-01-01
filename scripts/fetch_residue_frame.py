@@ -16,8 +16,13 @@ protein hundreds of times (one protein is an exemplar of up to 574 records) and
 add tens of MB of YAML. This fetches them once into a sidecar keyed by accession
 instead, which a new `profile` provider reads.
 
-Output: `data/raw/align_cache/residue_frame.json` (gitignored, regenerable)
-  {"<ACC>": {"seq": "MSTA…", "ft": [[start, end, "<trait_category>"], …]}, …}
+Output: `data/raw/align_cache/residue_frame.json` (gitignored, regenerable).
+Each accession has a sequence (`seq`) and routed features (`ft`). Intervals
+are [start, end, category]. A disulfide is one feature with fields
+`trait_category` and `residue_positions` listing its one or two endpoints.
+`_meta.feature_schema_version` is 2 for this layout. The shared sidecar envelope
+uses `_meta.schema` 1. Frames without a feature version use the legacy triples.
+Version 2 supports both kinds of bond rows so a top-up can retain older rows.
 
 Feature types are routed to the same trait categories `seed_uniprot.py` targets,
 so a sidecar interval is comparable to a record's own `trait_category` exactly as
@@ -52,6 +57,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sidecar  # noqa: E402
+from residue_coordinates import (  # noqa: E402
+    FRAME_FEATURE_SCHEMA, exact_location, feature_coordinates, is_disulfide,
+    supported_frame_feature_schema,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUT = REPO_ROOT / "data" / "raw" / "align_cache" / "residue_frame.json"
@@ -237,16 +246,13 @@ def stream(query: str, limit: int, page: int = 200, status: dict | None = None):
 
 
 def entry_intervals(entry: dict) -> list:
-    """[[start, end, trait_category], …] for the supported FT types."""
+    """Route exact UniProt features, keeping each disulfide's endpoints together."""
     out = []
+    sequence = (entry.get("sequence") or {}).get("value")
+    length = len(sequence) if sequence else None
     for f in entry.get("features") or []:
         t = re.sub(r"[^a-z0-9]", "", (f.get("type") or "").lower())
         if not t or t in _UNROUTED:
-            continue
-        loc = f.get("location") or {}
-        s = (loc.get("start") or {}).get("value")
-        e = (loc.get("end") or {}).get("value")
-        if s is None or e is None:
             continue
         cat = FT_CATEGORY.get(t)
         if cat == "STRUCT_BINDING_SITE":
@@ -261,7 +267,13 @@ def entry_intervals(entry: dict) -> list:
                 cat = "STRUCT_METAL_SITE"
         if not cat:
             continue
-        out.append([int(s), int(e), cat])
+        bounds = exact_location(f.get("location"), length)
+        if bounds is None:
+            continue
+        if is_disulfide(cat):
+            out.append({"trait_category": cat, **feature_coordinates(*bounds, disulfide=True)})
+        else:
+            out.append([*bounds, cat])
     return out
 
 
@@ -281,7 +293,8 @@ def main() -> int:
                          "corpus references that is still missing (CURATOR / "
                          "UNIPROTKB_API picks outside the ten proteomes)")
     ap.add_argument("--allow-stale", action="store_true",
-                    help="resume from a sidecar built against a different release")
+                    help="extend a frame from a different or unknown release; "
+                         "the combined frame has no single release stamp")
     ap.add_argument("--allow-partial", action="store_true",
                     help="write even if a query's pagination aborted early")
     ap.add_argument("--out", default=str(OUT))
@@ -295,13 +308,14 @@ def main() -> int:
     meta: dict = {}
     absent: set = set()
     outp_existing = Path(args.out)
-    release = sidecar.uniprot_release()
     if args.top_up and not queries and outp_existing.exists():
         # top-up alone extends the sidecar in place rather than re-crawling the
         # proteomes that built it
         frame, meta = sidecar.read(outp_existing, "proteins")
-        if not sidecar.check_release(meta, release, outp_existing, args.allow_stale):
+        if not supported_frame_feature_schema(meta):
+            print(f"unsupported residue-frame feature schema in {outp_existing}", file=sys.stderr)
             return 2
+        absent = set(meta.get("absent") or [])
         print(f"loaded {len(frame):,} proteins from {outp_existing.name} "
               f"(release {meta.get('release')})", file=sys.stderr)
     elif not queries:
@@ -316,17 +330,17 @@ def main() -> int:
         for q in queries:
             print(f"    {q}")
         if args.top_up:
-            absent = set(meta.get("absent") or []) if args.top_up else set()
-        missing = corpus_exemplars_missing(frame, absent)
-        if absent:
-            print(f"skipping {len(absent):,} accessions previously confirmed "
-                  f"absent from UniProt", file=sys.stderr)
+            missing = corpus_exemplars_missing(frame, absent)
+            if absent:
+                print(f"skipping {len(absent):,} accessions previously confirmed "
+                      f"absent from UniProt", file=sys.stderr)
             print(f"top-up would fetch {len(missing):,} exemplar accessions "
                   f"not yet in the frame")
         print(f"frame currently holds {len(frame):,} proteins")
         print("Dry-run — pass --apply to fetch and write.")
         return 0
 
+    release = sidecar.uniprot_release() if queries else meta.get("release")
     incomplete = []
     truncated = []
     for q in queries:
@@ -349,8 +363,16 @@ def main() -> int:
               file=sys.stderr)
 
     if args.top_up:
-        absent = set(meta.get("absent") or []) if args.top_up else set()
         missing = corpus_exemplars_missing(frame, absent)
+        if not queries and missing:
+            current = sidecar.uniprot_release()
+            if not sidecar.check_release(meta, current, outp_existing, args.allow_stale):
+                return 2
+            # Existing rows retain the coordinates (and release) they came with.
+            # After an unchecked or cross-release extension there is no single
+            # verified release for the combined annotations and absent list.
+            if release != current:
+                release = None
         if absent:
             print(f"skipping {len(absent):,} accessions previously confirmed "
                   f"absent from UniProt", file=sys.stderr)
@@ -387,7 +409,7 @@ def main() -> int:
     with_seq = sum(1 for v in frame.values() if v["seq"])
     with_ft = sum(1 for v in frame.values() if v["ft"])
     print(f"proteins: {len(frame):,} | with sequence: {with_seq:,} | "
-          f"with >=1 routed feature: {with_ft:,} | intervals: {n_ft:,}")
+          f"with >=1 routed feature: {with_ft:,} | features fetched: {n_ft:,}")
     if incomplete:
         print(f"\n{len(incomplete)} of {len(queries)} queries ended early "
               f"(network failure after retries):", file=sys.stderr)
@@ -425,6 +447,7 @@ def main() -> int:
     outp = Path(args.out)
     outp.parent.mkdir(parents=True, exist_ok=True)
     payload = sidecar.wrap("proteins", frame, "UniProt", release, stamp)
+    payload["_meta"]["feature_schema_version"] = FRAME_FEATURE_SCHEMA
     known_absent = sorted(absent) if args.top_up else sorted(meta.get("absent") or [])
     if known_absent:
         payload["_meta"]["absent"] = known_absent

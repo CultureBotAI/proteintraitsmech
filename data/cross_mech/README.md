@@ -87,8 +87,16 @@ Whole-protein traits never acquire fabricated residue intervals.
 Join `protein_inventory.jsonl` to `protein_sequences.jsonl` on `sequence_key` /
 `protein_id`. Canonical trait occurrences are in `ptm_examples`; generic UniProt
 tracks are in `generic_features`. Both use the exact accession (isoform suffixes
-are significant). Feature intervals are 1-based inclusive, with source evidence
-retained; a generic active-site feature is not proof of any particular PTM trait.
+are significant). Read `coverage.json.schema_version` to select the coordinate
+format for the exported sequence tracks. In version 2 the coordinates are
+1-based. The inventory builder emits inclusive
+`start` and `end` for spans and groups the `residue_positions` of each disulfide
+bond in one feature. A single listed position identifies one annotated endpoint.
+Version 1 snapshots encode disulfides with `start` and `end`. Use just those endpoint
+positions when `trait_category` is `STRUCT_DISULFIDE` or `source_feature.type` is
+`Disulfide bond`. Legacy frame rows lack the original coordinate modifiers.
+The exact-entry track retains the UniProt feature with its modifiers and evidence.
+For record-specific qualification, consult `ptm_examples`.
 `review_dispositions` retains finalized approvals/rejections and their native
 resolution digests. `--review-batch` is repeatable; contradictory history is
 retained, not silently overwritten. Review approval alone is not installation:

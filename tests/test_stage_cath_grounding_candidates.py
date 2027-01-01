@@ -934,6 +934,17 @@ def _build_with_content_pins(case: dict[str, Any], pins: frozenset[str]) -> stag
     )
 
 
+def test_residue_frame_accepts_v2_feature_schema_with_matching_pin(tmp_path: Path) -> None:
+    case = _case(tmp_path)
+    _rebuild_residue(case, feature_schema_version=2)
+    case["pins"]["residue_frame"] = hashlib.sha256(case["residue"].read_bytes()).hexdigest()
+    _build(case)
+    _rebuild_residue(case, feature_schema_version=3)
+    case["pins"]["residue_frame"] = hashlib.sha256(case["residue"].read_bytes()).hexdigest()
+    with pytest.raises(stage.CathStageError, match="unsupported residue-frame feature schema"):
+        _build(case)
+
+
 def test_a_rebuilt_residue_frame_binds_by_content_pin_not_by_bytes(tmp_path: Path) -> None:
     case = _case(tmp_path)
     content = stage.sidecar_content_sha256(json.loads(case["residue"].read_text()))
