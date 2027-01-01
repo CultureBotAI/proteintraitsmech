@@ -157,23 +157,6 @@ VALIDATED_WRITERS = {
 }
 
 
-# Scripts this detector flags that do NOT write trait records. Declared rather than
-# chased, because each fix to the detector so far has traded one false clearance for a new
-# false positive, and an audit that is quietly wrong in the safe direction is still wrong.
-#
-# Both are the one-hop root propagation being loose: a name assigned FROM a traits root
-# (`base = TRAITS_DIR / ...` in build_docs_index) is treated as a traits path even when the
-# assignment walks OUT of the corpus. Narrowing that rule is #TBD; until then the two are
-# named here with what they actually write, so the list is falsifiable by reading it.
-NOT_RECORD_WRITERS = {
-    "build_docs_index": "writes docs/data/*.json shards; `base` is tainted from TRAITS_DIR "
-                        "by the one-hop rule but resolves under docs/",
-    "build_sequence_structure_alignment": "writes data/equivalence/*.tsv",
-    "validate_uniprot_grounding": "reads trait records and writes only its validation TSV "
-                                  "under reports/; the detector taints that report path",
-}
-
-
 def registered_editors() -> set[str]:
     """`EDITORS` from the guard test -- read, never copied (see the module docstring)."""
     text = GUARD_TEST.read_text(encoding="utf-8")
@@ -292,9 +275,6 @@ def writes_trait_records(tree: ast.AST) -> bool:
     audit does -- is not a writer; one that binds a loop variable from `<root>.glob()` or
     `.rglob()` and then calls `.write_text` on something derived from it is.
     """
-    def bound_names(node) -> set[str]:
-        return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
-
     # Functions whose body globs a traits root and returns something: a caller doing
     # `path = find_file(rid)` then `path.write_text(...)` is writing a record, and the
     # first version could not see it because the glob was one frame away. Three scripts
@@ -313,6 +293,32 @@ def writes_trait_records(tree: ast.AST) -> bool:
     if not derived:
         # No module-level path under data/traits at all -- it cannot be writing records.
         return False
+    # Input paths may be passed to a helper (e.g. write_trait(path, ...)).
+    # Preserve that check for parameters, but keep local bindings such as
+    # build_docs_index's several unrelated 'path' variables in their own scope.
+    inputs = _iterated_names(list(ast.walk(tree)), globbing_helpers, roots)
+    if not inputs:
+        return False
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    for scope in ast.walk(tree):
+        if not isinstance(scope, (ast.Module, *functions)):
+            continue
+        nodes = [scope]
+        for node in nodes:
+            nodes.extend(child for child in ast.iter_child_nodes(node)
+                         if not isinstance(child, functions))
+        local = _iterated_names(nodes, globbing_helpers, roots)
+        if isinstance(scope, functions):
+            local |= inputs & {a.arg for a in scope.args.args}
+        if _writes_in_scope(nodes, roots, local):
+            return True
+    return False
+
+
+def _iterated_names(nodes, globbing_helpers, roots) -> set[str]:
+    def bound_names(node) -> set[str]:
+        return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
     # A glob over a CLI argument counts. `repair_beta_lactam_notes` does
     # `paths = sorted(Path(args.path).rglob("*.yaml"))` with the traits default declared
     # inside `add_argument`, which no amount of AST-walking over module constants can see.
@@ -331,8 +337,20 @@ def writes_trait_records(tree: ast.AST) -> bool:
     # worse than none.
     for _ in range(6):
         before = len(iterated)
-        for node in ast.walk(tree):
+        for node in nodes:
             if isinstance(node, (ast.For, ast.comprehension)):
+                # In literal rows like ((output, records), ...), follow each
+                # column separately. Either can contain a trait path.
+                if (isinstance(node.target, (ast.Tuple, ast.List))
+                        and isinstance(node.iter, (ast.Tuple, ast.List))
+                        and all(isinstance(row, (ast.Tuple, ast.List))
+                                and len(row.elts) == len(node.target.elts)
+                                for row in node.iter.elts)):
+                    for row in node.iter.elts:
+                        for target, value in zip(node.target.elts, row.elts):
+                            if bound_names(value) & (iterated | roots) or "glob" in ast.dump(value):
+                                iterated |= bound_names(target)
+                    continue
                 src = ast.dump(node.iter)
                 rooted = "glob" in src or "rglob" in src
                 chained = any(f"id='{v}'" in src for v in iterated)
@@ -362,9 +380,11 @@ def writes_trait_records(tree: ast.AST) -> bool:
                         iterated |= bound_names(tgt)
         if len(iterated) == before:
             break
-    if not iterated:
-        return False
-    for node in ast.walk(tree):
+    return iterated
+
+
+def _writes_in_scope(nodes, roots, iterated) -> bool:
+    for node in nodes:
         # EVERY WAY A SCRIPT CAN WRITE A FILE, not just `write_text`. The first version
         # recognised one method, so `path.open("w")` + `yaml.dump` -- which three scripts
         # in this repo use -- was invisible, and `p.rename(dst)` was not a write at all.
@@ -412,8 +432,6 @@ def main() -> int:
         stem = path.stem
         if stem in ("record_io", "audit_writers"):
             continue                        # the choke point itself, and this audit
-        if stem in NOT_RECORD_WRITERS:
-            continue                        # declared detector false positive, see above
         src = path.read_text(encoding="utf-8")
         try:
             tree = ast.parse(src)

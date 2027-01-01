@@ -245,3 +245,53 @@ def test_registered_validated_writer_without_validated_write_fails(tmp_path, mon
     monkeypatch.setattr(sys, "argv", ["audit_writers.py"])
 
     assert mod.main() == 1
+
+
+def test_report_writers_do_not_hide_record_writes(tmp_path, monkeypatch, capsys):
+    names = {
+        "build_docs_index": "TRAITS_DIR",
+        "build_sequence_structure_alignment": "TRAITS",
+        "validate_uniprot_grounding": "DEFAULT_TRAITS",
+    }
+    for name, root in names.items():
+        source = (A.SCRIPTS / f"{name}.py").read_text(encoding="utf-8")
+        assert not _writes(source), name
+        write = f'for record in {root}.rglob("*.yaml"):\n    record.write_text("x")\n'
+        assert _writes(source + "\n" + write), name
+        # Exercise main's dispatch under the same filenames as the real modules.
+        (tmp_path / f"{name}.py").write_text(f'{root} = ROOT / "data" / "traits"\n' + write)
+
+    monkeypatch.setattr(A, "SCRIPTS", tmp_path)
+    monkeypatch.setattr(A, "BYPASS", {})
+    monkeypatch.setattr(A, "VALIDATED_WRITERS", {})
+    monkeypatch.setattr(A, "registered_editors", lambda: set())
+    monkeypatch.setattr(sys, "argv", ["audit_writers.py"])
+    assert A.main() == 1
+    report = capsys.readouterr().out
+    for name in names:
+        assert f"{name}: writes trait records" in report
+
+
+def test_a_helper_can_write_the_record_passed_to_it():
+    assert _writes('TRAITS = ROOT / "data" / "traits"\n'
+                   'def save(path):\n    path.write_text("x")\n'
+                   'for path in TRAITS.glob("*.yaml"):\n    save(path)\n')
+
+
+def test_literal_rows_keep_the_record_column_visible():
+    source = ('TRAITS = ROOT / "data" / "traits"\n'
+              'REPORT = ROOT / "reports" / "out.tsv"\n'
+              'for p in TRAITS.glob("*.yaml"):\n'
+              '    for out, record in ((REPORT, p),):\n')
+    assert not _writes(source + '        out.write_text("x")\n')
+    assert _writes(source + '        record.write_text("x")\n')
+
+
+def test_redirecting_an_existing_output_to_traits_is_detected():
+    for name, output in [
+        ("build_docs_index", 'REPO_ROOT / "docs" / "data"'),
+        ("build_sequence_structure_alignment", 'REPO_ROOT / "data" / "equivalence"'),
+    ]:
+        src = (A.SCRIPTS / f"{name}.py").read_text(encoding="utf-8")
+        assert output in src
+        assert _writes(src.replace(output, 'REPO_ROOT / "data" / "traits"', 1)), name
