@@ -3,6 +3,7 @@
 import csv
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -26,6 +27,7 @@ def batch(monkeypatch, tmp_path):
     traits = root / "data/traits"
     grounding = root / "data/grounding"
     grounding.mkdir(parents=True)
+    subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
     relative = stage.preview.screen.CONTROL["RHEA:19605"]
     record = root / relative
     record.parent.mkdir(parents=True)
@@ -162,4 +164,58 @@ def test_refuse_without_writing(batch, change, reason, capsys):
     assert native.main(cli + ["--apply", "--archive-owner-cleared"]) == 2
     assert reason in capsys.readouterr().err
     assert record.read_bytes() == original
+    assert not native.DEFAULT_DURABLE_MEMBERSHIP_REGISTRY.read_bytes()
+
+
+@pytest.mark.parametrize("mistake", ["protein_id", "review_flags", "duplicate_header"])
+def test_review_must_preserve_displayed_fields(batch, mistake, capsys):
+    cli, directory, receipt, record = batch
+    path = Path(cli[cli.index("--approved") + 1])
+    header, row = list(csv.reader(path.read_text().splitlines(), delimiter="\t"))
+    if mistake == "duplicate_header":
+        header.append("decision")
+        row.append("APPROVED")
+    else:
+        row[header.index(mistake)] = "substituted"
+    with path.open("w", newline="") as stream:
+        csv.writer(stream, delimiter="\t").writerows([header, row])
+    cli[cli.index("--approved-sha256") + 1] = digest(path.read_bytes())
+    assert native.main(cli) == 2
+    assert "archive review" in capsys.readouterr().err
+
+
+def test_preflight_rejects_broken_splice(batch, monkeypatch):
+    _, directory, receipt, _ = batch
+    monkeypatch.setattr(native, "_replace_examples_block", lambda original, projected: original)
+    with pytest.raises(ValueError, match="prospective YAML"):
+        stage.preflight(directory, receipt, native.REPO_ROOT)
+
+
+def test_reject_registry_reserialization(batch, capsys):
+    cli, directory, receipt, _ = batch
+    registry = native.DEFAULT_DURABLE_PROTEIN_REGISTRY
+    original = registry.read_bytes().rstrip() + b"  \n"
+    registry.write_bytes(original)
+    with pytest.raises(ValueError, match="rewrite the registry"):
+        stage.preflight(directory, receipt, native.REPO_ROOT)
+    assert native.main(cli + ["--apply", "--archive-owner-cleared"]) == 2
+    assert "change the durable protein registry" in capsys.readouterr().err
+    assert registry.read_bytes() == original
+
+
+def test_shadow_and_late_decisions(batch, monkeypatch, tmp_path, capsys):
+    cli, _, _, record = batch
+    assert native.main(cli[:-1] + [str(tmp_path)]) == 2
+    assert "primary PTM checkout" in capsys.readouterr().err
+    verify = control.check_history
+
+    def late(root, candidate):
+        verify(root, candidate)
+        (root / "reviews/structured/late.yaml").write_text(candidate["candidate_id"])
+
+    monkeypatch.setattr(control, "check_history", late)
+    before = record.read_bytes()
+    assert native.main(cli + ["--apply", "--archive-owner-cleared"]) == 2
+    assert "decision recheck failed" in capsys.readouterr().err
+    assert record.read_bytes() == before
     assert not native.DEFAULT_DURABLE_MEMBERSHIP_REGISTRY.read_bytes()

@@ -34,7 +34,8 @@ def preflight(directory, receipt, history):
     ledger = native._semantic_evidence_registry(args.evidence_registry, registry=refs)
     refs, ledger = native._selected_registry_rows(rows, refs, ledger)
     existing = native._semantic_registry(args.durable_protein_registry)
-    check(native._merge_protein_reference_rows(existing, refs, rows) == existing,
+    merged_refs = native._merge_protein_reference_rows(existing, refs, rows)
+    check(native._registry_text(merged_refs).encode() == args.durable_protein_registry.read_bytes(),
           "control would rewrite the registry")
     facts = native._selected_membership_rows(
         rows, refs, membership.load_memberships(args.membership_registry),
@@ -45,9 +46,15 @@ def preflight(directory, receipt, history):
     )
     native._require_installed_uniprot_facts(rows, refs, merged)
     path = native.REPO_ROOT / row["record_path"]
-    rec = yaml.safe_load(path.read_bytes())
+    original = path.read_text(encoding="utf-8")
+    check(native._text_digest(original) == row["record_sha256"], "stale control YAML")
+    rec = yaml.safe_load(original)
     preview.validate_projection(row, refs[row["protein_id"]], rec, merged, args.durable_membership_registry)
     projected, changed = native._install_example(rec, row)
+    prospective = native._replace_examples_block(original, projected)
+    parsed = yaml.safe_load(prospective)
+    check(native._same_json_value(parsed, projected) and not native._strict_errors_for_text(prospective),
+          "prospective YAML did not replay")
     projection, findings = native._content_gate_projection(
         control.RecordContentGate([projected]), projected, row, args,
     )
@@ -55,11 +62,17 @@ def preflight(directory, receipt, history):
     eid = row["grounding_evidence"]["evidence_id"]
     binding = native._qualified_record_binding(
         evidence_id=eid, candidate_id=row["candidate_id"], trait_id=row["trait_id"],
-        record_path=path, record_sha256=archive.digest(encode(projected)),
+        record_path=path, record_sha256=native._text_digest(prospective),
         content_gate_projection=projection,
     )
-    check(native._durable_gate_candidate(binding, ledger[eid], refs) == projection["candidate"],
-          "installed candidate mismatch")
+    validated_id, failures = preview.validator._validate_qualified_record_binding(
+        binding, path=args.durable_qualified_record_bindings, line=1,
+        evidence_registry=ledger, registry=refs, binding_resolution_ledger=None,
+        binding_approval_ledger=None, binding_approval_sha256=None,
+        record_cache={path: (parsed, archive.digest(prospective.encode()), [])},
+        repo_root=native.REPO_ROOT, traits_root=native.DEFAULT_TRAITS,
+    )
+    check(validated_id == eid and not failures, f"binding mismatch: {[f.code for f in failures]}")
     try:
         native.promote(args)
     except native.GroundingError as exc:

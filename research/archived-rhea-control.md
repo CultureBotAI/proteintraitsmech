@@ -30,9 +30,13 @@ part of this change.
   be substituted. Keep the directory stable because paths are part of the
   resolution. The original review template stays blank. Record any human
   decision on a separate private copy using the native review protocol.
+  Only decision, reviewer, reviewed date and notes may differ. Every
+  displayed selection field and the complete original header must match.
 * Check local structured reviews and batch TSVs and decision files, including
   ignored files, for the candidate or trait. Stop on a match for reconciliation.
-  Use the checkout holding the actual history on each host. These checks
+  Use the primary checkout on each host. The promoter repeats this check
+  before installation and refuses even a formatting change to the protein
+  registry. These checks
   cannot detect decisions held elsewhere. Reconcile external reservations
   and decisions with the owner before any installation.
 * Public validation uses the pinned projection, exact registry row and
@@ -45,7 +49,7 @@ part of this change.
 
 Use the original discovery inventory, archived control receipt from
 [the first replay](archived-function-replay.md), pinned Rhea directions
-and compressed Swiss-Prot members. Set `HISTORY` to the PTM checkout
+and compressed Swiss-Prot members. Set `HISTORY` to the primary PTM checkout
 with the review batches. Choose a new directory under a private parent
 outside the checkout for `STAGE`. Run from the repository root.
 
@@ -62,7 +66,7 @@ tool=(uv run python -B scripts/adhoc/stage_archived_rhea_control.py
 ```
 
 A successful run reopens seven files, exercises the merged membership,
-evidence, prospective example and candidate binding in memory, then
+evidence, actual YAML splice and candidate binding in memory, then
 confirms that the normal promoter refuses a blank decision. Only an
 isolated synthetic test exercises an approved write and independent
 readback. The real control still needs a reviewed promotion dry run.

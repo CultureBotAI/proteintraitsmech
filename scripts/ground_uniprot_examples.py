@@ -5149,7 +5149,7 @@ def promote(args: argparse.Namespace) -> int:
         from archived_rhea_control import verify
 
         try:
-            archive_fact = verify(args, selected)
+            archive_fact = verify(args, selected, approval_bytes)
         except (KeyError, ValueError, OSError) as exc:
             raise GroundingError(f"invalid archive control: {exc}") from exc
     elif (getattr(args, "archive_history", None) or getattr(args, "archive_owner_cleared", False)
@@ -5381,6 +5381,8 @@ def promote(args: argparse.Namespace) -> int:
     registry_text = _registry_text(registry)
     evidence_text = _registry_text(evidence_registry)
     registry_changed = durable_registry_digest != _text_digest(registry_text)
+    if archive_fact is not None and registry_changed:
+        raise GroundingError("archive control would change the durable protein registry")
     evidence_changed = durable_evidence_digest != _text_digest(evidence_text)
     go_edges_path = args.durable_go_edges.resolve()
     go_edges, go_edges_text, go_edges_digest, go_edges_changed = _merged_go_edges(
@@ -5520,6 +5522,15 @@ def promote(args: argparse.Namespace) -> int:
         )
         return 0
     # Recheck every durable artifact and trait immediately before the first mutation.
+    if archive_fact is not None:
+        from archived_rhea_control import check_history
+
+        try:
+            check_history(args.archive_history, selected[0])
+            if args.approved.read_bytes() != approval_bytes:
+                raise GroundingError("archive approval changed before installation")
+        except (ValueError, OSError) as exc:
+            raise GroundingError(f"archive decision recheck failed: {exc}") from exc
     # Atomic replacement prevents torn files; these comparisons also avoid overwriting
     # a curator edit that landed between batch preflight and commit.
     durable_changed_during_preflight = []

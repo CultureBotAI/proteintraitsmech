@@ -4,10 +4,13 @@ Inputs are the original pinned observation, its exact DAT entry, decision
 history and current PTM data. Return native staging bytes. Never write data.
 """
 
+import csv
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
+import subprocess
 
 import yaml
 
@@ -31,6 +34,13 @@ def require(condition, message):
 
 def check_history(root, candidate):
     """Check local decisions, including ignored review batches. Never edit them."""
+    common = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=native.REPO_ROOT, capture_output=True, text=True,
+    )
+    root = root.resolve()
+    require(common.returncode == 0 and Path(common.stdout.strip()).resolve() == root / ".git",
+            "archive history must come from the primary PTM checkout")
     needles = [candidate[key].encode() for key in ("candidate_id", "trait_id")]
     batches = root / "reports/uniprot-grounding/review-batches"
 
@@ -38,6 +48,7 @@ def check_history(root, candidate):
         raise error
 
     for directory in (batches, root / "reviews/structured"):
+        require(directory.resolve() == directory, "redirected review directory")
         seen = False
         for parent, dirs, files in os.walk(directory, onerror=fail):
             require(not any((Path(parent) / name).is_symlink() for name in dirs),
@@ -103,7 +114,21 @@ def build(receipt, entry, history, directory):
     }
 
 
-def verify(args, selected):
+def verify_form(template, approval):
+    """Compare the actual reviewer-visible fields, including prior hold flags."""
+    def read(raw):
+        try:
+            header, row = csv.reader(StringIO(raw.decode(), newline=""), delimiter="\t", strict=True)
+        except (ValueError, csv.Error) as exc:
+            raise ValueError("expected one complete archive review") from exc
+        require(len(header) == len(set(header)) == len(row), "invalid archive review columns")
+        return header, {k: v for k, v in zip(header, row, strict=True)
+                        if k not in {"decision", "reviewer", "reviewed_at", "review_notes"}}
+
+    require(read(template) == read(approval), "archive review differs from the original selection")
+
+
+def verify(args, selected, approval):
     """Require one exact archive batch with separate curator and owner decisions."""
     require(not (args.fetch_request_plan or args.fetch_receipt or args.allow_offline_uniprot_fixture),
             "cannot mix REST and archive proofs")
@@ -125,6 +150,7 @@ def verify(args, selected):
             "expected private archive staging directory")
     files = build(args.archived_rhea_control.read_bytes(), (directory / ENTRY).read_bytes(),
                   args.archive_history, directory)
+    verify_form(files[REVIEW], approval)
     for name, expected in files.items():
         path = directory / name
         require(not path.is_symlink() and path.read_bytes() == expected, f"archive stage changed: {name}")
