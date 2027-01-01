@@ -9,7 +9,7 @@ prosthetic group, siderophore, …) are the abstract cofactor classes, and every
 molecular entity that `has_role` one of those roles (FAD, FMN, heme, coenzyme A,
 enterobactin, …) is a concrete cofactor. We emit one FUNC_COFACTOR_REQUIREMENT
 record per role class and per cofactor molecule, ChEBI-grounded and parent-linked
-(molecule → its role class → cofactor). UniProtKB `CC COFACTOR` is the per-protein
+(molecule → each asserted in-scope role → cofactor). UniProtKB `CC COFACTOR` is the per-protein
 evidence layer (not seeded here — the class + ChEBI grounding is the deliverable).
 
 Inputs (fetch via `just fetch-chebi`, gitignored):
@@ -105,7 +105,7 @@ def load_names():
 def rid(chid): return f"proteintraitsmech:COFACTOR_REQ_CHEBI_{chid}"
 
 
-def build(chid, name, defn, parent_curie, is_role, roles=()):
+def build(chid, name, defn, parent_curies, is_role, roles=()):
     lab = f"{name} cofactor class" if is_role else f"requires {name}"
     if is_role:
         d = f"The requirement for a {name} — a cofactor class."
@@ -121,8 +121,8 @@ def build(chid, name, defn, parent_curie, is_role, roles=()):
     lines += ["definition_source: ChEBI", "trait_axis: FUNCTION",
               "trait_category: FUNC_COFACTOR_REQUIREMENT", "term_kind: CLASS",
               "mapping_status: SEEDED"]
-    if parent_curie:
-        lines += ["parent_traits:", f"  - {parent_curie}"]
+    if parent_curies:
+        lines += ["parent_traits:"] + [f"  - {curie}" for curie in sorted(set(parent_curies))]
     lines += ["xrefs:", f"  - CHEBI:{chid}"]
     lines.append(f"license: {LICENSE}")
     return "\n".join(lines) + "\n"
@@ -159,17 +159,19 @@ def main() -> int:
     for r in sorted(sub, key=int):
         if r not in name:
             continue
-        parent = rid(role_parent[r]) if r in role_parent and role_parent[r] in name else ""
-        emit(r, build(r, name[r], defn, parent, is_role=True))
+        parents = [rid(role_parent[r])] if role_parent.get(r) in name else []
+        emit(r, build(r, name[r], defn, parents, is_role=True))
         n_roles += 1
-    # cofactor molecules (parent = its most specific role class)
+    # Each named, in-scope has_role edge supplies a parent, even when another
+    # asserted role reaches it indirectly. Sorting affects presentation only.
     for m, roles in mol_roles.items():
         if m not in name:
             continue
-        prole = min(roles, key=lambda r: len(role_parent.get(r, "")) or 0) if roles else None
-        parent = rid(prole) if prole in name else rid(COFACTOR_ROOT)
+        parents = [rid(r) for r in roles if r in name]
+        if not parents and COFACTOR_ROOT in name:
+            parents = [rid(COFACTOR_ROOT)]
         rn = [name.get(r, r) for r in roles]
-        emit(m, build(m, name[m], defn, parent, is_role=False, roles=rn))
+        emit(m, build(m, name[m], defn, parents, is_role=False, roles=rn))
         n_mols += 1
 
     print(f"ChEBI cofactor: {n_roles} role classes + {n_mols} cofactor molecules "
