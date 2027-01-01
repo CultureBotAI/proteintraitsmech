@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Align the FUNC_COFACTOR_REQUIREMENT set with the cofactor vocabularies of the
 sibling projects MicroGrowAgents (growth-media cofactors) and PFASCommunityAgents
-(degradation cofactors), all grounded on ChEBI.
+(degradation cofactors), with verified ChEBI links where available.
 
 seed_chebi_cofactor.py populates ~239 cofactors automatically from ChEBI's
 `has_role cofactor` subtree. MicroGrowAgents additionally *curates* ~68 cofactors
@@ -16,7 +16,8 @@ cobalamin, corrinoid). This script:
      ChEBI-grounded, provenance-tagged as aligned with MicroGrowAgents.
   2. Writes data/mappings/cofactor_crosswalk.tsv: the 3-way shared vocabulary
      (chebi_id · our trait id · cofactor name · MG cofactor_id · MG category ·
-     PFAS name), covering the union so all three projects can join on ChEBI.
+     PFAS name). Blank chebi_id means no exact join. A blank trait column
+     means this mapping alone does not establish a local trait record.
 
 The MG path defaults to the sibling checkout; override with --mg-root. Gracefully
 no-ops the MG-derived additions if that checkout is absent (the crosswalk still
@@ -52,9 +53,88 @@ CROSSWALK = REPO_ROOT / "data" / "mappings" / "cofactor_crosswalk.tsv"
 # PFAS (PFASCommunityAgents) references cofactors by name only — pin the obvious
 # ChEBI groundings so the crosswalk carries the PFAS column.
 PFAS_NAME_CHEBI = {
-    "CHEBI:16238": "FAD", "CHEBI:15846": "NAD", "CHEBI:16335": "cobalamin",
+    "CHEBI:16238": "FAD", "CHEBI:15846": "NAD", "CHEBI:30411": "cobalamin",
     "CHEBI:33913": "corrinoid",
 }
+
+
+# Reviewed against ChEBI compounds.tsv.gz and names.tsv.gz (#628). The
+# MicroGrowAgents abbreviation is distinct from the preferred ChEBI label.
+CORRECTIONS = {
+    "Eu": ("32999", "europium atom"),
+    "Gd": ("33375", "gadolinium atom"),
+    "Tb": ("33376", "terbium atom"),
+    "Dy": ("33377", "dysprosium atom"),
+    "Pr": ("49828", "praseodymium atom"),
+    "W": ("27998", "tungsten"),
+    "pantothenate": ("16454", "pantothenate"),
+    "H4MPT": ("17321", "5,6,7,8-tetrahydromethanopterin"),
+    "vitamin B12": ("176843", "vitamin B12"),
+    "CoM": ("17905", "coenzyme M"),
+    "CoB": ("28890", "coenzyme B"),
+    "siroheme": ("28599", "siroheme"),
+    "heme C": ("60562", "ferroheme c"),
+    "heme A": ("24479", "heme a"),
+    "methanophenazine": ("29118", "methanophenazine"),
+    "mycofactocin": ("167637", "mycofactocin"),
+}
+
+
+# Different spellings in the existing catalog. Pin the ChEBI side of each
+# entry so a changed source ID cannot silently reassign an abbreviation.
+PREFERRED = {
+    "CoA": "coenzyme A", "SAM": "S-adenosyl-L-methionine",
+    "THF": "(6S)-5,6,7,8-tetrahydrofolic acid", "vitamin B7": "biotin",
+    "cGMP": "3',5'-cyclic GMP", "cAMP": "3',5'-cyclic AMP",
+    "vitamin K2": "menaquinone", "coenzyme Q": "ubiquinones",
+    "vitamin B2": "riboflavin", "retinal": "all-trans-retinal",
+    "PAPS": "3'-phospho-5'-adenylyl sulfate", "PQQ": "pyrroloquinoline quinone",
+    "PLP": "pyridoxal 5'-phosphate", "TPP": "thiamine(1+) diphosphate",
+    "Fe-S cluster": "iron-sulfur cluster", "Fe": "iron atom", "Zn": "zinc atom",
+    "Mg": "magnesium(2+)", "Cu": "copper atom", "Mn": "manganese(2+)",
+    "Ca": "calcium(2+)", "Co": "cobalt(2+)", "Ni": "nickel(2+)",
+    "La": "lanthanum atom", "Ce": "cerium", "Nd": "neodymium atom",
+    "Sm": "samarium atom", "Er": "erbium", "Tm": "thulium atom",
+    "Yb": "ytterbium", "Lu": "lutetium atom", "Ho": "holmium atom",
+    # Keep the existing scope of these two entries pending curator review.
+    "lipoate": "(R)-lipoic acid", "heme b": "heme",
+}
+
+
+def checked_id(claimed, term, names):
+    """Check the target before linking. Neither a family nor a protein is an exact hit."""
+    if term in {"F420", "biotin carboxyl carrier protein"}:
+        return ""
+    source = claimed.removeprefix("CHEBI:")
+    number, expected = CORRECTIONS.get(term, (source, PREFERRED.get(term, term)))
+    if not names.get(number):
+        return ""
+    if names[number] != expected:
+        raise ValueError(f"{term}: expected CHEBI:{number} to be {expected!r}")
+    return "CHEBI:" + number
+
+
+def align_sources(records, mg, names):
+    # Resolve into fresh indexes so a shift like Eu -> Gd -> Tb never overwrites
+    # the next input. A native record keeps its identity and takes precedence.
+    ours = {cid: trait for cid, (trait, term) in records.items() if not term}
+    linked, held = {}, {}
+    for cid, (trait, term) in records.items():
+        if not term:
+            continue
+        target = checked_id(cid, term, names)
+        if not target or target in ours:
+            held[term] = (trait, {})
+        else:
+            ours[target] = trait
+    for cid, source in mg.items():
+        term = source.get("name", "")
+        target = checked_id(cid, term, names)
+        if target:
+            linked[target] = source
+        else:
+            held[term] = (held.get(term, ("", {}))[0], source)
+    return ours, linked, held
 
 
 def load_mg_cofactors(mg_root: Path) -> dict[str, dict]:
@@ -80,15 +160,21 @@ def load_mg_cofactors(mg_root: Path) -> dict[str, dict]:
     return meta
 
 
-def our_chebi_ids() -> dict[str, str]:
-    """chebi_id → our existing trait identifier."""
+def our_chebi_ids() -> dict[str, tuple[str, str]]:
+    """Keep the original trait ID and, for aligned traits, the recorded MG name."""
     out = {}
     for p in OUT_DIR.glob("*.yaml"):
         t = p.read_text(encoding="utf-8")
         i = re.search(r"(?m)^identifier:\s*(\S+)", t)
         x = re.search(r"(?m)^\s*-\s*(CHEBI:\d+)", t)
         if i and x:
-            out[x.group(1)] = i.group(1)
+            term = ""
+            if "cofactor curated by MicroGrowAgents" in t:
+                label = re.search(r'(?m)^label: "requires (.+)"$', t)
+                if not label:
+                    raise ValueError(f"{p}: missing aligned cofactor name")
+                term = label.group(1)
+            out[x.group(1)] = (i.group(1), term)
     return out
 
 
@@ -128,13 +214,15 @@ def main() -> int:
     args = ap.parse_args()
 
     name, defn = load_names()
-    ours = our_chebi_ids()
-    mg = load_mg_cofactors(Path(args.mg_root))
-    if not mg:
+    records = our_chebi_ids()
+    sources = load_mg_cofactors(Path(args.mg_root))
+    ours, mg, held = align_sources(records, sources, name)
+    if not sources:
         print(f"warning: no MG cofactor tables under {args.mg_root} — "
               f"crosswalk will cover only our + PFAS entries", file=sys.stderr)
 
-    missing = [c for c in mg if c not in ours]
+    # A crosswalk correction alone must not mint or rename a trait.
+    missing = [c for c in mg if c not in ours and mg[c].get("name") not in CORRECTIONS]
     written = skipped = 0
     for chid in sorted(missing, key=lambda c: int(c.split(":")[1])):
         nm = mg[chid].get("name") or name.get(chid.split(":")[1]) or chid
@@ -161,15 +249,17 @@ def main() -> int:
                      mg.get(c, {}).get("cofactor_id", ""),
                      mg.get(c, {}).get("category", ""),
                      PFAS_NAME_CHEBI.get(c, "")])
+    for term, (trait, source) in sorted(held.items()):
+        rows.append(["", trait, term, source.get("cofactor_id", ""), source.get("category", ""), ""])
     if args.apply:
         CROSSWALK.parent.mkdir(parents=True, exist_ok=True)
         with CROSSWALK.open("w", encoding="utf-8", newline="") as fh:
             csv.writer(fh, delimiter="\t").writerows(rows)
 
-    print(f"Cofactor alignment: MG={len(mg)} curated, ours(before)={len(ours)-len(missing)}, "
+    print(f"Cofactor alignment: MG={len(sources)} curated, ours(before)={len(records)}, "
           f"MG-missing-from-ours={len(missing)} → {'added' if args.apply else 'would add'} "
           f"{written if args.apply else len(missing)-skipped}; skipped {skipped}.")
-    print(f"Crosswalk: {len(all_ids)} ChEBI cofactors across the union "
+    print(f"Crosswalk: {len(all_ids)} ChEBI links, {len(held)} unlinked rows "
           f"({'wrote ' + str(CROSSWALK.relative_to(REPO_ROOT)) if args.apply else 'dry-run'}); "
           f"PFAS-named={len(PFAS_NAME_CHEBI)}.")
     if not args.apply:
