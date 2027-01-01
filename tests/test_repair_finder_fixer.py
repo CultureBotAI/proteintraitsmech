@@ -499,3 +499,31 @@ def test_wrapped_block_styles_are_reported_without_writing(tmp_path, monkeypatch
     rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
     assert rc == 0 and "STRANDED" not in report
     assert not ABSTRACTS._DEF_MULTILINE.search(header + "  Alpha beta." + eof)
+
+
+@pytest.mark.parametrize("shape", ["prefix", "middle"])
+def test_one_long_omission_is_reported_on_its_own_edge(monkeypatch, shape):
+    if shape == "prefix":
+        old = " ".join(f"word{i:02}" for i in range(16))[:101]
+        excerpt = old[:60]
+        assert (len(excerpt), len(old)) == (60, 101)
+    else:
+        first = "The violet counter stopped at eleven."
+        middle = " ".join(f"marker{i}" for i in range(25)) + "."
+        last = "The amber counter moved two positions."
+        old = f"{first} {middle} {last}"
+        excerpt = f"{first} {last}"
+    assert SNIPPETS.difflib.SequenceMatcher(None, excerpt, old).ratio() < SNIPPETS._NEAR
+    rep = {"ref_from": "TEST:1", "ref_to": "TEST:2", "old": old,
+           "new": "The second tally was accepted.", "on_edge": ("determinant", "resistance")}
+    monkeypatch.setattr(SNIPPETS, "REPAIRS", [rep])
+    text = _record("TEST:1", excerpt.replace(" ", "  "))
+    out, _, n, stranded = SNIPPETS.repair_record(text)
+    assert (out, n, stranded) == (None, 0, {"drifted": 1})
+    for control in (_record("TEST:2", excerpt), _record("TEST:1", excerpt, obj="other"),
+                    _record("TEST:1", rep["new"]), _record("TEST:1", "Unrelated ledger entry."),
+                    _record("TEST:1", old[:8])):
+        assert SNIPPETS.repair_record(control)[3] == {}
+    # The same excerpt can legitimately occur in the corrected text on the same source.
+    rep.update(ref_to="TEST:1", new=f"The accepted tally reads: {excerpt}")
+    assert SNIPPETS.repair_record(text)[3] == {}
