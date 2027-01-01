@@ -2430,6 +2430,32 @@ def test_pdb_derived_occurrence_cannot_bypass_sifts():
     )
 
 
+@pytest.mark.parametrize("bad_id", [["not-a-string"], {"id": "not-a-string"}])
+def test_elife_bad_evidence_id_reports_findings_and_continues(tmp_path, bad_id):
+    bad = record(identifier="proteintraitsmech:ELIFE109154_TEST")
+    hit = bad["canonical_examples"][0]["trait_occurrences"][0]
+    evidence = EVIDENCE_REGISTRY[hit["source_evidence_id"]]
+    hit["source_evidence_id"] = bad_id
+    ref = reference()
+    findings = V.validate_record(bad, {ref["protein_id"]: ref}, evidence_registry={})
+    assert "qualified_occurrence_without_evidence" in codes(findings)
+
+    registry = tmp_path / "registry.jsonl"
+    registry.write_text(json.dumps(ref) + "\n")
+    registry_evidence = tmp_path / "evidence.jsonl"
+    registry_evidence.write_text(json.dumps(evidence) + "\n")
+    (tmp_path / "a.yaml").write_text(yaml.safe_dump(bad))
+    other = record(canonical_examples=[example(taxon_label="Wrong organism")])
+    (tmp_path / "b.yaml").write_text(yaml.safe_dump(other))
+    report = tmp_path / "validation.tsv"
+    assert V.main([str(tmp_path), "--registry", str(registry),
+                   "--evidence-registry", str(registry_evidence), "--out", str(report),
+                   "--quiet"]) == 1
+    rows = report.read_text().splitlines()
+    assert any("a.yaml" in row and "qualified_occurrence_without_evidence" in row for row in rows)
+    assert any("b.yaml" in row and "taxon_label_mismatch" in row for row in rows)
+
+
 def test_cli_writes_deterministic_tsv_and_fails_false_qualified_claim(tmp_path):
     registry_path = tmp_path / "registry.jsonl"
     registry_path.write_text(json.dumps(reference()) + "\n", encoding="utf-8")

@@ -3462,7 +3462,10 @@ def _validate_occurrence(
     if isinstance(trait_id, str) and trait_id.startswith("proteintraitsmech:ELIFE109154_"):
         from elife_metallophore_grounding import record_errors
 
-        evidence = (evidence_registry or {}).get(occurrence.get("source_evidence_id"), {})
+        evidence_id = occurrence.get("source_evidence_id")
+        evidence = (evidence_registry or {}).get(evidence_id, {}) if isinstance(evidence_id, str) else {}
+        if not isinstance(evidence, Mapping):
+            evidence = {}
         findings.extend(_finding(code, message, **context) for code, message in
                         record_errors(dict(record), dict(reference), dict(evidence)))
     sequence = reference.get("sequence")
