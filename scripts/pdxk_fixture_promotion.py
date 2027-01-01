@@ -13,15 +13,14 @@ TARGET_RECORDS = {
 
 def verify_review(row: dict, approval: dict, raw: bytes) -> None:
     """Verify the exact native TSV with only the four curator-owned fields supplied."""
-    from ground_uniprot_examples import render_review_tsv
+    from ground_uniprot_examples import matches_native_review
 
     if approval.get("decision") != "APPROVED" or not (approval.get("reviewer") or "").strip():
         raise ValueError("expected explicit approval and reviewer")
     reviewed_at = approval.get("reviewed_at") or ""
     if date.fromisoformat(reviewed_at).isoformat() != reviewed_at:
         raise ValueError("expected an ISO calendar date for the review")
-    expected = render_review_tsv([row], interpro={}, approvals={row["candidate_id"]: approval})
-    if expected.encode("utf-8") != raw:
+    if not matches_native_review(raw, row, approvals={row["candidate_id"]: approval}):
         raise ValueError("approved review differs from the native selected resolution")
 
 
@@ -69,7 +68,7 @@ def check_fixture_destination(args, row):
     if args.resolved.resolve() != stage / "resolved.jsonl":
         raise ValueError("expected the fixture's copied original PDXK stage")
     review = stage / "review.tsv"
-    if review.read_bytes() != ground.render_review_tsv([row], interpro={}).encode():
+    if not ground.matches_native_review(review.read_bytes(), row):
         raise ValueError("the native review template must remain unadjudicated")
     if args.approved.resolve() == review.resolve() or not args.approved.resolve().is_relative_to(
         root
