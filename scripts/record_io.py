@@ -326,7 +326,7 @@ def is_curated(text: str) -> bool:
     return "\ncuration_history:" in text or text.startswith("curation_history:")
 
 
-_DEF_SOURCE = re.compile(r"^definition_source:[ \t]*(.*?)[ \t]*$", re.M)
+_DEF_SOURCE = re.compile(r"^definition_source:(?=[ \t]|$).*(?:\n[ \t]+.*)*", re.M)
 
 # How many records this process held a definition on. A re-seed that silently declines to
 # update 29,053 definitions looks exactly like one that had nothing to update: the seeder
@@ -360,19 +360,21 @@ def _report_held(dry_run: bool = False) -> None:
 
 
 def definition_source(text: str) -> str | None:
-    """Decode just the top-level, single-line source scalar on the reseed hot path."""
+    """Decode just the top-level source scalar (including wrapped lines) on the reseed hot path."""
     values = _DEF_SOURCE.findall(text)
     if len(values) > 1:
         raise DuplicateKeyError("duplicate top-level definition_source")
     if not values:
         return None
-    value = yaml.load(values[0], Loader=_Loader)
+    value = yaml.load(values[0], Loader=_Loader)["definition_source"]
     if value is not None and not isinstance(value, str):
         raise RecordError("definition_source must be a string")
     return value or None
 
 
-def _definition_was_enriched(existing: str, fresh: str) -> bool:
+def _definition_was_enriched(
+    existing: str, fresh: str, *, owned_sources: re.Pattern[str] | None = None,
+) -> bool:
     """True if something other than this seeder wrote the existing definition.
 
     The signal is `definition_source` disagreeing with what the seeder emits today (#455).
@@ -397,14 +399,8 @@ def _definition_was_enriched(existing: str, fresh: str) -> bool:
     conservative comparison is wrong in the safe direction -- it holds a definition that
     could have refreshed -- and the unsafe direction destroyed 27,784 of them.
 
-    WHAT IT DOES NOT HANDLE: a seeder that derives `definition_source` PER RECORD, so its
-    own output changes between releases with no version bump anywhere.
-    `seed_interpro_members.py` and `seed_panther.py` both do this -- a signature that
-    gains a curated InterPro abstract moves from "PRINTS signature name (composed; no
-    curated InterPro abstract)" to "InterPro:IPR000742 abstract (...)". This function
-    reads that as enrichment and holds the older, worse text. ~18,476 uncurated records
-    are exposed on the next InterPro release; 0 today. Tracked separately -- fixing it
-    needs the seeder to declare its own source vocabulary, which this function cannot see.
+    A seeder whose own source changes between releases can explicitly declare both
+    forms for this accession. All other source changes still count as enrichment.
     """
     if os.environ.get("PTM_RESEED_REFRESH_DEFINITIONS") == "1":
         return False
@@ -419,10 +415,14 @@ def _definition_was_enriched(existing: str, fresh: str) -> bool:
         # record already carries. Rule 1 restores the key; without this the definition it
         # labels would be replaced and the two would disagree.
         return True
+    if owned_sources and owned_sources.fullmatch(old) and owned_sources.fullmatch(new):
+        return False
     return old != new
 
 
-def merge_on_reseed(existing: str, fresh: str, *, dry_run: bool = False) -> str:
+def merge_on_reseed(
+    existing: str, fresh: str, *, dry_run: bool = False, owned_sources: re.Pattern[str] | None = None,
+) -> str:
     """Fold a freshly seeded record into an existing one without losing curation.
 
     #100: `--force` overwrote the file outright, so a re-seed would have destroyed
@@ -508,7 +508,9 @@ def merge_on_reseed(existing: str, fresh: str, *, dry_run: bool = False) -> str:
     # record that is SEEDED on both sides, so it is a no-op -- not a status being frozen.
     global _held_definitions, _reporter_registered
     curated = is_curated(existing)
-    enriched = not curated and _definition_was_enriched(existing, fresh)
+    enriched = not curated and _definition_was_enriched(
+        existing, fresh, owned_sources=owned_sources
+    )
     if not (curated or enriched):
         return out
     if enriched:
@@ -847,7 +849,7 @@ def _publish_ncbifam_seed(path: Path, text: str, encoding: str) -> None:
 
 def write_record(
     path, text: str | Callable[[], str], encoding: str = "utf-8", *, merge: bool = True,
-    validate: bool = False, dry_run: bool = False,
+    validate: bool = False, dry_run: bool = False, owned_sources: re.Pattern[str] | None = None,
 ) -> None:
     """Write a seeded record, folding it into whatever curation the file already has.
 
@@ -894,7 +896,8 @@ def write_record(
         if merge and path.is_file():
             existing = path.read_text(encoding=encoding)
             if definition_source(existing) is not None:
-                merge_on_reseed(existing, text() if callable(text) else text, dry_run=True)
+                merge_on_reseed(existing, text() if callable(text) else text,
+                                dry_run=True, owned_sources=owned_sources)
         return
     if callable(text):
         text = text()
@@ -902,7 +905,9 @@ def write_record(
         path.parent.mkdir(parents=True, exist_ok=True)
     with _record_writer_lock(path.parent):
         if merge and path.exists():
-            text = merge_on_reseed(path.read_text(encoding=encoding), text)
+            text = merge_on_reseed(
+                path.read_text(encoding=encoding), text, owned_sources=owned_sources
+            )
         if validate:
             write_validated_record(path, text, encoding=encoding)
         elif path.parent.name == "ncbifam":
