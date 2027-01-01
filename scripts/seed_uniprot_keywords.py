@@ -43,6 +43,14 @@ TRAITS = REPO_ROOT / "data" / "traits"
 LICENSE = "CC-BY 4.0 (UniProt)"
 _SLUG_RE = re.compile(r"[^A-Za-z0-9]+")
 
+# Apply local copyedits only to these source accessions and phrases.
+_DEFINITION_EDITS = {
+    "KW-0147": (
+        ("N- acetylated", "N-acetylated"),
+        ("cysteines residues", "cysteine residues"),
+    ),
+}
+
 # Biological-process keyword names that denote an environmental / stress response.
 _ENV_RE = re.compile(
     r"stress|heat shock|cold|osmotic|oxidative|starvation|hypox|"
@@ -108,7 +116,10 @@ def immediate_parent(kw, name2ac):
 def build_yaml(kw, axis, cat, parent_ac):
     lines = [f"identifier: UniProtKB-KW:{kw['ac']}",
              f"label: {yaml_escape(kw['name'])}"]
-    f = folded(kw["defn"] or kw["name"])
+    definition = kw["defn"]
+    for old, new in _DEFINITION_EDITS.get(kw["ac"], ()):
+        definition = definition.replace(old, new)
+    f = folded(definition or kw["name"])
     lines += [f"definition: {f[0]}", *f[1:]]
     lines += ["definition_source: UniProt Keywords (keywlist.txt)",
               f"trait_axis: {axis}", f"trait_category: {cat}",
