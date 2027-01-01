@@ -263,6 +263,15 @@ def test_cath_class_is_the_majority_class_not_the_first_in_sorted_order():
     assert build.cath_class([]) == build.NO_FOLD
 
 
+def test_protein_map_uses_the_same_class_for_mixed_signature_profiles():
+    protein = _load("build_protein_map")
+    traits = {"Pfam:PF1", "CATH:1.10.510.10", "CATH:3.30.200.20", "CATH:3.40.50.300"}
+    assert protein.cath_class(traits) == "Alpha-beta"
+    traits.remove("CATH:3.30.200.20")
+    assert protein.cath_class(traits) == "Mainly alpha"
+    assert protein.cath_class({"Pfam:PF1"}) == build.NO_FOLD
+
+
 def test_cath_labels_merge_the_example_families_with_the_profiles(tmp_path):
     profiles = tmp_path / "profiles.jsonl"
     profiles.write_text(json.dumps({"accession": "UniProtKB:P1",
