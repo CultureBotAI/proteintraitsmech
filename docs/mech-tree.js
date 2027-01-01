@@ -179,7 +179,9 @@
         back.addEventListener("click", () => history.back());
         context.append(back);
       }
-      context.append(routeLink(state.category ? "Return to category" : "Category overview", {...state, record: ""}));
+      const origin = groups.find(g => g.id === state.group)?.children.find(c => c.id === state.category);
+      context.append(routeLink(origin ? "Return to category · " + origin.label : "Category overview",
+        {...state, record: ""}));
       return context;
     }
 
@@ -201,10 +203,15 @@
         items.append(item);
       }
       const name = heading(record.label || record.id);
+      const group = groups.find(g => g.id === record.group);
+      const categories = Array.isArray(record.categories) ? record.categories : [];
+      const membership = categories.length ? element("p", "mt-membership",
+        (group ? "Categories in " + group.label : "Categories") + ": " +
+        categories.map(id => group?.children.find(c => c.id === id)?.label || id).join(", ")) : null;
       const recordURL = sourceLink("Open full record", record.url);
       const relationships = element("h3", "", "Outgoing relationships");
       const note = adapter.relationshipsNote || "No outgoing relationships are listed for this record.";
-      return [recordContext(state), name, element("p", "mt-id mt-primary-id", record.id), recordURL,
+      return [recordContext(state), name, element("p", "mt-id mt-primary-id", record.id), membership, recordURL,
         relationships, record.relations.length ? items : element("p", "mt-muted", note)];
     }
 
@@ -218,7 +225,7 @@
       for (const b of branches) {
         if (b.id === group?.id) b.branch.open = true;
         for (const [id, link] of b.links) {
-          if (b.id === group?.id && id === category?.id) link.setAttribute("aria-current", "true");
+          if (!params.get("record") && b.id === group?.id && id === category?.id) link.setAttribute("aria-current", "true");
           else link.removeAttribute("aria-current");
         }
       }

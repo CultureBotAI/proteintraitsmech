@@ -13,7 +13,8 @@ function configureFixture() {
       {predicate: "is_a", target: "B", label: "Blue"},
       {predicate: "related_to", target: "ext:unknown"}
     ]},
-    B: {id: "B", label: "Blue", relations: [
+    B: {id: "B", label: "Blue", group: "colour", categories: ["optics"], relations: [
+      {predicate: "is_a", target: "C", label: "Clear"},
       {predicate: "is_a", target: "A", label: "Amber", url: "https://example.org/amber", targetLocal: true},
       {predicate: "references", target: "ext:sourced", label: "External label",
         url: "https://example.org/source", targetLocal: false},
@@ -21,7 +22,8 @@ function configureFixture() {
       {predicate: "references", target: "ext:unsupported", label: "Archive entry",
         url: "ftp://example.org/archive", targetLocal: false}
     ]},
-    C: {id: "C", label: "Clear", relations: []}
+    C: {id: "C", label: "Clear", group: "colour",
+      categories: otherCategories.map(category => category.id), relations: []}
   };
   let fail = true;
   window.ProteinTraitTree = {
@@ -58,6 +60,27 @@ async function run() {
         return route.abort();
       return route.fulfill({path: path.join(__dirname, "../docs", asset)});
     }
+    const phone = await browser.newPage({viewport: {width: 320, height: 840}});
+    const longCategory = "STRUCT_HOMOLOGOUS_SUPERFAMILY";
+    const snapshot = {title: "Test Mech", records: [
+      {id: "A", label: "Amber", group: "Structure", categories: [longCategory, "Other"]}
+    ]};
+    const adapter = fs.readFileSync(path.join(__dirname, "../.claude/skills/mech-tree/assets/portable-adapter.js"), "utf8");
+    await phone.route("https://tree.test/**", route => {
+      if (new URL(route.request().url()).pathname === "/trait-tree-adapter.js")
+        return route.fulfill({contentType: "text/javascript",
+          body: adapter + `\nwindow.ProteinTraitTree = createPortableTree(${JSON.stringify(snapshot)});`});
+      return serveLocalPage(route);
+    });
+    await phone.goto("https://tree.test/trait-tree.html#record=A");
+    const membership = phone.locator(".mt-membership");
+    assert.equal(await membership.textContent(), "Categories in Structure: " + longCategory + ", Other");
+    const widths = await membership.evaluate(p => ({
+      text: p.scrollWidth, box: p.clientWidth, page: document.documentElement.scrollWidth
+    }));
+    assert.ok(widths.text <= widths.box && widths.page <= 320,
+      `320px membership: text ${widths.text}px, box ${widths.box}px, page ${widths.page}px`);
+    await phone.close();
     const insecure = await browser.newPage();
     await insecure.addInitScript(configureFixture);
     await insecure.route("http://tree.test/**", route => {
@@ -141,6 +164,18 @@ async function run() {
       await archive.getByText("ext:unsupported", {exact: true}).waitFor();
       assert.equal(await archive.getByRole("link").count(), 0);
       const deepLink = page.url();
+      assert.equal(await pane.locator(".mt-membership").count(), 1);
+      assert.equal(await pane.locator(".mt-membership").textContent(), "Categories in Colour: Optics");
+      await pane.getByRole("link", {name: "Clear C"}).click();
+      await pane.getByRole("heading", {name: "Clear", exact: true}).waitFor();
+      assert.equal(await pane.locator(".mt-membership").textContent(),
+        "Categories in Colour: " + Array.from({length: 9}, (_, i) => "Tone " + i).join(", "));
+      assert.equal(await nav.locator("[aria-current]").count(), 0);
+      const origin = pane.getByRole("link", {name: /Return to category.*Optics/});
+      assert.equal(await origin.getAttribute("href"), "#group=colour&category=optics&page=2");
+      await pane.getByRole("button", {name: "Back"}).click();
+      await pane.getByRole("heading", {name: "Blue", exact: true}).waitFor();
+      assert.equal(page.url(), deepLink);
       await pane.getByRole("link", {name: "Amber A"}).click();
       await pane.getByRole("link", {name: "Blue B"}).click();
       await pane.getByRole("button", {name: "Back"}).click();
@@ -190,7 +225,7 @@ async function run() {
       assert.equal(await pane.getByText(note).count(), 0);
       await page.close();
     }
-    console.log("Mech tree interactions passed at 1280px and 390px.");
+    console.log("Mech tree interactions passed at 1280px and 390px. The 320px membership fits.");
   } finally { await browser.close(); }
 }
 
