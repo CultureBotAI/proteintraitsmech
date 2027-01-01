@@ -1010,6 +1010,19 @@ def test_compressed_files_count_toward_the_detail_budget(tmp_path):
     assert failures == [f"detail_total_bytes: {len(stored)} > {len(stored) - 1}"]
 
 
+@pytest.mark.parametrize("script", ["embed_records", "embed_neighbors"])
+@pytest.mark.parametrize("module", [True, False], ids=["module", "file"])
+def test_embedding_cli_starts_in_a_fresh_interpreter(script, module):
+    # Importing the builder in this process already added scripts/ to sys.path.
+    entry = ["-m", f"scripts.{script}"] if module else [f"scripts/{script}.py"]
+    result = subprocess.run(
+        [sys.executable, "-E", "-B", *entry, "--help"],
+        cwd=REPO, text=True, capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--limit" in result.stdout
+
+
 @pytest.mark.parametrize("compressed", [False, True], ids=["archived-plain", "current-gzip"])
 def test_embedding_and_attribution_read_the_routed_detail(tmp_path, monkeypatch, compressed):
     embed = _load("embed_records", REPO / "scripts" / "embed_records.py")

@@ -33,7 +33,10 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from docs_detail import NEIGHBOR_BUCKETS as BUCKETS
+if __package__:
+    from .docs_detail import NEIGHBOR_BUCKETS as BUCKETS
+else:
+    from docs_detail import NEIGHBOR_BUCKETS as BUCKETS
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EMB = REPO_ROOT / "data" / "embeddings"

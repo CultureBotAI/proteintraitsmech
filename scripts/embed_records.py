@@ -35,7 +35,10 @@ import json
 import sys
 from pathlib import Path
 
-from docs_detail import detail_files, read_detail
+if __package__:
+    from .docs_detail import detail_files, read_detail
+else:
+    from docs_detail import detail_files, read_detail
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHARDS = REPO_ROOT / "docs" / "data"
