@@ -1088,6 +1088,8 @@ draft-aro-causal-graphs *args:
 # evidence set promotes every family member). Snippets live in FAMILY_SNIPPETS in the
 # script, keyed by family ARO id. --apply to write; --family <ARO:id> required.
 # e.g. just promote-family-drafts --family ARO:3000059 --apply   (KPC beta-lactamase)
+# --repromote includes prior promotions. --repromote-edited also allows replacing
+# edits and other families' graphs. --force-repromote lifts only the count limit.
 promote-family-drafts *args:
     python3 scripts/promote_family_drafts.py {{args}}
 

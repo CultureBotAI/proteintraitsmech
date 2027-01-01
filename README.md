@@ -169,6 +169,13 @@ boundaries, fit, controls and assay conditions.
 3. **Add causal graphs** — attach `causal_graphs` when the trait has source-backed mechanism structure (e.g. "this active-site residue coordinates the substrate carbonyl"). Every `CausalEdge` must carry edge-level `evidence`; prefer grounded CURIEs for nodes and predicates (RO for predicates; PR / GO / CHEBI / MOD / HP / MONDO for nodes).
 4. **Validate** — `just validate-all` runs the in-process closed-mode validator (`scripts/validate_strict.py`) over every record, rejecting unknown top-level and nested fields as well as the usual required/pattern/enum checks, and writes per-file failures to `reports/instance_validation_failures.tsv`. Scope to a subset with a path or glob (`just validate-all data/traits/sequence/motif`).
 
+### Re-promoting a family
+
+`just promote-family-drafts --family <id> --repromote` previews updates to previously
+promoted graphs. Review the refusals before adding `--apply`. Use `--only` to narrow
+the selection. `--repromote-edited` also allows replacing edited graphs and graphs
+owned by another family. `--force-repromote` lifts only the rewrite count limit.
+
 ### What `--force` does and does not overwrite
 
 `--force` re-seeds records that already exist. It is **not** a plain overwrite: every

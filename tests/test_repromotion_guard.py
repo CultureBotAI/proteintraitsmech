@@ -260,6 +260,33 @@ def test_repromotion_refreshes_its_event_before_later_edits(tmp_path, run_family
     assert path.read_bytes() == first
 
 
+@pytest.mark.parametrize(("owned", "options", "rewrites", "blocked"), [
+    (25, [], 25, False),
+    (26, [], 26, True),
+    (25, ["--repromote-edited"], 27, True),
+    (26, ["--limit", "25"], 24, False),
+])
+def test_rewrite_threshold_counts_only_planned_writes(
+        tmp_path, run_family, owned, options, rewrites, blocked):
+    # Put a draft first so a refused run must also leave earlier drafts intact.
+    paths = [_record(tmp_path, 0, draft=True)]
+    paths.extend(_record(tmp_path, i + 1) for i in range(owned))
+    paths += [_record(tmp_path, 90, edited=True), _record(tmp_path, 91, owner=OTHER)]
+    before = {p: p.read_bytes() for p in paths}
+    preview = run_family(*options)
+    assert f"{rewrites} already-curated re-promoted" in preview
+    assert all(p.read_bytes() == old for p, old in before.items())
+
+    if blocked:
+        refusal = run_family("--apply", *options, status=1)
+        assert f"would rewrite {rewrites} already-curated records against 1 draft" in refusal
+        assert all(p.read_bytes() == old for p, old in before.items())
+        options = [*options, "--force-repromote"]
+    result = run_family("--apply", *options)
+    assert f"{rewrites} already-curated re-promoted" in result
+    assert {p for p, old in before.items() if p.read_bytes() != old} == set(paths[:rewrites + 1])
+
+
 def test_repromote_edited_alone_is_refused_not_silently_ignored():
     """The flag is only read inside the re-promote guard, so without `--repromote` it did
     nothing and the run exited 0 having written nothing — while the REFUSED line that sends

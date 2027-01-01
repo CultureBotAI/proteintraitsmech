@@ -8512,9 +8512,8 @@ def main() -> int:
     ap.add_argument("--drafts-only", action="store_true",
                     help="accepted for compatibility and now the DEFAULT; see --repromote")
     ap.add_argument("--force-repromote", action="store_true",
-                    help="bypass the #280 blast-radius refusal; rewrites every already-"
-                         "curated record under the family term, including ones curated "
-                         "by other configs")
+                    help="bypass only the rewrite count limit (#280), keeping the "
+                         "ownership and edit checks unless --repromote-edited is given")
     ap.add_argument("--repromote", action="store_true",
                     help="also rewrite this promoter's own existing `resistance` graphs "
                          "(needed after a config change). Off by default: rewriting a "
@@ -8584,42 +8583,10 @@ def main() -> int:
                   f"{args.family}: {', '.join(sorted(stray))}")
             return 1
 
-    # A pre-pass, because the guard is useless after the first write.
-    if args.repromote and args.apply and not args.force_repromote:
-        n_draft = n_repromote = 0
-        for pth in sorted(ARO_DIR.glob("*.yaml")):
-            text = pth.read_text(encoding="utf-8")
-            im = re.search(r'^identifier:\s*"?(ARO:[^"\s]+)"?\s*$', text, re.M)
-            if not im or args.family not in E.ancestry(terms, im.group(1)):
-                continue
-            if only and im.group(1) not in only:
-                continue                # --only shrinks the blast radius the guard measures
-            lm = re.search(r'^label:\s*"?(.+?)"?\s*$', text, re.M)
-            if config_for(args.family, im.group(1), lm.group(1) if lm else "", text) is None:
-                continue
-            if "graph_id: resistance-draft" in text:
-                n_draft += 1
-            elif ("graph_id: resistance\n" in text
-                  and "curator: edison-causal-graphs" in text):
-                n_repromote += 1
-        # Refuse when the rewrite dwarfs the actual work. 5,036-vs-8 was three orders of
-        # magnitude; a legitimate config change touching its own family is the same order.
-        if n_repromote > max(25, 5 * n_draft):
-            print(f"REFUSING --repromote: it would rewrite {n_repromote:,} already-curated "
-                  f"records against {n_draft:,} draft(s) under {args.family}.")
-            print("  Family terms are deep ancestors, so this set includes records curated "
-                  "by OTHER, more specific configs (#280).")
-            print("  If that is genuinely intended, re-run with --force-repromote.")
-            print("  NOTE: that count is what this run REACHES, not what it would write. "
-                  "The #204 guard refuses records whose graph this config did not write, "
-                  "so the actual write set is smaller -- 253 of these 1,599 on "
-                  "ARO:3000076 when measured. Today every one of those refusals comes "
-                  "from the LEGACY test (the record predates `emitted_for` and its graph "
-                  "is not what this config emits); the ownership test fires only once a "
-                  "record has been re-promoted under this code. --force-repromote lifts "
-                  "THIS check only, not the #204 guard.")
-            return 1
-
+    # Defer writes only when the size guard can veto the run. Its counts must
+    # reflect the same ownership, edit and limit decisions as the preview.
+    check_size = args.repromote and args.apply and not args.force_repromote
+    pending = []
     promoted = repromoted = skip_done = skip_nodraft = skip_excluded = 0
     skip_edited = 0
     skip_unreadable = 0
@@ -8828,7 +8795,9 @@ def main() -> int:
         new = RIO.replace_block(new, "curation_history",
                                 "\n".join(_dump({"curation_history": history})))
         new = re.sub(r"^mapping_status: SEEDED$", "mapping_status: REVIEWED", new, flags=re.M)
-        if args.apply:
+        if check_size:
+            pending.append((pth, new))
+        elif args.apply:
             pth.write_text(new, encoding="utf-8")
         promoted += 1
         repromoted += 0 if is_draft else 1
@@ -8841,6 +8810,15 @@ def main() -> int:
     # reporting both as "drafts promoted" is how a re-run of an already-curated family
     # reads as if 232 drafts existed. Say which is which.
     fresh = promoted - repromoted
+    if check_size and repromoted > max(25, 5 * fresh):
+        print(f"REFUSING --repromote: it would rewrite {repromoted:,} already-curated "
+              f"records against {fresh:,} draft(s) under {args.family}.")
+        print("  Nothing written. Use --only to narrow the selection or --force-repromote "
+              "to lift only the size limit.")
+        return 1
+    for pth, new in pending:
+        pth.write_text(new, encoding="utf-8")
+
     print(f"family {args.family} ({fam_name}): {promoted:,} records written "
           f"({fresh:,} draft{'' if fresh == 1 else 's'} promoted to REVIEWED, "
           f"{repromoted:,} already-curated re-promoted)")
