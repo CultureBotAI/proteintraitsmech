@@ -4152,36 +4152,38 @@ def test_the_committed_archetype_baseline_blesses_no_caro_and_no_iron_clause():
     assert all(len(k.split("|")) == 5 and k.split("|")[4] for k in known)
 
 
-def test_only_refuses_an_id_outside_the_family():
-    """--only is a blast-radius control, so a typo in it must not read as "nothing to do".
+def test_only_refuses_an_id_outside_the_family(tmp_path, monkeypatch, capsys):
+    """Exercise both refusals and an owned record without depending on live curation."""
+    family, outside, excluded, owned = (f"ARO:999900{i}" for i in range(4))
+    obo = tmp_path / "terms.obo"
+    obo.write_text(
+        f"[Term]\nid: {family}\n\n[Term]\nid: {outside}\n\n"
+        f"[Term]\nid: {excluded}\nis_a: {family}\n\n[Term]\nid: {owned}\nis_a: {family}\n"
+    )
+    monkeypatch.setattr(promote.E, "OBO", obo)
+    monkeypatch.setattr(promote.D, "OBO", obo)
+    monkeypatch.setattr(promote, "ARO_DIR", tmp_path)
+    config = {
+        "reference": family, "det_res": "Fixture description.",
+        "precondition": lambda ident, label, text: "excluded" if ident == excluded else None,
+    }
+    monkeypatch.setitem(promote.FAMILY_SNIPPETS, family, config)
+    graph = {"graph_id": "resistance", "title": "Fixture"}
+    for ident in (outside, excluded, owned):
+        record = {"identifier": ident, "label": "Fixture", "mapping_status": "REVIEWED",
+                  "causal_graphs": [graph], "curation_history": [promote.curation_entry(config, graph, family)]}
+        (tmp_path / f"{ident[4:]}.yaml").write_text(yaml.safe_dump(record, sort_keys=False))
 
-    Both refusals are asserted because they are different mistakes with the same symptom:
-    an id that is not under the family at all, and one that is but which no config accepts.
-    Neither writes anything, and before this both would have printed "0 records written"
-    and exited 0.
-    """
-    import subprocess
-    root = pathlib.Path(promote.__file__).resolve().parent.parent
-    if not (root / "data" / "raw" / "aro" / "aro.obo").exists():
-        pytest.skip("data/raw/aro/aro.obo absent (gitignored); run `just fetch-aro`")
+    def run(only, expected):
+        monkeypatch.setattr(sys, "argv", ["promote", "--family", family, "--repromote", "--only", only])
+        result = promote.main()
+        output = capsys.readouterr().out
+        assert result == expected, output
+        return output
 
-    def _run(only):
-        return subprocess.run(
-            [sys.executable, str(root / "scripts" / "promote_family_drafts.py"),
-             "--family", "ARO:3000451", "--repromote", "--only", only],
-            capture_output=True, text=True, cwd=root)
-
-    outside = _run("ARO:3000187")            # a mechanism term, not under this family
-    assert outside.returncode == 1, outside.stdout[-600:]
-    assert "not under ARO:3000451" in outside.stdout
-
-    unreached = _run("ARO:3003066")          # under the family; no config accepts it
-    assert unreached.returncode == 1, unreached.stdout[-600:]
-    assert "were not written" in unreached.stdout
-
-    ok = _run("ARO:3003583")                 # basS: under the family and accepted
-    assert ok.returncode == 0, ok.stdout[-600:]
-    assert "1 records written" in ok.stdout
+    assert f"not under {family}" in run(outside, 1)
+    assert "were not written" in run(excluded, 1)
+    assert "1 records written" in run(owned, 0)
 
 
 def test_the_archetype_gate_and_the_config_baseline_really_exit_1(tmp_path):
