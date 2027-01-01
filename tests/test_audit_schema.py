@@ -1,11 +1,8 @@
 """Schema-quality probes (#496).
 
-`just audit-schema` was in the justfile and in CLAUDE.md for the life of this repo, and
-`scripts/audit_schema.py` never existed. It died with `can't open file` every time, and
-being in no workflow, nothing was ever red. The recipe was indistinguishable from a
-passing one.
+The recipe originally pointed to a missing script. CI now runs it directly.
 
-So the tests that matter here are the ones proving each probe FAILS on a broken schema.
+The tests exercise both passing and broken schemas.
 A probe that only ever reports OK on the real schema would reproduce the original defect
 exactly — a check nobody has seen fire.
 """
@@ -49,6 +46,8 @@ def _run(schema: dict, tmp_path) -> subprocess.CompletedProcess:
             "--traits",
             str(traits),
             "--allow-empty-corpus",
+            "--show",
+            "1000",
         ],
         capture_output=True,
         text=True,
@@ -84,12 +83,10 @@ def test_additional_document_roots_are_not_reported_as_dead(tmp_path):
     calling a design a defect, which is how a gate loses its credibility.
     """
     out = _run(REAL, tmp_path)
-    # returncode FIRST. Asserting only the absence of two substrings passes on empty
-    # stdout, i.e. if the script crashes -- a test for "does not report X" that a crash
-    # satisfies.
     assert out.returncode == 0, out.stdout[-800:] + out.stderr[-400:]
-    assert "ProteinProfile" not in out.stdout and "ProfileTrait" not in out.stdout
-    assert "ProteinReference" not in out.stdout
+    # A root can have a string-range advisory without being unreachable.
+    assert "every class reachable from a root: yes" in out.stdout
+    assert {"ProteinProfile", "ProfileTrait", "ProteinReference"} <= A.reachable_classes(REAL)
 
 
 def test_a_rule_that_CANNOT_FIRE_fails(tmp_path):
@@ -336,3 +333,37 @@ def test_enum_usage_tolerates_a_bad_byte_in_unrelated_prose(tmp_path):
     usage, read = A.enum_usage(REAL, traits)
     assert read == 1
     assert usage["TraitAxisEnum"] == {"SEQUENCE": 1}
+
+
+def test_range_checks_distinguish_unknown_names_from_review_hints(tmp_path):
+    schema = A.load_schema(A.SCHEMA)
+    attrs = schema["classes"]["ProteinTraitRecord"]["attributes"]
+    # Exercise a LinkML type, the shared import, a local type and a local enum.
+    schema["types"] = {"LocalCode": {"typeof": "string"}}
+    attrs["sample"] = {"range": "LocalCode"}
+    attrs["date_seen"] = {"range": "date"}
+    attrs["example_discussion"] = {"range": "Discussion"}
+    attrs["sample_status"] = {"range": "MappingStatusEnum"}
+    valid = _run(schema, tmp_path)
+    assert valid.returncode == 0, valid.stdout + valid.stderr
+    assert "ProteinTraitRecord.sample_status" not in valid.stdout
+
+    attrs["sample_status"]["range"] = "MissingStatus"
+    missing = _run(schema, tmp_path)
+    assert missing.returncode == 1, missing.stdout
+    assert "ProteinTraitRecord.sample_status" in missing.stdout
+    assert "MissingStatus" in missing.stdout
+
+    attrs["sample_status"]["range"] = "string"
+    suspect = _run(schema, tmp_path)
+    assert suspect.returncode == 0, suspect.stdout
+    assert "ProteinTraitRecord.sample_status" in suspect.stdout
+    assert "review" in suspect.stdout.lower()
+
+
+def test_parity_guide_describes_the_installed_schema_audit():
+    guide = (REPO / "docs/fleet-parity.md").read_text()
+    assert "its script does not exist" not in " ".join(guide.split())
+    assert "dangling ranges" in guide and "TraitMech" in guide
+    recipe = (REPO / "justfile").read_text().split("\naudit-schema", 1)[1].split("\n\n", 1)[0]
+    assert "scripts/audit_schema.py" in recipe

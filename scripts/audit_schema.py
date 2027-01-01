@@ -1,14 +1,8 @@
 #!/usr/bin/env python3
 r"""Programmatic schema-quality probes (#496).
 
-`just audit-schema` has existed in the justfile, and been listed in CLAUDE.md as a working
-command, for the life of this repo. `scripts/audit_schema.py` never existed -- not deleted,
-never written. The recipe died with `can't open file` every time anyone ran it, and because
-it is in no CI workflow, nothing was ever red about it.
-
-That is the failure this file is about as much as anything it checks: **a recipe that has
-never run is indistinguishable from one that passes**, and CLAUDE.md is what an agent reads
-to learn what this repo can do.
+Run with `just audit-schema`. This local audit checks class reachability,
+axis rules and attribute ranges. It also reports enum usage in YAML records.
 
 WHAT IT PROBES, AND WHY THESE
 ------------------------------
@@ -31,8 +25,10 @@ whether the SCHEMA ITSELF is coherent:
      mis-axises every record it touches. The prefix->axis map the README states is what
      makes this a check on the invariant rather than on the mere existence of a rule.
 
-Read-only, needs no `data/raw`, and reads records only to count enum usage -- so it runs in
-CI. Exit 1 on a defect in (1), (3) or (4); (2) is reported.
+  5. RANGES -- undefined attribute ranges fail. String fields with names
+     suggesting a controlled value or identifier are review hints (#513).
+
+Read-only. The enum scan includes traits and profiles and needs no upstream releases.
 """
 
 from __future__ import annotations
@@ -44,6 +40,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from linkml_runtime import SCHEMA_DIRECTORY
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = ROOT / "src" / "proteintraitsmech" / "schema" / "proteintraitsmech.yaml"
@@ -87,6 +84,50 @@ PREFIX_AXIS = {
 
 def load_schema(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+# These names often describe controlled values or identifiers. A string may
+# still be intentional, so they prompt review without failing the audit.
+TYPED_NAME = re.compile(
+    r"(?:^|_)(?:axis|category|kind|mode|phase|status|type|unit|units|term|ontology|curie|id)$",
+    re.IGNORECASE,
+)
+
+
+def range_issues(schema: dict, directory: Path) -> tuple[list[str], list[str]]:
+    """Resolve local declarations and imports before flagging undefined ranges."""
+    known = set()
+    pending = [(schema, directory)]
+    seen = set()
+    while pending:
+        document, folder = pending.pop()
+        for section in ("classes", "enums", "types"):
+            known.update(document.get(section) or {})
+        for name in document.get("imports") or []:
+            if name == "linkml:types":
+                path = SCHEMA_DIRECTORY / "types.yaml"
+            else:
+                path = folder / f"{name}.yaml"
+                # An alternate schema can still use this checkout's shared module.
+                if not path.is_file():
+                    path = SCHEMA.parent / f"{name}.yaml"
+            if path.is_file() and path not in seen:
+                seen.add(path)
+                pending.append((load_schema(path), path.parent))
+
+    dangling, suspect = [], []
+    for owner, cls in (schema.get("classes") or {}).items():
+        if not isinstance(cls, dict):
+            continue
+        for name, attr in (cls.get("attributes") or {}).items():
+            if not isinstance(attr, dict):
+                continue
+            target = attr.get("range")
+            if isinstance(target, str) and target not in known:
+                dangling.append(f"{owner}.{name} -> {target}")
+            elif target == "string" and TYPED_NAME.search(name):
+                suspect.append(f"{owner}.{name}")
+    return dangling, suspect
 
 
 def reachable_classes(schema: dict) -> set[str]:
@@ -273,6 +314,17 @@ def main() -> int:
             f"\nFAIL: AXIS_FREE_CATEGORIES names {len(ghost_free)} value(s) the enum no "
             f"longer declares: {', '.join(ghost_free)}"
         )
+
+    dangling, suspect = range_issues(schema, schema_path.parent)
+    if dangling:
+        failures += 1
+        print(f"\nFAIL: {len(dangling)} undefined attribute range(s)")
+        for line in dangling[: args.show]:
+            print(f"  {line}")
+    if suspect:
+        print(f"\nFor review: {len(suspect)} string attribute(s) may need a typed range")
+        for line in suspect[: args.show]:
+            print(f"  {line}")
 
     reachable = reachable_classes(schema)
     orphans = sorted(set(classes) - reachable)
