@@ -113,6 +113,11 @@ _DEFINITION_EDITS = {
     # Historical spelling in PMID:2914949.
     "61345": ("Erwinia chrysanthem)", "Erwinia chrysanthemi)"),
     "15346": ("panthothenate", "pantothenate"),
+    # The cyclic sequence in CHEBI:90132 lists three of each residue.
+    "90132": (
+        "composed from two units of three glycyl and three",
+        "composed of three glycyl and three",
+    ),
 }
 
 

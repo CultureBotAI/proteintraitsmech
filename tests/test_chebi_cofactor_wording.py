@@ -28,6 +28,11 @@ from record_io import merge_on_reseed
     ("15346",
      "A thiol comprising a panthothenate unit",
      "A thiol comprising a pantothenate unit"),
+    ("90132",
+     "A homodetic cyclic peptide composed from two units of three glycyl and three "
+     "N5-acetyl-N5-hydroxy-L-ornithyl residues.",
+     "A homodetic cyclic peptide composed of three glycyl and three "
+     "N5-acetyl-N5-hydroxy-L-ornithyl residues."),
 ])
 def test_cofactor_wording(chid, imported, corrected):
     path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")
