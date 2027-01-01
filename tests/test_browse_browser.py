@@ -1,0 +1,93 @@
+"""Offline Chromium checks of the website shells with a two-record index."""
+
+import os
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+playwright = pytest.importorskip("playwright.sync_api")
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+SITE = "https://ptm.test/"
+CATEGORY = "STRUCT_HOMOLOGOUS_SUPERFAMILY"
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright.sync_playwright() as engine:
+        executable = os.environ.get("CHROMIUM_EXECUTABLE")
+        if not Path(executable or engine.chromium.executable_path).is_file():
+            pytest.skip("Chromium is not installed")
+        with engine.chromium.launch(executable_path=executable) as chromium:
+            yield chromium
+
+
+@pytest.fixture
+def page(browser):
+    records = [{"id": "test:" + name, "label": name, "cat": CATEGORY, "axis": "STRUCTURE"}
+               for name in ("Alpha", "Beta")]
+    assets = {
+        "data/facets.json": {"total": 2, "counts": {"cat": {CATEGORY: 2}},
+                             "lookup": {"algorithm": "sha256-first16-mod", "buckets": 1,
+                                        "directory": "lookup"}},
+        "data/records.json": records,
+        "data/lookup/0000.json": {r["id"]: "records.json" for r in records},
+    }
+
+    def serve(route):
+        path = route.request.url.removeprefix(SITE)
+        if path in assets:
+            route.fulfill(json=assets[path])
+        elif (DOCS / path).resolve().is_relative_to(DOCS) and (DOCS / path).is_file():
+            route.fulfill(path=DOCS / path)
+        else:
+            route.fulfill(status=404)
+
+    with browser.new_page() as tab:
+        tab.route("**/*", serve)
+        tab.clock.install(time="2026-01-01T00:00:00Z")
+        tab.clock.pause_at("2026-01-01T00:00:01Z")
+        tab.set_default_timeout(3000)
+        yield tab
+
+
+@pytest.mark.parametrize("action", ["sort", "facet", "wait"])
+def test_control_commits_pending_search(page, action):
+    page.goto(SITE + "browse.html#q=test")
+    cards = page.locator(".card h3")
+    playwright.expect(cards).to_have_count(2)
+    page.fill("#q", "Beta")
+    if action == "sort":
+        page.select_option("#sort", "label")
+    elif action == "facet":
+        page.click('[data-key="cat"] .facet-toggle')
+        page.check('[data-facet="cat"]')
+    else:
+        page.clock.fast_forward(119)
+        assert cards.all_text_contents() == ["Alpha", "Beta"]
+        page.clock.fast_forward(1)
+    assert parse_qs(urlsplit(page.url).fragment)["q"] == ["Beta"]
+    assert cards.all_text_contents() == ["Beta"]
+    page.clock.fast_forward(121)
+    assert cards.all_text_contents() == ["Beta"]
+
+
+def test_retry_keeps_the_record_instead_of_the_pending_search(page):
+    page.route("**/lookup/0000.json", lambda route: route.fulfill(status=503), times=1)
+    url = SITE + "browse.html#record=test%3AAlpha"
+    page.goto(url)
+    page.wait_for_selector("#retry-shard-load")
+    page.fill("#q", "Beta")
+    page.click("#retry-shard-load")
+    page.clock.fast_forward(121)
+    assert page.url == url
+    assert page.input_value("#q") == ""
+    assert page.text_content("#record-title") == "Alpha"
+
+
+def test_bad_record_escape_does_not_break_navigation(page):
+    page.goto(SITE + "browse.html#record=%ZZ")
+    assert "invalid" in page.inner_text('[role="alert"]').lower()
+    page.click(".breadcrumb a")
+    page.goto(SITE + "browse.html#record=test%3ABeta")
+    assert page.text_content("#record-title") == "Beta"

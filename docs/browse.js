@@ -98,6 +98,7 @@ const contentStates = ["present", "missing", "unassessed", "inapplicable"];
 let contentSelection = {};
 let matchContent = null;
 let QUERY = "";
+let searchTimer;
 let SORT = "id";
 let PAGE = 0;
 let FILTERED_CACHE = null;
@@ -312,7 +313,16 @@ async function route() {
       history.replaceState({...history.state, resultsHash: LAST_RESULTS_HASH}, "");
     }
     restoreBrowseControls(LAST_RESULTS_HASH);
-    const id = decodeURIComponent(h.slice("#record=".length));
+    let id;
+    try {
+      id = decodeURIComponent(h.slice("#record=".length));
+    } catch {
+      document.title = "Invalid record link — ProteinTraitsMech";
+      document.getElementById("results").innerHTML =
+        `<div class="breadcrumb">${resultsBreadcrumb()}</div>` +
+        '<div class="empty" role="alert">Invalid record link. Check the address or return to browsing.</div>';
+      return;
+    }
     let rec = ID_INDEX.get(id);
     if (!rec) {
       // A small accession bucket identifies just the necessary record shard.
@@ -359,12 +369,20 @@ function browseURL(hash) {
 // Keep the current history entry aligned with visible filters before any record link
 // adds a new entry. Both the local Back link and the browser Back restore it exactly.
 function syncResultsHash() {
+  // A control change commits the draft now, so the URL and the rows use the same query.
+  const query = document.getElementById("q").value.trim();
+  if (searchTimer !== undefined) {
+    cancelPendingSearch();
+    QUERY = query.toLowerCase();
+    FILTERED_CACHE = null;
+    PAGE = 0;
+    refreshFacetCounts();
+  }
   const params = new URLSearchParams();
   for (const [key, values] of Object.entries(SELECTED)) {
     for (const value of values) params.append(key, value);
   }
   for (const [key, value] of Object.entries(contentSelection)) params.set("content-" + key, value);
-  const query = document.getElementById("q").value.trim();
   if (query) params.set("q", query);
   if (SORT && SORT !== "id") params.set("sort", SORT);
   if (PAGE) params.set("page", String(PAGE));
@@ -565,18 +583,18 @@ function describeFacetCounts(words) {
 /* Inputs                                                             */
 /* ------------------------------------------------------------------ */
 
+function cancelPendingSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = undefined;
+}
+
 function wireInputs() {
   const q = document.getElementById("q");
-  let timer;
-  window.addEventListener("hashchange", () => clearTimeout(timer));
+  window.addEventListener("hashchange", cancelPendingSearch);
   q.addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      QUERY = q.value.trim().toLowerCase();
-      if (!QUERY && window.location.hash === "#diagrams") return;
-      FILTERED_CACHE = null;
-      PAGE = 0;
-      refreshFacetCounts();
+    cancelPendingSearch();
+    searchTimer = setTimeout(() => {
+      if (!q.value.trim() && window.location.hash === "#diagrams") return cancelPendingSearch();
       syncResultsHash();
       renderList();
     }, 120);
@@ -791,7 +809,10 @@ function renderShardLoadFailure(error) {
   if (isRecord) focusFromDiagramCatalogue("retry-shard-load");
 }
 
-window._retryShardLoad = function () { route(); };
+window._retryShardLoad = function () {
+  cancelPendingSearch(); // Retry the current URL, discarding any uncommitted input.
+  route();
+};
 
 /* ------------------------------------------------------------------ */
 /* Detail view                                                        */
