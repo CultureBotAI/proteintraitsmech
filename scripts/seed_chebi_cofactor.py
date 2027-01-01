@@ -108,6 +108,7 @@ def rid(chid): return f"proteintraitsmech:COFACTOR_REQ_CHEBI_{chid}"
 # Apply only to the named ChEBI entry and the affected source phrase.
 _DEFINITION_EDITS = {
     "17489": ("having having adenine", "having adenine"),
+    "17996": ("form an an anion", "form an anion"),
 }
 
 

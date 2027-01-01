@@ -16,6 +16,9 @@ from record_io import merge_on_reseed
     ("17489",
      "A 3',5'-cyclic purine nucleotide having having adenine as the nucleobase.",
      "A 3',5'-cyclic purine nucleotide having adenine as the nucleobase."),
+    ("17996",
+     "A halide anion formed when chlorine picks up an electron to form an an anion.",
+     "A halide anion formed when chlorine picks up an electron to form an anion."),
 ])
 def test_cofactor_wording(chid, imported, corrected):
     path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")
