@@ -117,7 +117,9 @@ async function run() {
       await page.getByRole("button", {name: "Retry"}).click();
       const status = page.getByRole("status");
       await pane.getByRole("heading", {name: "Optics · Page 1 of 2"}).waitFor();
+      const firstPage = await page.evaluate(() => history.length);
       await pane.getByRole("link", {name: "Next"}).click();
+      assert.equal(await page.evaluate(() => history.length), firstPage + 1);
       await pane.getByRole("heading", {name: "Optics · Page 2 of 2"}).waitFor();
       assert.equal(await status.textContent(), "Optics · Page 2 of 2");
       await pane.getByRole("link", {name: "Previous"}).click();
@@ -157,6 +159,19 @@ async function run() {
       await nav.getByRole("button", {name: "Open", exact: true}).click();
       await pane.getByText("This identifier has no local record.").waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      // A literal colon and its escaped spelling represent the same lookup.
+      await page.goto("https://tree.test/trait-tree.html?lookup#group=colour&category=tone-0");
+      await pane.getByRole("heading", {name: "Tone 0"}).waitFor();
+      await page.evaluate(() => { location.hash = "record=ext:unknown"; });
+      await pane.getByText("This identifier has no local record.").waitFor();
+      const entries = await page.evaluate(() => history.length);
+      const field = nav.getByLabel("Open a record by ID");
+      await field.fill("ext:unknown");
+      await field.press("Enter");
+      assert.equal(await page.evaluate(() => history.length), entries);
+      await page.goBack();
+      await pane.getByRole("heading", {name: "Tone 0"}).waitFor();
+      assert.equal(new URL(page.url()).hash, "#group=colour&category=tone-0");
       await page.goto("https://tree.test/trait-tree.html?fresh=1#record=unknown");
       await pane.getByRole("link", {name: "Category overview"}).waitFor();
       assert.equal(await pane.getByRole("button", {name: "Back"}).count(), 0);

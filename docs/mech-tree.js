@@ -53,8 +53,14 @@
     layout.append(nav, pane);
     container.classList.add("mech-tree");
     container.replaceChildren(layout, announcement);
+    function routeKey(hash) {
+      const params = new URLSearchParams(hash.slice(1));
+      params.sort();
+      return params.toString();
+    }
+
     function navigate(hash) {
-      if (hash !== (location.hash || "#")) {
+      if (routeKey(hash) !== routeKey(location.hash)) {
         history.pushState({mechTreeFrom: location.hash || "#"}, "", hash);
       }
       route(true);
