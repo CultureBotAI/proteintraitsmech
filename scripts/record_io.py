@@ -360,18 +360,16 @@ def _report_held(dry_run: bool = False) -> None:
 
 
 def definition_source(text: str) -> str | None:
-    """The `definition_source` scalar, unquoted -- or None if the record has none.
-
-    Read from the RAW TEXT rather than a parse, deliberately: this is called on every
-    record of a 49-seeder re-seed and a `yaml.safe_load` per record is minutes. The value
-    is a single-line scalar in every record in the corpus, so the line-anchored read is
-    exact -- but that is a property of the data, not of YAML, which is why the folded-block
-    case is asserted in the tests rather than assumed.
-    """
-    m = _DEF_SOURCE.search(text)
-    if not m:
+    """Decode just the top-level, single-line source scalar on the reseed hot path."""
+    values = _DEF_SOURCE.findall(text)
+    if len(values) > 1:
+        raise DuplicateKeyError("duplicate top-level definition_source")
+    if not values:
         return None
-    return m.group(1).strip().strip('"').strip("'") or None
+    value = yaml.load(values[0], Loader=_Loader)
+    if value is not None and not isinstance(value, str):
+        raise RecordError("definition_source must be a string")
+    return value or None
 
 
 def _definition_was_enriched(existing: str, fresh: str) -> bool:

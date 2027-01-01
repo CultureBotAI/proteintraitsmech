@@ -1444,6 +1444,17 @@ def test_a_curated_record_is_still_handled_by_rule_2():
     assert out["causal_graphs"] and out["curation_history"]
 
 
+def test_definition_source_refuses_duplicate_keys():
+    with pytest.raises(DuplicateKeyError, match="definition_source"):
+        definition_source("definition_source: first\ndefinition_source: second\n")
+
+
+@pytest.mark.parametrize("value", ["Pfam # note", "'A # B' # note", r'"a\"b\nc"'])
+def test_definition_source_reads_the_yaml_value(value):
+    text = f"definition_source: {value}\n"
+    assert definition_source(text) == yaml.safe_load(text)["definition_source"]
+
+
 def test_definition_source_is_read_from_a_folded_or_quoted_scalar():
     """The reader is a line-anchored regex over raw text, for speed. That is exact for
     every record in the corpus, and this pins the shapes it must handle."""
