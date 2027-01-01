@@ -38,3 +38,28 @@ def test_keyword_paths_contribute_all_seeded_immediate_parents(tmp_path, monkeyp
     assert yaml.safe_load(child.read_text()).get("parent_traits") == [
         "UniProtKB-KW:KW-0002", "UniProtKB-KW:KW-0003",
     ]
+
+
+@pytest.mark.parametrize("paths, expected", [
+    pytest.param({"Child": ["Left", "Right"]}, {"Child": ["Left", "Right"]}, id="two-roots"),
+])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_local_keyword_ancestry(tmp_path, monkeypatch, paths, expected, reverse):
+    # Resolve emitted IDs to labels so a missing target cannot pass as a valid edge.
+    names = sorted(set(paths).union(*expected.values()))
+    raw = tmp_path / "keywlist.txt"
+    blocks = []
+    for number, name in enumerate(names, start=9000):
+        chains = paths.get(name, [])
+        hierarchy = "".join(f"HI   Ligand: {p}; {name}.\n" for p in (reversed(chains) if reverse else chains))
+        blocks.append(f"ID   {name}.\nAC   KW-{number:04d}\nCA   Ligand.\n{hierarchy}//\n")
+    raw.write_text("".join(blocks))
+    monkeypatch.setattr(seed, "RAW", raw)
+    monkeypatch.setattr(seed, "TRAITS", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["seed", "--apply"])
+    assert seed.main() == 0
+
+    records = [yaml.safe_load(p.read_text()) for p in tmp_path.rglob("*.yaml")]
+    labels = {record["identifier"]: record["label"] for record in records}
+    assert {r["label"]: [labels[p] for p in r["parent_traits"]]
+            for r in records if "parent_traits" in r} == expected
