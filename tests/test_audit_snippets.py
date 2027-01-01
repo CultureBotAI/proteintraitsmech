@@ -1,0 +1,83 @@
+"""Offline snippet audit checks with invented sources and records."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import audit_snippets as audit
+import promote_family_drafts as promote
+
+
+@pytest.fixture
+def offline(tmp_path, monkeypatch):
+    monkeypatch.setattr(audit, "OBO", tmp_path / "absent.obo")
+    monkeypatch.setattr(audit, "TRAITS", tmp_path)
+    monkeypatch.setattr(promote, "FAMILY_SNIPPETS", {})
+
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["audit_snippets.py", *args])
+        return audit.main()
+
+    return run
+
+
+def test_config_fields_are_covered_without_the_obo():
+    fields = Counter(field.partition("[")[0] for _, field, _, _ in audit.iter_config_snippets())
+    minimum = Counter(mech=257, mech_res=184, det_res=271, res_drug=184,
+                      extra_edges=537, protein_traits=68)
+    assert fields >= minimum, minimum - fields
+
+
+def test_installed_configs_still_check_kb_sources_without_an_obo(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(audit, "TRAITS", tmp_path)
+    monkeypatch.setattr(audit, "OBO", tmp_path / "missing.obo")
+    monkeypatch.setattr(sys, "argv", ["audit", "--configs-only", "--max-configs", "0"])
+    source = tmp_path / "invented-pf04563.yaml"
+    source.write_text("identifier: Pfam:PF04563\ndefinition: Invented text.\n")
+    assert audit.main() == 1
+    assert "cites Pfam:PF04563" in capsys.readouterr().out
+
+
+def test_config_baseline_names_the_changed_edge_without_an_obo(offline, tmp_path, capsys):
+    (tmp_path / "example.yaml").write_text("identifier: Pfam:PF00001\ndefinition: good text\n")
+    edges = [{"subject": "a", "object": target,
+              "evidence": [{"reference": "Pfam:PF00001", "snippet": "bad | text"}]}
+             for target in ("b", "c")]
+    promote.FAMILY_SNIPPETS["test"] = {"extra_edges": edges}
+    baseline = tmp_path / "known.json"
+    args = ("--configs-only", "--config-baseline", str(baseline))
+    assert offline(*args, "--update-baseline") == 0
+    known = json.loads(baseline.read_text())
+    assert len(known) == 2 and all(v == 1 for v in known.values())
+    assert {k.split("|", 3)[1] for k in known} == {"extra_edges[a->b]", "extra_edges[a->c]"}
+    assert offline(*args) == 0
+    assert offline("--configs-only", "--max-configs", "1") == 1
+    capsys.readouterr()
+
+    edges[1]["evidence"][0]["snippet"] = "changed | text"
+    assert offline(*args) == 1
+    out = capsys.readouterr().out
+    assert "1 FIXED · 1 NEW" in out
+    assert re.findall(r"^  NEW +test +(\S+)", out, re.M) == ["extra_edges[a->c]"]
+    assert "changed | text" in out
+    for edge in edges:
+        edge["evidence"][0]["snippet"] = "good text"
+    assert offline("--configs-only", "--max-configs", "0") == 0
+
+
+@pytest.mark.parametrize("args", [
+    ("--max-configs", "0"), ("--config-baseline", "missing.json"),
+    ("--configs-only", "--path", "typo"), ("--configs-only", "--max", "0"),
+])
+def test_unused_options_are_rejected(offline, args, capsys):
+    with pytest.raises(SystemExit) as exc:
+        offline(*args)
+    assert exc.value.code == 2
+    assert "--config" in capsys.readouterr().err

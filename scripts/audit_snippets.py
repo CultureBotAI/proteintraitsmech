@@ -152,28 +152,20 @@ KB_HEAD_BYTES = 8000
 
 
 def load_kb_definitions(wanted: set[str]) -> dict[str, str]:
-    """KB CURIE -> the first KB_HEAD_BYTES of that record's RAW YAML, normalised.
+    """KB CURIE -> that record's raw YAML, whitespace-normalised.
 
     NOT just its `definition:` -- `label:`, `description:` and `notes:` are in range too,
     so the KB side of this check is laxer than the ARO side. Measured: 5,901 of 12,544
     KB-side passes match outside the definition block, mostly the `label:` line. Stated
     because the first version's docstring said "definition" and did not do that.
 
-    Collect-then-resolve: indexing all 429k records' heads to answer a few hundred
-    lookups reads ~1.7 GB. This walks once and keeps only what was asked for.
+    Index filenames once for all citations. IDs without a matching filename
+    still require a second walk, which stops when all wanted IDs are found.
     """
     if not wanted:
         return {}
     out: dict[str, str] = {}
     ident = re.compile(r'^identifier:\s*"?(\S+?)"?\s*$', re.M)
-    # Most KB CURIEs encode their own filename (Pfam:PF00297 -> ...-pf00297.yaml), so try
-    # a targeted glob before falling back to the 429k-record walk. The walk was ~60s per
-    # invocation and made the #424 boundary test 8.7 minutes.
-    # ONE filename index, not one rglob per reference. The per-ref glob resolved only
-    # 34 of 50 -- all 14 CATH and 2 PROSITE refs miss, because their filenames do not end
-    # in the CURIE local part -- so `remaining` never emptied and the 429k-file fallback
-    # ran anyway. The glob phase cost 21s to shorten a 56s walk; the index costs ~1s
-    # (#428).
     remaining = set(wanted)
     index: dict[str, list[Path]] = defaultdict(list)
     for path in TRAITS.rglob("*.yaml"):
@@ -314,7 +306,8 @@ def iter_config_snippets():
             for edge in cfg.get("extra_edges", ()):
                 for ev in edge.get("evidence", ()):
                     if ev.get("reference") and ev.get("snippet"):
-                        yield family, "extra_edges", ev["reference"], ev["snippet"]
+                        field = f"extra_edges[{edge['subject']}->{edge['object']}]"
+                        yield family, field, ev["reference"], ev["snippet"]
             pt = cfg.get("protein_traits") or {}
             for key, val in pt.items():
                 if isinstance(val, tuple) and len(val) == 4:
@@ -331,18 +324,12 @@ def config_key(family: str, field: str, reference: str, snippet: str) -> str:
     return f"{family}|{field}|{reference}|{_norm(snippet)}"
 
 
-def audit_configs(show: int, obo=None, kb=None) -> tuple[int, dict[str, int]]:
+def audit_configs(show: int, obo: dict, kb: dict) -> tuple[int, dict[str, int]]:
     """Every config literal must be verbatim in the source it names.
 
-    Returns (failures, {key: count}). `obo`/`kb` are passed in by main() so the two sides
-    share one resolution pass: the config `wanted` set is 50 refs and the data side's is
-    53, overlapping 50, and re-resolving cost 26s of the 60s recipe (#428).
+    Returns (failures, {key: count}). Both audits share the same source lookups.
     """
     items = list(iter_config_snippets())
-    if obo is None or kb is None:
-        wanted = {r for _f, _k, r, _s in items if r.split(":")[0] in ON_DISK_PREFIXES
-                  and not r.startswith("ARO:")}
-        obo, kb = load_obo_stanzas(), load_kb_definitions(wanted)
     checked = unresolved = skipped = 0
     bad, counts = [], defaultdict(int)
     for family, field, ref, snip in items:
@@ -446,9 +433,8 @@ def main() -> int:
                     help="exit 1 if mismatches exceed N (pins a known backlog)")
     ap.add_argument("--show", type=int, default=12, help="how many examples to print")
     ap.add_argument("--configs-only", action="store_true",
-                    help="skip the record walk entirely; check only config literals. The "
-                         "config tests do not assert on the data side and paid ~50s a call "
-                         "for it (#428).")
+                    help="skip parsing record graphs. Config references still require "
+                         "looking up source records under the traits root.")
     ap.add_argument("--configs", action="store_true",
                     help="also check FAMILY_SNIPPETS literals against their cited source (#424)")
     ap.add_argument("--max-configs", type=int, default=None,
@@ -475,6 +461,13 @@ def main() -> int:
                     help="exit 1 if aro.obo is absent, instead of reporting a meaningless "
                          "small number (#365)")
     args = ap.parse_args()
+    if args.configs_only:
+        args.configs = True
+        if (args.path or args.baseline or args.max is not None or args.archetypes
+                or args.max_archetypes is not None or args.archetype_baseline):
+            ap.error("--configs-only cannot use --path, record baselines, --max or archetype gates")
+    if not args.configs and (args.config_baseline or args.max_configs is not None):
+        ap.error("--config-baseline and --max-configs require --configs or --configs-only")
 
     # #418: the identity gate's EXIT CODE had no test -- changing `return 1` to `return 0`
     # passed the whole suite. It could not be tested because the corpus paths were module
@@ -504,25 +497,6 @@ def main() -> int:
         print(f"FAIL: --require-aro and {_rel(OBO)} is absent; run `just fetch-aro`")
         return 1
     rc = 0
-    if args.configs_only:
-        args.configs = True
-        # B1: with the record walk skipped, `bad` is empty -- so the data-side identity
-        # gate reported "41 FIXED" and printed "re-run with --update-baseline to lock it
-        # in", which zeroed the committed baseline and exited 0. The tool recommended its
-        # own self-destruct. The data-side gates are off when their input is (#429 review).
-        # The archetype gate reads RECORDS and nothing else, so --configs-only starves it
-        # exactly as it starves the data side. Left on, it would report "0 items" against
-        # a 100-entry baseline, print "100 FIXED", and -- with --update-baseline, which
-        # the recipe forwards -- overwrite the baseline with `{}`. Same self-destruct B1
-        # found for --baseline; same fix.
-        if (args.baseline or args.update_baseline or args.max is not None or args.strict
-                or args.archetypes or args.max_archetypes is not None
-                or args.archetype_baseline):
-            print("NOTE: --configs-only skips the record walk, so --baseline/--max/--strict "
-                  "and the --archetypes gates have no data to judge and are ignored. Run "
-                  "without it to gate the data side.")
-        args.baseline, args.max, args.strict = "", None, False
-        args.archetypes, args.max_archetypes, args.archetype_baseline = False, None, ""
     root = TRAITS / args.path if args.path else TRAITS
     paths = [] if args.configs_only else sorted(root.rglob("*.yaml"))
     items = list(iter_evidence(paths))
@@ -530,8 +504,7 @@ def main() -> int:
     wanted = {it[4] for it in items
               if it[4].split(":")[0] in ON_DISK_PREFIXES and not it[4].startswith("ARO:")}
     if args.configs:
-        # ONE resolution pass for both sides: the config `wanted` is 50 refs, the data
-        # side's 53, overlapping 50 -- resolving twice cost 26s of the 60s recipe (#428).
+        # Share one source lookup for record and config references.
         wanted |= {r for _f, _k, r, _s in iter_config_snippets()
                    if r.split(":")[0] in ON_DISK_PREFIXES and not r.startswith("ARO:")}
     obo = load_obo_stanzas()
@@ -582,7 +555,7 @@ def main() -> int:
 
     records = {b[0] for b in bad}
     if args.configs_only:
-        print("record walk skipped (--configs-only)")
+        print("record graph checks skipped (--configs-only)")
     else:
         print(f"evidence items:            {len(items):,}")
     if not args.configs_only:
