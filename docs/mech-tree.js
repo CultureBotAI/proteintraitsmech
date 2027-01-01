@@ -283,18 +283,18 @@
       }
     }
 
-    async function start() {
+    async function start(focus = false) {
       nav.replaceChildren();
       show(element("p", "mt-muted", "Loading categories…"));
       try {
         groups = await adapter.groups();
         buildNavigation();
       } catch {
-        show(failure("The category tree could not be loaded.", start));
+        show(failure("The category tree could not be loaded.", () => start(true)));
         return;
       }
       window.addEventListener("hashchange", () => route(true));
-      route();
+      route(focus);
     }
     start();
   }

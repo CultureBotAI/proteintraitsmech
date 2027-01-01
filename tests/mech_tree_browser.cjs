@@ -97,6 +97,23 @@ async function run() {
     await insecure.getByRole("link", {name: "Return to the local tree"}).click();
     await insecure.getByRole("link", {name: "Clear C"}).waitFor();
     await insecure.close();
+    const retry = await browser.newPage();
+    let requests = 0;
+    await retry.route("https://tree.test/**", route => {
+      if (route.request().url().endsWith("/facets.json") && ++requests === 1)
+        return route.fulfill({status: 503});
+      return serveLocalPage(route);
+    });
+    await retry.goto("https://tree.test/trait-tree.html");
+    await retry.getByRole("button", {name: "Retry"}).press("Enter");
+    const restored = retry.getByRole("heading", {name: "Largest categories"});
+    await restored.waitFor();
+    assert.equal(requests, 2);
+    assert.ok(await restored.evaluate(el => el === document.activeElement), "focus after Retry");
+    await retry.reload();
+    await restored.waitFor();
+    assert.ok(await retry.evaluate(() => document.activeElement === document.body), "no initial autofocus");
+    await retry.close();
     const cold = await browser.newPage();
     await cold.route("http://tree.test/**", serveLocalPage);
     const original = "#group=STRUCTURE&category=STRUCT_METAL_SITE&record=example";
