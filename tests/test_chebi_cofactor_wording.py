@@ -22,6 +22,9 @@ from record_io import merge_on_reseed
     ("18408",
      "It is one of the two metabolically active form of vitamin B12.",
      "It is one of the two metabolically active forms of vitamin B12."),
+    ("61345",
+     "Dickeya dadantii (previously known as Erwinia chrysanthem).",
+     "Dickeya dadantii (previously known as Erwinia chrysanthemi)."),
 ])
 def test_cofactor_wording(chid, imported, corrected):
     path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")

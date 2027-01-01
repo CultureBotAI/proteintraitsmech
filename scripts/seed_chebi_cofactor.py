@@ -110,6 +110,8 @@ _DEFINITION_EDITS = {
     "17489": ("having having adenine", "having adenine"),
     "17996": ("form an an anion", "form an anion"),
     "18408": ("two metabolically active form of", "two metabolically active forms of"),
+    # Historical spelling in PMID:2914949.
+    "61345": ("Erwinia chrysanthem)", "Erwinia chrysanthemi)"),
 }
 
 
