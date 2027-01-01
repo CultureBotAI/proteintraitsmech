@@ -69,6 +69,18 @@ def test_build_docs_index_uses_safe_yaml_loader():
     assert BUILD.SAFE_YAML_LOADER in (yaml.SafeLoader, getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 
+def test_load_record_rejects_python_tags_at_the_read_site(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(BUILD, "REPO_ROOT", tmp_path)
+    path = tmp_path / "example.yaml"
+    path.write_text("identifier: IEDB:123\nxrefs: [example]\n", encoding="utf-8")
+    assert BUILD.load_record(path)["xr"] == ["example"]
+
+    # A tuple is inert, but only a Python-aware loader will construct one.
+    path.write_text("identifier: IEDB:123\nxrefs: !!python/tuple [example]\n", encoding="utf-8")
+    assert BUILD.load_record(path) is None
+    assert "python/tuple" in capsys.readouterr().err
+
+
 def test_projection_preserves_disjoint_locations_and_existing_feature_track(example, seq_registry):
     original = copy.deepcopy(example)
     projected = BUILD._project_example(example, "IEDB:123", protein_sequences=seq_registry)
