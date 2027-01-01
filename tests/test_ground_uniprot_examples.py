@@ -2358,7 +2358,9 @@ def test_unrecorded_fragment_status_leaves_localized_rows_qualified(local_source
     row = _resolved(local_sources)
     assert row["qualification_status"] == "QUALIFIED"
     assert row["uniprot_fragment"] is None
-    assert _review_row(local_sources)["uniprot_fragment"] == ""
+    review = _review_row(local_sources)
+    assert review["uniprot_fragment"] == ""
+    assert "UNIPROT_FRAGMENT_UNKNOWN" in review["review_flags"].split(";")
 
 
 @pytest.mark.parametrize(
@@ -3125,12 +3127,14 @@ def _go_promotion(local_sources, monkeypatch):
     return facts, approved
 
 
-def _fake_receipt(local_sources, monkeypatch, *, mode="UNIPROT_REST", membership_bytes=None):
+def _fake_receipt(local_sources, monkeypatch, *, mode="UNIPROT_REST", membership_bytes=None,
+                  registry_bytes=None):
     import fetch_uniprot_registry
 
     def verify(*, receipt_path, request_plan_path):
         return SimpleNamespace(
             request_plan={"acquisition_mode": mode},
+            protein_registry_jsonl_bytes=registry_bytes or local_sources["source_registry"].read_bytes(),
             membership_registry_jsonl_bytes=(
                 local_sources["membership"].read_bytes()
                 if membership_bytes is None
@@ -3142,6 +3146,29 @@ def _fake_receipt(local_sources, monkeypatch, *, mode="UNIPROT_REST", membership
     plan = local_sources["membership"].with_name("plan.json")
     receipt = local_sources["membership"].with_name("receipt.json")
     return ["--fetch-request-plan", str(plan), "--fetch-receipt", str(receipt)]
+
+
+def test_promotion_rechecks_fragment_even_after_a_fresh_approval(local_sources):
+    _set_registry_fragment(local_sources, True)
+    assert ground.main(_resolve_args(local_sources)) == 0
+    row = _resolved(local_sources)
+    row["uniprot_fragment"] = False
+    row["resolution_digest"] = ground._resolution_digest(row)
+    _jsonl(local_sources["resolved"], [row])
+    approved = local_sources["review"].with_name("approved.tsv")
+    _write_decisions(approved, [(row, "APPROVED")])
+    with pytest.raises(ground.GroundingError, match="mismatch:uniprot_fragment"):
+        ground.promote(ground._parser().parse_args(_promote_args(local_sources, approved)))
+
+
+def test_promotion_checks_fragment_against_verified_fetch_bytes(local_sources, monkeypatch):
+    _, approved = _go_promotion(local_sources, monkeypatch)
+    fetched = _jsonl_rows(local_sources["source_registry"])[0]
+    fetched["fragment"] = True
+    receipt = _fake_receipt(local_sources, monkeypatch, registry_bytes=json.dumps(fetched).encode())
+    with pytest.raises(ground.GroundingError, match="mismatch:uniprot_fragment"):
+        ground.promote(ground._parser().parse_args(_promote_args(local_sources, approved) + receipt))
+    assert not local_sources["durable_membership"].exists()
 
 
 def test_go_promotion_needs_a_receipt_bound_membership_snapshot(local_sources, monkeypatch):
@@ -3787,6 +3814,27 @@ def test_promote_review_minimum_is_capped_by_available_unique_trait_records(loca
 
     assert ground.main(args) == 0
     assert "review coverage: Pfam=1/1" in capsys.readouterr().out
+
+
+def test_identical_sequences_flag_both_distinct_accessions_for_review(local_sources):
+    _add_second_interpro_candidate(local_sources)
+    assert ground.main(_resolve_args(local_sources)) == 0
+    _, rows = _review_tsv(local_sources)
+    assert len(rows) == 2
+    for row in rows:
+        assert row["qualification_status"] == "QUALIFIED"
+        assert "DUPLICATE_SEQUENCE" in row["review_flags"].split(";")
+
+
+@pytest.mark.parametrize("protein, expected", [("UniProtKB:P12345", False), ("UniProtKB:Q67890", True)])
+def test_sequence_review_checks_already_installed_examples(local_sources, protein, expected):
+    example = {"protein_id": protein, "sequence_sha256": local_sources["candidate"]["sequence_sha256"],
+               "qualification_status": "QUALIFIED"}
+    with local_sources["record"].open("a") as stream:
+        yaml.safe_dump({"canonical_examples": [example]}, stream)
+    assert ground.main(_resolve_args(local_sources)) == 0
+    flags = _review_row(local_sources)["review_flags"].split(";")
+    assert ("DUPLICATE_SEQUENCE" in flags) is expected
 
 
 def test_promote_installs_multiple_approved_alternatives_for_one_trait_record(

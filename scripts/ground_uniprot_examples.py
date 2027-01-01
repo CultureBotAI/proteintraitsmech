@@ -2734,6 +2734,10 @@ def _review_flags(row: dict[str, Any]) -> list[str]:
         flags.append("PARTIAL_SIFTS")
     if row.get("uniprot_fragment") is True:
         flags.append("UNIPROT_FRAGMENT")
+    elif row.get("scope") == "LOCALIZED" and row.get("uniprot_fragment") is None:
+        flags.append("UNIPROT_FRAGMENT_UNKNOWN")
+    if row.get("duplicate_sequence"):
+        flags.append("DUPLICATE_SEQUENCE")
     if row.get("candidate_state") == "AMBIGUOUS_LOCAL_EXACT_CANDIDATES":
         flags.append("MULTI_CANDIDATE")
     for finding in row.get("record_content_findings") or []:
@@ -2872,6 +2876,22 @@ def resolve(args: argparse.Namespace) -> int:
                 row["reasons"] = sorted(row["reasons"] + ["mismatch:protein_reference_in_batch"])
             else:
                 fresh_references[protein_id] = reference
+    # Distinct accessions may share one sequence on the same record. Repeated
+    # locations on a single protein do not constitute an alternative example.
+    carriers = defaultdict(set)
+    for path, record in gate_records.items():
+        for example in record.get("canonical_examples") or []:
+            if not isinstance(example, dict) or example.get("qualification_status") != "QUALIFIED":
+                continue
+            sha = _clean_text(example.get("sequence_sha256"))
+            protein = _clean_text(example.get("protein_id"))
+            if sha and protein:
+                carriers[_display_path(path), sha].add(protein)
+    for row in resolved:
+        row.pop("duplicate_sequence", None)
+        if row["qualification_status"] == "QUALIFIED":
+            carriers[row["record_path"], row["sequence_sha256"]].add(row["protein_id"])
+
     duplicate_ids = sorted(
         candidate_id
         for candidate_id, count in Counter(row["candidate_id"] for row in resolved).items()
@@ -2917,6 +2937,8 @@ def resolve(args: argparse.Namespace) -> int:
             raise GroundingError(f"existing evidence registry is invalid: {detail}")
     for row in resolved:
         if row["qualification_status"] == "QUALIFIED":
+            if len(carriers[row["record_path"], row["sequence_sha256"]]) > 1:
+                row["duplicate_sequence"] = True
             if "pdxk-public-site" not in context.providers:
                 row["provider_evidence"].append(registry_evidence_by_id[row["protein_id"]])
             row["provider_evidence"] = sorted(
@@ -3232,6 +3254,14 @@ def _provider_cache(
     return cache
 
 
+def _fragment_matches(row: dict, reference: dict) -> bool:
+    """Fragment status only applies to the exact fetched protein and release."""
+    return (
+        all(reference.get(k) == row.get(k) for k in ("protein_id", "uniprot_release", "sequence_sha256"))
+        and reference.get("fragment") is row.get("uniprot_fragment")
+    )
+
+
 def _verify_provider_evidence(
     row: dict[str, Any],
     args: argparse.Namespace,
@@ -3305,6 +3335,8 @@ def _verify_provider_evidence(
         if observed_digest != evidence.get("entry_sha256"):
             reasons.append(f"stale:provider_entry_changed:{kind}")
             continue
+        if kind == "source_protein_registry" and not _fragment_matches(row, current):
+            reasons.append("mismatch:uniprot_fragment")
         if kind in {"residue_frame", "interpro_frame", "interpro_grouped_location"}:
             _, meta = cache[(kind, path)]
             if evidence.get("release") != meta.get("release"):
@@ -3341,6 +3373,8 @@ def _verify_provider_evidence(
                 )
             ):
                 reasons.append("mismatch:sifts_grounding_provider_binding")
+    if row.get("uniprot_fragment") is not None and "source_protein_registry" not in kinds:
+        reasons.append("missing:source_protein_registry_evidence")
     if "protein_registry" not in kinds:
         reasons.append("missing:protein_registry_evidence")
     if row.get("mapping_method") == "INTERPRO_MATCH" and "interpro_frame" not in kinds:
@@ -4170,9 +4204,11 @@ def _verify_uniprot_fact_receipt(args: argparse.Namespace, selected: list[dict[s
         and str(row.get("source_trait_id") or "").split(":", 1)[0]
         in _UNIPROT_RECEIPT_REQUIRED_NAMESPACES
     )
-    if not needing:
+    if not needing and args.fetch_request_plan is None and args.fetch_receipt is None:
         return
     if args.fetch_request_plan is None or args.fetch_receipt is None:
+        if not needing:
+            raise GroundingError("provide --fetch-request-plan and --fetch-receipt together")
         raise GroundingError(
             f"{len(needing)} UniProt-lane ComplexPortal/Rhea/GO fact(s) need "
             "--fetch-request-plan and --fetch-receipt: the lane is admitted only from a "
@@ -4192,7 +4228,11 @@ def _verify_uniprot_fact_receipt(args: argparse.Namespace, selected: list[dict[s
         raise GroundingError(
             f"UniProt-lane facts need a network UNIPROT_REST fetch receipt, not {mode!r}"
         )
-    if args.membership_registry.resolve().read_bytes() != verified.membership_registry_jsonl_bytes:
+    fetched = _semantic_registry_bytes(verified.protein_registry_jsonl_bytes, args.fetch_receipt)
+    for row in selected:
+        if not _fragment_matches(row, fetched.get(row["protein_id"], {})):
+            raise GroundingError(f"{row['candidate_id']}: mismatch:uniprot_fragment in verified fetch")
+    if needing and args.membership_registry.resolve().read_bytes() != verified.membership_registry_jsonl_bytes:
         raise GroundingError(
             "staging membership registry is not the fetch output its receipt binds"
         )
@@ -5316,8 +5356,8 @@ def promote(args: argparse.Namespace) -> int:
     durable_membership_digest: str | None = None
     membership_text = ""
     membership_changed = False
+    _verify_uniprot_fact_receipt(args, selected)
     if membership_selected:
-        _verify_uniprot_fact_receipt(args, selected)
         staging_memberships = _load_membership_rows(
             args.membership_registry.resolve(), required=True
         )

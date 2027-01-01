@@ -530,6 +530,22 @@ def test_fact_evidence_policy_is_default_deny(xref_or_reaction, expected):
     assert membership.fact_evidence_failure({"database": "ComplexPortal"}) is None
 
 
+@pytest.mark.parametrize("label, codes, accepted", [
+    ("IDA:Fixture", ["ECO:0000314"], True),
+    ("IDA:Fixture", ["ECO:0000353"], True),  # Both qualify under the same policy.
+    ("IDA:Fixture", ["ECO:0000314", "ECO:0000501"], False),
+    ("IDA:Fixture", ["ECO:0000250"], False),
+    ("IDA:Fixture", ["ECO:9999999"], False),
+    ("IEA:Fixture", ["ECO:0000314"], False),
+    ("IEA:UniProtKB-EC", ["ECO:0000501"], True),
+    ("IEA:UniProtKB-EC", ["ECO:0000250"], False),
+])
+def test_go_eco_and_label_must_both_pass(label, codes, accepted):
+    row = _go_row(label, membership.SWISSPROT_ENTRY_TYPE)
+    row["database_cross_reference"]["evidences"] = [{"evidenceCode": c} for c in codes]
+    assert (membership.fact_evidence_failure(row) is None) is accepted
+
+
 _CURATED_EC = [{"ec_number": "3.5.2.6", "evidence_codes": []}]
 
 

@@ -91,9 +91,16 @@ DATABASE_TO_NAMESPACE[RHEA_DATABASE] = "RHEA"
 # (0000305), and traceable author statement (0000304). Excluded on purpose: IEA, IBA and
 # the ISS family (homology), NAS (untraceable text), RCA, and ECO 0000250/0000255/0000256
 # (similarity, sequence model, automatic).
-GO_QUALIFYING_EVIDENCE = frozenset(
-    {"EXP", "IDA", "IPI", "IMP", "IGI", "IEP", "HTP", "HDA", "HMP", "HGI", "HEP", "IC", "TAS"}
-)
+# Default GAF codes from https://purl.obolibrary.org/obo/eco/gaf-eco-mapping.txt
+# The gate checks eligibility, so two allowed descriptions (e.g. IDA and IPI)
+# can disagree on the method without changing the disposition.
+_GO_ECO = {
+    "EXP": "ECO:0000269", "IDA": "ECO:0000314", "IPI": "ECO:0000353",
+    "IMP": "ECO:0000315", "IGI": "ECO:0000316", "IEP": "ECO:0000270",
+    "HTP": "ECO:0006056", "HDA": "ECO:0007005", "HMP": "ECO:0007001",
+    "HGI": "ECO:0007003", "HEP": "ECO:0007007", "IC": "ECO:0000305", "TAS": "ECO:0000304",
+}
+GO_QUALIFYING_EVIDENCE = frozenset(_GO_ECO)
 RHEA_QUALIFYING_ECO = frozenset({"ECO:0000269", "ECO:0000304", "ECO:0000305"})
 # Narrow, maintainer-approved widening (#1004): on a reviewed Swiss-Prot entry, a GO
 # term inferred from the entry's curated EC number (IEA:UniProtKB-EC) and a catalytic
@@ -191,12 +198,20 @@ def fact_evidence_failure(row: Mapping[str, Any]) -> str | None:
     xref = xref if isinstance(xref, Mapping) else {}
     if database == "GO":
         code = _go_evidence_code(xref)
-        if code in GO_QUALIFYING_EVIDENCE:
-            return None
+        allowed = _GO_ECO.values()
         if _swissprot_conditional(row):
             label = f"go_evidence_{_go_evidence_value(xref)}"
-            return _swissprot_failure(row, label) or _ec_evidence_failure(row, label)
-        return f"go_evidence_{code or 'missing'}"
+            failure = _swissprot_failure(row, label) or _ec_evidence_failure(row, label)
+            if failure:
+                return failure
+            allowed = ("ECO:0000501",)  # IEA, only for the reviewed EC exception
+        elif code not in GO_QUALIFYING_EVIDENCE:
+            return f"go_evidence_{code or 'missing'}"
+        for evidence in xref.get("evidences") or []:
+            eco = evidence.get("evidenceCode") if isinstance(evidence, Mapping) else None
+            if eco not in allowed:
+                return f"go_evidence_{code}_eco_{eco or 'missing'}"
+        return None
     if database == RHEA_DATABASE:
         codes = _rhea_evidence_codes(xref)
         if set(codes) & RHEA_QUALIFYING_ECO:
