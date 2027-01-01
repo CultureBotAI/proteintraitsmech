@@ -46,3 +46,16 @@ def test_cofactor_wording(chid, imported, corrected):
     assert yaml.safe_load(emit("1", imported))["definition"].endswith(imported)
     assert yaml.safe_load(emit(chid, "Updated source."))["definition"].endswith("Updated source.")
     assert yaml.safe_load(merge_on_reseed(current, fresh))["definition"].endswith(corrected)
+
+
+def test_root_cofactor_label():
+    root = chebi.COFACTOR_ROOT
+    fresh = chebi.build(root, "cofactor", {}, "", is_role=True)
+    record = yaml.safe_load(fresh)
+    assert record["label"] == "cofactor requirement"
+    assert record["identifier"] == "proteintraitsmech:COFACTOR_REQ_CHEBI_23357"
+    assert record["xrefs"] == ["CHEBI:23357"]
+    current = (chebi.OUT_DIR / "cofactor-chebi23357.yaml").read_text()
+    assert yaml.safe_load(current)["label"] == record["label"]
+    child = chebi.build("23354", "coenzyme", {}, record["identifier"], is_role=True)
+    assert yaml.safe_load(child)["label"] == "coenzyme cofactor class"

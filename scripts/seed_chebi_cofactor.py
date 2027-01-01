@@ -125,10 +125,11 @@ def cofactor_definition(chid, defn):
 
 
 def build(chid, name, defn, parent_curie, is_role, roles=()):
-    lab = f"{name} cofactor class" if is_role else f"requires {name}"
     if is_role:
+        lab = "cofactor requirement" if chid == COFACTOR_ROOT else f"{name} cofactor class"
         d = f"The requirement for a {name} — a cofactor class."
     else:
+        lab = f"requires {name}"
         rn = ", ".join(r for r in roles) if roles else "cofactor"
         d = f"The functional requirement for {name} (CHEBI:{chid}) as a {rn}."
     extra = cofactor_definition(chid, defn)
