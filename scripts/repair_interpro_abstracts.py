@@ -57,7 +57,9 @@ _DEF = re.compile(r"^definition: >-\n  (.*)$", re.M)
 # 0 of the 68,900 records this script targets wrap today, because the emitter writes folded
 # scalars on one line. That is a property of the emitter, not of YAML, and it is one
 # `width=` away from changing.
-_DEF_MULTILINE = re.compile(r"^definition: >-\n(?:[ ]{2}.*\n){2,}", re.M)
+_DEF_MULTILINE = re.compile(
+    r"^definition:[ \t]*[|>][-+]?[ \t]*(?:#[^\n]*)?\n"
+    r"(?:(?:[ \t]*\n)* +\S.*(?:\n|$)){2,}", re.M)
 _SRC = re.compile(r"^definition_source: (.*)$", re.M)
 _IDENT = re.compile(r"^identifier: (\S+)", re.M)
 
@@ -158,7 +160,8 @@ def main() -> int:
     for index, path in enumerate(paths, 1):
         text = path.read_text(encoding="utf-8")
         sm, dm = _SRC.search(text), _DEF.search(text)
-        if not (sm and dm):
+        wrapped = _DEF_MULTILINE.search(text)
+        if not sm or not (dm or wrapped):
             continue
         src = sm.group(1)
         if "InterPro" not in src:
@@ -176,7 +179,6 @@ def main() -> int:
         if raw is None:
             continue
         new = clean_abstract(raw)
-        wrapped = _DEF_MULTILINE.search(text)
         # Compare the complete block with the seeder's output. The normalized
         # value is for eligibility only, never for replacement in the file.
         current = _collapse(wrapped.group(0).partition("\n")[2]) if wrapped else dm.group(1)

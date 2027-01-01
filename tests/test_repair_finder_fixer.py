@@ -484,3 +484,18 @@ def test_only_eligible_wrapped_abstracts_are_stranded(tmp_path, monkeypatch, cap
     (tmp_path / "eligible.yaml").write_text(_abstract_record("Different\nrelease."))
     rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
     assert rc == 0 and "STRANDED" not in report
+
+
+@pytest.mark.parametrize("style", [">", ">-", ">+", "|", "|-", "|+"])
+@pytest.mark.parametrize("eof", ["", "\n"])
+def test_wrapped_block_styles_are_reported_without_writing(tmp_path, monkeypatch, capsys, style, eof):
+    record = tmp_path / "wrapped.yaml"
+    header = f"identifier: InterPro:IPR000001\ndefinition_source: InterPro\ndefinition: {style}\n"
+    record.write_text(header + "  Alpha\n  beta." + eof)
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
+    assert rc == 1 and "STRANDED wrapped.yaml" in report
+
+    record.write_text(header + "  Alpha\n  hand-edited." + eof)
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
+    assert rc == 0 and "STRANDED" not in report
+    assert not ABSTRACTS._DEF_MULTILINE.search(header + "  Alpha beta." + eof)
