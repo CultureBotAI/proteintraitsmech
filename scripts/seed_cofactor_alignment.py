@@ -40,7 +40,7 @@ from record_io import write_record  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from seed_chebi_cofactor import (  # noqa: E402
-    load_names, slug, clean, yaml_escape, folded, rid, LICENSE, OUT_DIR)
+    cofactor_definition, load_names, slug, clean, yaml_escape, folded, rid, LICENSE, OUT_DIR)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COFACTOR_ROOT = "23357"
@@ -98,7 +98,7 @@ def build_aligned(chid, name, defn, mg):
     cat = mg.get("category", "").replace("_", " ")
     d = (f"The functional requirement for {name} (CHEBI:{chid}) as a cofactor"
          + (f" ({cat})" if cat else "") + ".")
-    extra = defn.get(chid, "")
+    extra = cofactor_definition(chid, defn)
     if extra:
         d = f"{d} {extra}"
     f = folded(d)

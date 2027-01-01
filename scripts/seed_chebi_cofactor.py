@@ -105,14 +105,63 @@ def load_names():
 def rid(chid): return f"proteintraitsmech:COFACTOR_REQ_CHEBI_{chid}"
 
 
+# Apply only to the named ChEBI entry and the affected source phrase.
+_DEFINITION_EDITS = {
+    "17489": ("having having adenine", "having adenine"),
+    "17996": ("form an an anion", "form an anion"),
+    "18408": ("two metabolically active form of", "two metabolically active forms of"),
+    # Historical spelling in PMID:2914949.
+    "61345": ("Erwinia chrysanthem)", "Erwinia chrysanthemi)"),
+    "15346": ("panthothenate", "pantothenate"),
+    # The cyclic sequence in CHEBI:90132 lists three of each residue.
+    "90132": (
+        "composed from two units of three glycyl and three",
+        "composed of three glycyl and three",
+    ),
+    # CHEBI:73113 has functional parent CHEBI:38259.
+    "73113": (
+        "carboxy group of divinyl chlorophyll a with",
+        "carboxy group of divinyl chlorophyllide a with",
+    ),
+    # CHEBI:58210 contains one phosphorus and is the conjugate base of CHEBI:17621.
+    "58210": ("diphosphate hydroxy groups", "phosphate hydroxy groups"),
+    "30409": ("{Mo:7Fe:9S:C]", "[Mo:7Fe:9S:C]"),
+    # Replace only the older assumed structure, as recorded in the October 2026 review.
+    "60357": (
+        "A 7Fe-V-9S-X-homocitryl cluster, the structure of which is assumed to be analogous to "
+        "the 7Fe-Mo-9S-X-homocitryl cluster. The identity of the X atom is not known, possibly "
+        "carbon or oxygen.",
+        "In the Azotobacter vinelandii structure reported by Sippel and Einsle (PMID:28692069), "
+        "the FeV cofactor contains a central carbide and eight sulfides. The authors tentatively "
+        "assigned the bridging ligand as carbonate.",
+    ),
+    # CHEBI:16356 is a guanyl ribonucleotide (CHEBI:61295).
+    "16356": (
+        "purine nucleobase is specified as guanidine.",
+        "purine nucleobase is specified as guanine.",
+    ),
+}
+
+
+def cofactor_definition(chid, defn):
+    text = defn.get(chid, "")
+    if chid in _DEFINITION_EDITS:
+        old, new = _DEFINITION_EDITS[chid]
+        if chid == "60357" and text != old:
+            return text  # The published structure supersedes only the complete old description.
+        return text.replace(old, new, 1)
+    return text
+
+
 def build(chid, name, defn, parent_curie, is_role, roles=()):
-    lab = f"{name} cofactor class" if is_role else f"requires {name}"
     if is_role:
+        lab = "cofactor requirement" if chid == COFACTOR_ROOT else f"{name} cofactor class"
         d = f"The requirement for a {name} — a cofactor class."
     else:
+        lab = f"requires {name}"
         rn = ", ".join(r for r in roles) if roles else "cofactor"
         d = f"The functional requirement for {name} (CHEBI:{chid}) as a {rn}."
-    extra = defn.get(chid, "")
+    extra = cofactor_definition(chid, defn)
     if extra:
         d = f"{d} {extra}"
     lines = [f"identifier: {rid(chid)}", f"label: {yaml_escape(lab)}"]
