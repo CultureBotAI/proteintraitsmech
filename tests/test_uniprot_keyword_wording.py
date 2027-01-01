@@ -23,6 +23,9 @@ def render(keyword):
         "glycine and cysteine residues",
         "The conserved cysteines form disulfide bonds.",
     ]),
+    ("KW-0148", [
+        "most green organisms that carry out oxygenic photosynthesis",
+    ]),
 ])
 def test_keyword_definition(accession, phrases):
     keywords = seed.parse_blocks(SOURCE.read_text(encoding="utf-8"))

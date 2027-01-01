@@ -49,6 +49,9 @@ _DEFINITION_EDITS = {
         ("N- acetylated", "N-acetylated"),
         ("cysteines residues", "cysteine residues"),
     ),
+    "KW-0148": (
+        ("most oygenic green organisms", "most green organisms that carry out oxygenic photosynthesis"),
+    ),
 }
 
 # Biological-process keyword names that denote an environmental / stress response.
