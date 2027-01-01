@@ -63,6 +63,9 @@ _DEFINITION_EDITS = {
             "ribose or deoxyribose.",
         ),
     ),
+    "KW-0608": (
+        ("binds or transport pigments", "binds or transports pigments"),
+    ),
     "KW-0683": (
         ("one of the active form of", "one of the active forms of"),
     ),

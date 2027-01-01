@@ -36,6 +36,9 @@ def render(keyword):
     ("KW-0683", [
         "one of the active forms of Vitamin A",
     ]),
+    ("KW-0608", [
+        "Protein which binds or transports pigments",
+    ]),
 ])
 def test_keyword_definition(accession, phrases):
     keywords = seed.parse_blocks(SOURCE.read_text(encoding="utf-8"))
