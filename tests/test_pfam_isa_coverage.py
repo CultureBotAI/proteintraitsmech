@@ -292,6 +292,17 @@ def test_example_field_name_that_is_not_a_string(tmp_path, name):
     assert "Pfam:PF04702: field name is not a string" in done.stderr
 
 
+def test_disjoint_yaml_merge_is_refused(tmp_path):
+    record, _ = control_trait()
+    record.pop("synonyms", None)
+    merged = "synonyms:\n- <<: {synonym_text: Vicilin_N}\n  synonym_type: EXACT_SYNONYM\n"
+    raw = yaml.safe_dump(record) + merged
+    assert yaml.safe_load(raw)["synonyms"][0]["synonym_text"] == "Vicilin_N"
+    done = run_control(tmp_path, raw=raw.encode())
+    assert done.returncode != 0 and done.stdout == ""
+    assert "field name is not a string" in done.stderr
+
+
 def test_explicit_string_tags_are_counted(tmp_path):
     record, protein = control_trait()
     listed = f"!!str canonical_examples:\n- !!str protein_id: !!str {protein}\n"

@@ -56,3 +56,9 @@ revision. A record marked `mapping_status: DEPRECATED` appears in
 `retired_traits`. Its historical selections remain in the totals, while
 live canonical counts and overlap exclude it. An unexplained missing
 identifier, a conflicting identity or a different axis or category stops the audit.
+
+## YAML input limits
+
+Write fields out explicitly. The audit refuses YAML merge keys (`<<`) in
+any mapping, even when the merged fields are disjoint and the strict
+validator can read the result. It stops without reporting coverage.
