@@ -107,3 +107,17 @@ def test_expanding_and_selecting_long_category_fits_phone(page, width):
     page.check(f'[data-facet="cat"][value="{CATEGORY}"]')
     page.wait_for_selector(".card")
     assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+@pytest.mark.parametrize("width", [320, 360, 1280])
+def test_landing_heading_fits_inside_the_hero(page, width):
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(SITE + "index.html")
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+    heading = page.locator(".hero h1")
+    assert heading.evaluate("h => h.scrollWidth <= h.clientWidth")
+    assert heading.evaluate("h => getComputedStyle(h).textAlign") == "center"
+    size = heading.evaluate("h => parseFloat(getComputedStyle(h).fontSize)")
+    assert size >= 28
+    if width == 1280:
+        assert size == pytest.approx(43.2)
