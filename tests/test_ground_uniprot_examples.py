@@ -5899,6 +5899,16 @@ def test_duf_review_fields_flag_multi_domain_whole_protein_carriers(matches, exp
     assert (fields["other_pfam_signatures"], fields["multi_domain_whole_protein"]) == expected
 
 
+@pytest.mark.parametrize("entry", [None, []])
+def test_resolver_distinguishes_malformed_interpro_entries_from_missing(local_sources, entry):
+    _sidecar(local_sources["interpro"], "InterPro", "109.0", {"P12345": entry})
+    assert ground.main(_resolve_args(local_sources)) == 0
+    row = _resolved(local_sources)
+    assert row["qualification_status"] == "REJECTED"
+    assert "invalid:interpro_frame_entry" in row["reasons"]
+    assert "missing:interpro_frame_entry" not in row["reasons"]
+
+
 def test_resolver_distinguishes_an_uncrawled_protein_from_no_match(local_sources):
     for frame in ("interpro", "interpro_grouped"):
         _sidecar(local_sources[frame], "InterPro", "109.0", {})

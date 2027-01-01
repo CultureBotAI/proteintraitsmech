@@ -52,6 +52,13 @@ def test_prompt_catalog_lists_no_prompt_that_is_gone():
         + ", ".join(sorted(dangling)))
 
 
+def test_grounding_guide_covers_panel_certification_before_audit():
+    guide = (ROOT / ".claude/skills/ground-protein-example/SKILL.md").read_text()
+    instructions, audit, _ = guide.partition("just audit-uniprot-grounding")
+    assert audit and "interpro_grouped_locations.json" in instructions
+    assert "just certify-interpro-frame --apply" in instructions
+
+
 def test_no_prompt_is_wrapped_as_a_skill():
     """#126 deleted `.claude/skills/goal/` because it SHADOWED the native `/goal`.
 

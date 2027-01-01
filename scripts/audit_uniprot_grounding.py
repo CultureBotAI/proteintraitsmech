@@ -79,7 +79,7 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 import yaml
 from fetch_interpro_frame import PANEL_TARGET_SET, target_proteins as panel_target_proteins
-from sidecar import is_complete as interpro_frame_is_complete
+from sidecar import is_complete as frame_is_complete
 from sidecar import targets_sha256 as panel_targets_digest
 from uniprot_record_content_gate import (
     DEFAULT_INTERPRO_XML as DEFAULT_CONTENT_GATE_INTERPRO_XML,
@@ -928,7 +928,7 @@ def _panel_stamp_problem(meta: Mapping[str, Any]) -> str | None:
             "carries only the interim top-level complete/targets marker, which records "
             "no target-set identity"
         )
-    if not interpro_frame_is_complete(dict(meta)):
+    if not frame_is_complete(dict(meta)):
         return "is not stamped complete (a canary, checkpoint, failed or pre-marker crawl)"
     target_set = meta["completeness"].get("target_set")
     if target_set != PANEL_TARGET_SET:
@@ -1058,9 +1058,8 @@ def discover_candidates(
 
     profiles, duplicate_profiles = _load_profiles(profiles_path, wanted_accessions)
     residue, residue_meta = _load_sidecar(residue_frame_path, "proteins")
-    residue_stamp = residue_meta.get("completeness")
-    if (isinstance(residue_stamp, dict) and residue_stamp.get("complete") is not True) or (
-        residue_stamp is None and residue_meta.get("complete") is False
+    if ("completeness" in residue_meta and not frame_is_complete(residue_meta)) or (
+        "completeness" not in residue_meta and residue_meta.get("complete") is False
     ):
         # A residue frame stamped incomplete (a truncated or aborted query) is refused.
         # An unstamped frame is accepted: a protein missing from it is reported as

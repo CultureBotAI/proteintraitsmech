@@ -5,6 +5,25 @@ issue: "#7 follow-up — what the protein map should be built from"
 
 # The protein map was 44% GO, and it was measurably worse for it
 
+## CATH labels on the current map (#731)
+
+The protein and sequence maps now use the most frequent top-level class
+among a protein’s distinct CATH assignments. Ties go to the lower class
+number. On the protein map, 3,545 of 68,657 labels changed. The coordinates
+and point order stayed the same.
+
+On the 58,999 proteins with a CATH assignment, I used the same 25 nearest
+neighbours for both label sets in the saved 50-dimensional TF-IDF/SVD
+space. The query protein is excluded. The share of neighbours in the same
+class rose from 84.28% to 84.61%. Dividing by the sum of squared class
+frequencies gives 2.408× and 2.434× respectively.
+
+The historical comparisons below used the first CATH assignment in sorted
+order. Their input matrices and protein sets differ from the current map.
+The numbers below describe those earlier runs.
+
+## Original feature comparison
+
 The protein map positions each Swiss-Prot protein by the corpus traits it
 carries. It was built from *every* corpus trait the protein has — signatures
 (Pfam / InterPro / CDD / PROSITE / CATH / NCBIfam …) **and** GO/EC annotations.

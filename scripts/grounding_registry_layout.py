@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import errno
-import fcntl
 import hashlib
 import io
 import json
@@ -628,6 +627,12 @@ def registry_lock(directory: Path | str) -> Iterator[Path | None]:
         yield None
         return
     lock_path = directory / LOCK_NAME
+    try:
+        import fcntl
+    except ImportError as error:
+        raise RegistryLayoutError(
+            "registry_lock_unavailable", "registry writes require fcntl.flock", lock_path
+        ) from error
     descriptor, writable = _open_lock_file(lock_path)
     try:
         try:

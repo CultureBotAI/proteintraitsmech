@@ -177,6 +177,12 @@ def _args(case: dict, *, apply: bool = False) -> list[str]:
     return args
 
 
+def test_finalizer_refuses_abbreviated_apply(tmp_path):
+    with pytest.raises(SystemExit) as error:
+        finalizer._parser().parse_args([*_args(_case(tmp_path)), "--appl"])
+    assert error.value.code == 2
+
+
 def test_dry_run_then_apply_writes_canonical_ledger_and_completed_tsv(tmp_path, capsys):
     case = _case(tmp_path)
     assert finalizer.main(_args(case)) == 0

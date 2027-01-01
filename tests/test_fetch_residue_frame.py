@@ -66,6 +66,18 @@ def test_a_cap_equal_to_the_reported_total_is_not_truncation(tmp_path, monkeypat
     assert status == 0 and _stamp(out)["complete"] is True
 
 
+@pytest.mark.parametrize(("total", "truncated"), [("3", False), ("4", True), ("?", True)])
+def test_query_limit_uses_response_header(monkeypatch, total, truncated):
+    from io import BytesIO
+
+    response = BytesIO(json.dumps({"results": ENTRIES}).encode())
+    response.headers = {"X-Total-Results": total}
+    monkeypatch.setattr(R.urllib.request, "urlopen", lambda *a, **kw: response)
+    status = {}
+    assert list(R.stream("q", limit=3, status=status)) == ENTRIES
+    assert status["truncated"] is truncated
+
+
 def test_a_cap_without_a_reported_total_counts_as_truncation(tmp_path, monkeypatch):
     status, out = _run(tmp_path, monkeypatch, "--limit", "3", total=None)
     assert status == 0 and _stamp(out)["complete"] is False
@@ -82,6 +94,46 @@ def test_fetch_residue_frame_parser_refuses_abbreviations(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["fetch_residue_frame.py", "--app"])
     with pytest.raises(SystemExit):
         R.main()
+
+
+@pytest.mark.parametrize("mode", ["crawl", "resume", "truncated"])
+def test_failed_top_up_is_incomplete_and_retryable(tmp_path, monkeypatch, mode):
+    out = tmp_path / "residue.json"
+    args = [str(SCRIPT), "--top-up", "--out", str(out), "--apply"]
+    if mode != "crawl":
+        previous = {"complete": mode != "truncated", "queries": ["q"],
+                    "truncated_queries": ["q"] if mode == "truncated" else []}
+        out.write_text(json.dumps(R.sidecar.wrap("proteins", {}, "UniProt", "2026_03", previous)))
+    else:
+        args.extend(["--query", "q"])
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(R.sidecar, "uniprot_release", lambda: "2026_03")
+    monkeypatch.setattr(R.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(R, "corpus_exemplars_missing",
+                        lambda frame, absent: sorted({"P00001", "P00002"} - frame.keys() - absent))
+
+    def get(url):
+        # The batch and first singleton fail. The second returns a confirmed absence.
+        if "P00001" in url:
+            return None, ""
+        return {"results": []}, ""
+
+    monkeypatch.setattr(R, "_get", get)
+    assert R.main() == 0
+    meta = json.loads(out.read_text())["_meta"]
+    assert meta["completeness"]["complete"] is False
+    assert meta["absent"] == ["P00002"]
+    assert meta["completeness"]["failed_accessions"] == ["P00001"]
+
+    def retry(url):
+        assert "P00001" in url and "P00002" not in url
+        return {"results": [ENTRIES[1]]}, ""
+
+    monkeypatch.setattr(R, "_get", retry)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--top-up", "--out", str(out), "--apply"])
+    assert R.main() == 0
+    assert _stamp(out)["complete"] is (mode != "truncated")
+    assert "P00001" in json.loads(out.read_text())["proteins"]
 
 
 # ------------------------------------------------ top-up-only inheritance (#1108)

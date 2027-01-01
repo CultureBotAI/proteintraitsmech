@@ -1134,6 +1134,9 @@ def test_audit_refuses_a_frame_with_only_the_interim_top_level_marker(tmp_path, 
     ("meta", "refused"),
     [
         ({"completeness": {"complete": False, "truncated_queries": ["q"]}}, True),
+        ({"completeness": True}, True),
+        ({"completeness": []}, True),
+        ({"completeness": None}, True),
         ({"complete": False}, True),  # interim marker
         ({"completeness": {"complete": True}}, False),
         ({}, False),  # unstamped: a missing protein is reported, never read as negative

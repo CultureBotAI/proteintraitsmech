@@ -614,6 +614,25 @@ except layout.RegistryLayoutError as error:
 """
 
 
+def test_read_only_validator_imports_without_fcntl(tmp_path: Path) -> None:
+    code = """
+import sys
+sys.modules["fcntl"] = None
+import validate_uniprot_grounding as validator
+assert not validator.layout.registry_exists("missing.jsonl")
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=tmp_path,
+                   env={**os.environ, "PYTHONPATH": str(SCRIPTS)})
+
+
+def test_missing_fcntl_refuses_writes_before_creating_a_lock(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    with pytest.raises(RegistryLayoutError, match="registry_lock_unavailable"):
+        with layout.registry_lock(tmp_path):
+            pytest.fail("unlocked writer")
+    assert not (tmp_path / layout.LOCK_NAME).exists()
+
+
 def test_registry_lock_second_holder_in_a_subprocess_fails_fast(tmp_path: Path) -> None:
     with layout.registry_lock(tmp_path) as lock_path:
         assert lock_path == tmp_path / layout.LOCK_NAME
@@ -747,10 +766,12 @@ def test_registry_lock_refuses_an_unusable_lock_file_cleanly(tmp_path: Path, kin
 
 
 def test_registry_lock_reports_a_filesystem_without_flock(tmp_path: Path, monkeypatch) -> None:
+    import fcntl
+
     def no_locks(descriptor: int, operation: int) -> None:
         raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
 
-    monkeypatch.setattr(layout.fcntl, "flock", no_locks)
+    monkeypatch.setattr(fcntl, "flock", no_locks)
     with pytest.raises(RegistryLayoutError) as caught:
         with layout.registry_lock(tmp_path):
             pytest.fail("the lock must not be granted")

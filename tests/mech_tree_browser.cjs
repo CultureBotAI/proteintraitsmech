@@ -17,6 +17,7 @@ function configureFixture() {
       {predicate: "is_a", target: "A", label: "Amber", url: "https://example.org/amber", targetLocal: true},
       {predicate: "references", target: "ext:sourced", label: "External label",
         url: "https://example.org/source", targetLocal: false},
+      {predicate: "references", target: "ext:identifier", url: "https://example.org/id", targetLocal: false},
       {predicate: "references", target: "ext:unresolved", targetLocal: false},
       {predicate: "references", target: "ext:unsupported", label: "Archive entry",
         url: "ftp://example.org/archive", targetLocal: false}
@@ -75,6 +76,9 @@ async function run() {
     await insecure.getByRole("link", {name: "Clear C"}).waitFor();
     await insecure.close();
     const cold = await browser.newPage();
+    const errors = [];
+    cold.on("pageerror", error => errors.push(error.message));
+    cold.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
     await cold.route("http://tree.test/**", serveLocalPage);
     const original = "#group=STRUCTURE&category=STRUCT_METAL_SITE&record=example";
     await cold.goto("http://tree.test/trait-tree.html" + original);
@@ -82,6 +86,12 @@ async function run() {
       "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + original);
     await cold.getByRole("link", {name: "Return to the local tree"}).click();
     await cold.getByRole("navigation", {name: "Category tree"}).getByRole("link", {name: "ProteinTraitsMech"}).waitFor();
+    const overview = cold.getByRole("region", {name: "Tree selection"});
+    await overview.getByRole("heading", {name: "Unknown classification"}).waitFor();
+    await overview.getByRole("link", {name: "Return to overview"}).click();
+    await overview.getByRole("heading", {name: "Largest categories"}).waitFor();
+    assert.equal(await overview.getByRole("alert").count(), 0);
+    assert.deepEqual(errors, []);
     await cold.close();
     for (const width of [1280, 390]) {
       const page = await browser.newPage({viewport: {width, height: 840}});
@@ -131,6 +141,10 @@ async function run() {
       const external = pane.getByRole("link", {name: "External label ext:sourced"});
       assert.equal(await external.getAttribute("href"), "https://example.org/source");
       assert.equal(await external.getAttribute("data-mt-route"), null);
+      const identifier = pane.getByRole("link", {name: "ext:identifier", exact: true});
+      assert.equal(await identifier.getAttribute("href"), "https://example.org/id");
+      assert.equal(await identifier.getAttribute("data-mt-route"), null);
+      assert.equal(await identifier.evaluate(el => el.classList.contains("mt-target")), true);
       assert.equal(await pane.getByRole("link", {name: "Source", exact: true}).getAttribute("href"),
         "https://example.org/amber");
       assert.equal(await pane.getByRole("link", {name: "ext:unresolved"}).count(), 0);

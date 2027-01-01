@@ -1941,11 +1941,13 @@ def _resolve_occurrence(
         source_intervals, source_interval_reasons = _normalise_intervals(raw_source_intervals)
         reasons.extend(source_interval_reasons)
         interpro_location_id = _clean_text(candidate.get("interpro_location_id")) or ""
-        if not isinstance(matches, dict):
+        if accession not in context.interpro:
             # The crawler stores a protein without matches as {}; a missing key means
             # the frame never reached this protein, which is not evidence of no match
             # (#1070). The row still fails closed, under a reason that says so.
             reasons.append("missing:interpro_frame_entry")
+        elif not isinstance(matches, dict):
+            reasons.append("invalid:interpro_frame_entry")
         elif raw_source_intervals is None:
             reasons.append("missing:exact_interpro_match")
         else:
