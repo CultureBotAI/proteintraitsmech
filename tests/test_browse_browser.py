@@ -121,3 +121,16 @@ def test_landing_heading_fits_inside_the_hero(page, width):
     assert size >= 28
     if width == 1280:
         assert size == pytest.approx(43.2)
+
+
+@pytest.mark.parametrize(("source", "url"), [
+    ("CDD:cd00112", "https://www.ncbi.nlm.nih.gov/Structure/cdd/cddsrv.cgi?uid=cd00112"),
+])
+def test_coordinate_source_links_to_the_accession(page, source, url):
+    page.goto(SITE + "browse.html")
+    href = page.evaluate("""id => {
+        const node = document.createElement('div');
+        node.innerHTML = renderTraitCoordinates({occ: [{source_trait_id: id, positions: [5]}]});
+        return node.querySelector('a')?.href;
+    }""", source)
+    assert href == url
