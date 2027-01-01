@@ -70,6 +70,7 @@ test("manifest-only groups and slice-aware pagination over two shards", async ()
 test("hash lookup and a single detail bucket expose directed typed relations, deduplicated", async () => {
   const {adapter, calls} = fixture();
   assert.deepEqual(await adapter.record("test:0"), {
+    group: "SEQUENCE", categories: ["SEQ_DOMAIN"],
     id: "test:0", label: "Trait 0", url: "https://example.test/nested/browse.html#record=test%3A0",
     relations: [
       {predicate: "parent_traits", target: "Pfam:CL0036"},

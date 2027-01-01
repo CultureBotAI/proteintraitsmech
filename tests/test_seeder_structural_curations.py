@@ -26,6 +26,35 @@ SEEDERS = [
 ]
 
 
+@pytest.mark.parametrize("trait", [
+    "ALLOSTERIC_ACTIVATOR_SITE",
+    "ALLOSTERIC_COVALENT_REGULATORY_SITE",
+    "ALLOSTERIC_CRYPTIC_POCKET",
+    "ALLOSTERIC_INHIBITOR_SITE",
+    "ALLOSTERIC_REGULATORY_SITE",
+    "ALLOSTERIC_SUBUNIT_INTERFACE_SITE",
+    "CATALYTIC_RESIDUE",
+    "CAVITY_SELECTIVITY_FILTER_PORE",
+    "CAVITY_SUBSTRATE_ACCESS_TUNNEL",
+    "CAVITY",
+    "CLEFT",
+    "GROOVE",
+    "METAL_BINDING_SITE",
+    "POCKET",
+    "PROTEIN_BINDING_SITE",
+    "TUNNEL",
+])
+def test_detection_guidance_is_interpretation(trait):
+    entry = curations.load_curations()[f"proteintraitsmech:{trait}"]
+    record = yaml.safe_load((curations.ROOT / entry["path"]).read_text())
+    seed = yaml.safe_load(entry["blocks"]["discussions"])
+    for source in (record, seed):
+        note, = (d for d in source["discussions"]
+                 if d["discussion_id"] == f"STRUCTURE_20261028_{trait}_DETECTION")
+        assert note["attaches_to"] == ["detection_methods"]
+        assert note["kind"] == "INTERPRETATION"
+
+
 @pytest.mark.parametrize("module,emit_name,items,owner", SEEDERS, ids=[row[3] for row in SEEDERS])
 def test_original_emissions_are_pinned_and_unrelated_records_are_unchanged(
     module, emit_name, items, owner, monkeypatch

@@ -13,7 +13,8 @@ function configureFixture() {
       {predicate: "is_a", target: "B", label: "Blue"},
       {predicate: "related_to", target: "ext:unknown"}
     ]},
-    B: {id: "B", label: "Blue", relations: [
+    B: {id: "B", label: "Blue", group: "colour", categories: ["optics"], relations: [
+      {predicate: "is_a", target: "C", label: "Clear"},
       {predicate: "is_a", target: "A", label: "Amber", url: "https://example.org/amber", targetLocal: true},
       {predicate: "references", target: "ext:sourced", label: "External label",
         url: "https://example.org/source", targetLocal: false},
@@ -21,13 +22,16 @@ function configureFixture() {
       {predicate: "references", target: "ext:unsupported", label: "Archive entry",
         url: "ftp://example.org/archive", targetLocal: false}
     ]},
-    C: {id: "C", label: "Clear", relations: []}
+    C: {id: "C", label: "Clear", group: "colour",
+      categories: otherCategories.map(category => category.id), relations: []}
   };
   let fail = true;
   window.ProteinTraitTree = {
     title: "Test Mech", groupsPartitionRecords: true,
     relationshipsNote: new URLSearchParams(location.search).get("note"),
-    groups: async () => [{id: "colour", label: "Colour", count: 3, children: [category, ...otherCategories]}],
+    groups: async () => new URLSearchParams(location.search).has("empty")
+      ? [{id: "empty", label: "Empty", count: 0, children: []}]
+      : [{id: "colour", label: "Colour", count: 3, children: [category, ...otherCategories]}],
     async records(group, cat, page) {
       if (group === "colour" && otherCategories.some(c => c.id === cat))
         return {items: [rows.C], total: 1, pages: 1, page: 1};
@@ -58,6 +62,27 @@ async function run() {
         return route.abort();
       return route.fulfill({path: path.join(__dirname, "../docs", asset)});
     }
+    const phone = await browser.newPage({viewport: {width: 320, height: 840}});
+    const longCategory = "STRUCT_HOMOLOGOUS_SUPERFAMILY";
+    const snapshot = {title: "Test Mech", records: [
+      {id: "A", label: "Amber", group: "Structure", categories: [longCategory, "Other"]}
+    ]};
+    const adapter = fs.readFileSync(path.join(__dirname, "../.claude/skills/mech-tree/assets/portable-adapter.js"), "utf8");
+    await phone.route("https://tree.test/**", route => {
+      if (new URL(route.request().url()).pathname === "/trait-tree-adapter.js")
+        return route.fulfill({contentType: "text/javascript",
+          body: adapter + `\nwindow.ProteinTraitTree = createPortableTree(${JSON.stringify(snapshot)});`});
+      return serveLocalPage(route);
+    });
+    await phone.goto("https://tree.test/trait-tree.html#record=A");
+    const membership = phone.locator(".mt-membership");
+    assert.equal(await membership.textContent(), "Categories in Structure: " + longCategory + ", Other");
+    const widths = await membership.evaluate(p => ({
+      text: p.scrollWidth, box: p.clientWidth, page: document.documentElement.scrollWidth
+    }));
+    assert.ok(widths.text <= widths.box && widths.page <= 320,
+      `320px membership: text ${widths.text}px, box ${widths.box}px, page ${widths.page}px`);
+    await phone.close();
     const insecure = await browser.newPage();
     await insecure.addInitScript(configureFixture);
     await insecure.route("http://tree.test/**", route => {
@@ -74,6 +99,23 @@ async function run() {
     await insecure.getByRole("link", {name: "Return to the local tree"}).click();
     await insecure.getByRole("link", {name: "Clear C"}).waitFor();
     await insecure.close();
+    const retry = await browser.newPage();
+    let requests = 0;
+    await retry.route("https://tree.test/**", route => {
+      if (route.request().url().endsWith("/facets.json") && ++requests === 1)
+        return route.fulfill({status: 503});
+      return serveLocalPage(route);
+    });
+    await retry.goto("https://tree.test/trait-tree.html");
+    await retry.getByRole("button", {name: "Retry"}).press("Enter");
+    const restored = retry.getByRole("heading", {name: "Largest categories"});
+    await restored.waitFor();
+    assert.equal(requests, 2);
+    assert.ok(await restored.evaluate(el => el === document.activeElement), "focus after Retry");
+    await retry.reload();
+    await restored.waitFor();
+    assert.ok(await retry.evaluate(() => document.activeElement === document.body), "no initial autofocus");
+    await retry.close();
     const cold = await browser.newPage();
     await cold.route("http://tree.test/**", serveLocalPage);
     const original = "#group=STRUCTURE&category=STRUCT_METAL_SITE&record=example";
@@ -95,11 +137,19 @@ async function run() {
           return route.fulfill({status: 404});
         return route.fulfill({path: path.join(__dirname, "../docs", asset)});
       });
+      await page.goto("https://tree.test/trait-tree.html?empty");
+      const disclosure = page.locator(".mt-branch");
+      await disclosure.waitFor();
+      assert.equal(await disclosure.evaluate(el => el.open), false, "empty group");
+      await page.goto("https://tree.test/trait-tree.html?empty#group=empty");
+      await page.getByRole("heading", {name: "Empty", exact: true}).waitFor();
+      assert.equal(await disclosure.evaluate(el => el.open), false, "empty group link");
       await page.goto("https://tree.test/trait-tree.html");
       await page.getByText("3 records · 10 categories across 1 group").waitFor();
       const pane = page.getByRole("region", {name: "Tree selection"});
       const nav = page.getByRole("navigation", {name: "Category tree"});
       const branch = nav.locator("summary");
+      assert.equal(await disclosure.evaluate(el => el.open), true, "populated group");
       const lastCategory = nav.getByRole("link", {name: "Tone 8 1"});
       assert.equal(await pane.getByRole("link", {name: /Tone 8/}).count(), 0);
       assert.equal(await lastCategory.isVisible(), true);
@@ -117,7 +167,9 @@ async function run() {
       await page.getByRole("button", {name: "Retry"}).click();
       const status = page.getByRole("status");
       await pane.getByRole("heading", {name: "Optics · Page 1 of 2"}).waitFor();
+      const firstPage = await page.evaluate(() => history.length);
       await pane.getByRole("link", {name: "Next"}).click();
+      assert.equal(await page.evaluate(() => history.length), firstPage + 1);
       await pane.getByRole("heading", {name: "Optics · Page 2 of 2"}).waitFor();
       assert.equal(await status.textContent(), "Optics · Page 2 of 2");
       await pane.getByRole("link", {name: "Previous"}).click();
@@ -139,6 +191,18 @@ async function run() {
       await archive.getByText("ext:unsupported", {exact: true}).waitFor();
       assert.equal(await archive.getByRole("link").count(), 0);
       const deepLink = page.url();
+      assert.equal(await pane.locator(".mt-membership").count(), 1);
+      assert.equal(await pane.locator(".mt-membership").textContent(), "Categories in Colour: Optics");
+      await pane.getByRole("link", {name: "Clear C"}).click();
+      await pane.getByRole("heading", {name: "Clear", exact: true}).waitFor();
+      assert.equal(await pane.locator(".mt-membership").textContent(),
+        "Categories in Colour: " + Array.from({length: 9}, (_, i) => "Tone " + i).join(", "));
+      assert.equal(await nav.locator("[aria-current]").count(), 0);
+      const origin = pane.getByRole("link", {name: /Return to category.*Optics/});
+      assert.equal(await origin.getAttribute("href"), "#group=colour&category=optics&page=2");
+      await pane.getByRole("button", {name: "Back"}).click();
+      await pane.getByRole("heading", {name: "Blue", exact: true}).waitFor();
+      assert.equal(page.url(), deepLink);
       await pane.getByRole("link", {name: "Amber A"}).click();
       await pane.getByRole("link", {name: "Blue B"}).click();
       await pane.getByRole("button", {name: "Back"}).click();
@@ -157,6 +221,19 @@ async function run() {
       await nav.getByRole("button", {name: "Open", exact: true}).click();
       await pane.getByText("This identifier has no local record.").waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      // A literal colon and its escaped spelling represent the same lookup.
+      await page.goto("https://tree.test/trait-tree.html?lookup#group=colour&category=tone-0");
+      await pane.getByRole("heading", {name: "Tone 0"}).waitFor();
+      await page.evaluate(() => { location.hash = "record=ext:unknown"; });
+      await pane.getByText("This identifier has no local record.").waitFor();
+      const entries = await page.evaluate(() => history.length);
+      const field = nav.getByLabel("Open a record by ID");
+      await field.fill("ext:unknown");
+      await field.press("Enter");
+      assert.equal(await page.evaluate(() => history.length), entries);
+      await page.goBack();
+      await pane.getByRole("heading", {name: "Tone 0"}).waitFor();
+      assert.equal(new URL(page.url()).hash, "#group=colour&category=tone-0");
       await page.goto("https://tree.test/trait-tree.html?fresh=1#record=unknown");
       await pane.getByRole("link", {name: "Category overview"}).waitFor();
       assert.equal(await pane.getByRole("button", {name: "Back"}).count(), 0);
@@ -167,15 +244,23 @@ async function run() {
       await returnToCategory.click();
       await pane.getByRole("button", {name: "Retry"}).click();
       await pane.getByRole("heading", {name: "Optics · Page 2 of 2"}).waitFor();
-      const note = "This tree shows classification. See the full record for links.";
+      for (const query of ["", "?note=", "?note=+%09+"]) {
+        await page.goto("https://tree.test/trait-tree.html" + query + "#record=C");
+        await pane.getByRole("heading", {name: "Clear"}).waitFor();
+        assert.equal(await pane.locator(".mt-muted").textContent(),
+          "No outgoing relationships are listed for this record.", query);
+      }
+      const note = "See <details> & more.";
       await page.goto("https://tree.test/trait-tree.html?note=" + encodeURIComponent(note) + "#record=C");
-      await pane.getByText(note).waitFor();
+      await pane.getByRole("heading", {name: "Clear"}).waitFor();
+      assert.equal(await pane.locator(".mt-muted").textContent(), note);
+      assert.equal(await pane.locator(".mt-muted *").count(), 0);
       await page.goto("https://tree.test/trait-tree.html?note=" + encodeURIComponent(note) + "#record=A");
       await pane.getByRole("link", {name: "Blue B"}).waitFor();
       assert.equal(await pane.getByText(note).count(), 0);
       await page.close();
     }
-    console.log("Mech tree interactions passed at 1280px and 390px.");
+    console.log("Mech tree interactions passed at 1280px and 390px. The 320px membership fits.");
   } finally { await browser.close(); }
 }
 
