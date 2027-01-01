@@ -2585,7 +2585,9 @@ def validate_membership_replay(
     """
 
     from uniprot_membership_snapshot import (
+        ARCHIVE_SCHEMA,
         MembershipSnapshotError,
+        archive_reference_sha256,
         find_exact_membership,
         membership_entry_sha256,
     )
@@ -2651,6 +2653,20 @@ def validate_membership_replay(
             )
             continue
         observed_digest = membership_entry_sha256(membership)
+        if membership.get("schema_version") == ARCHIVE_SCHEMA:
+            from ground_uniprot_examples import derive_candidate_id
+
+            archive = membership["database_cross_reference"]["archive"]
+            reference = (registry or {}).get(membership["protein_id"])
+            if (reference is None
+                    or archive_reference_sha256(reference) != archive["registry_row_sha256"]
+                    or derive_candidate_id(dict(evidence, uniprot_release=reference["uniprot_release"]))
+                    != archive["candidate_id"]):
+                findings.append(_finding(
+                    "archive_control_identity_mismatch",
+                    "archived reference or candidate differs from the pinned control",
+                    **context,
+                ))
         if evidence.get("provider_entry_sha256") != observed_digest:
             findings.append(
                 _finding(

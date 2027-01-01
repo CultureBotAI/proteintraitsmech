@@ -450,9 +450,23 @@ def compute_membership_id(value: Mapping[str, Any]) -> str:
     return MEMBERSHIP_ID_PREFIX + membership_entry_sha256(value)
 
 
+# Only the complete content address of the independently replayed #2006
+# control can be read without a REST endpoint. This pin covers the release,
+# acquisition, both member digests, primary, reaction, citations and identity.
+ARCHIVE_SCHEMA = "swissprot-dat-control-v1"
+ARCHIVE_CONTROL_SHA256 = "31af5c817fc62c94c261c93aa038ba7db51da8026c6790a839dfe5385d6937ec"
+
+
 def _validate_membership(value: object) -> list[str]:
     if not isinstance(value, dict):
         return ["membership row is not an object"]
+    if value.get("schema_version") == ARCHIVE_SCHEMA:
+        if (set(value) != {"membership_id", *_PAYLOAD_FIELDS} - {"api_endpoint"}
+                or membership_entry_sha256(value) != ARCHIVE_CONTROL_SHA256
+                or value["membership_id"] != compute_membership_id(value)
+                or fact_evidence_failure(value)):
+            return ["unknown or altered Swiss-Prot archive control"]
+        return []
     errors: list[str] = []
     missing = sorted(_ALLOWED_FIELDS - set(_OPTIONAL_PAYLOAD_FIELDS) - set(value))
     unknown = sorted(set(value) - _ALLOWED_FIELDS)
@@ -731,9 +745,8 @@ def load_memberships(path: Path) -> list[dict[str, Any]]:
     return merge_memberships(rows)
 
 
-# The two immutable, privately replayed #2007 observations. These are preview
-# inputs only. Neither serialized archive facts nor a new acquisition mode
-# are admitted by load_memberships, merge_memberships or the promoter.
+# The two immutable, privately replayed #2007 observations. Preview rows
+# never enter the registry. Only the control has a separate admission route.
 _RHEA_PREVIEWS = {
     "control": "42d0dcf11748b766bd0465d8eb641dc97d5ef2868b123c13339b46c5cd9e6f20",
     "panel": "8372172401898f1c87d878f08489f1f9aacacea836d504aea403fe33a6ba08ff",
@@ -800,6 +813,31 @@ class ArchivedRheaPreview:
             fact["membership_id"] = compute_membership_id(fact)
             return fact
         return None
+
+
+def archive_reference_sha256(reference: Mapping[str, Any]) -> str:
+    """Hash the exact registry row in the original archive report encoding."""
+    return hashlib.sha256((canonical_json(dict(reference)) + "\n").encode()).hexdigest()
+
+
+def archive_control(receipt: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Reconstruct the one eligible selector and proof from the pinned control."""
+    proof = ArchivedRheaPreview("control", receipt)
+    observation, = proof.observations()
+    candidate = observation["candidate"]
+    fact = proof.lookup(candidate["protein_id"], candidate["trait_id"],
+                        candidate["sequence_release"], candidate["sequence_sha256"])
+    if not fact or observation["prior_status"] != "HOLD_RELEASE_CONFLICT":
+        raise MembershipSnapshotError("missing archive control or prior hold")
+    report = json.loads(receipt)
+    fact["schema_version"] = ARCHIVE_SCHEMA
+    fact["database_cross_reference"]["archive"].update({
+        "source": report["source"], "directions_sha256": report["directions"],
+        "registry_row_sha256": observation["registry_row_sha256"],
+        "trait_sha256": observation["trait_sha256"], "prior_status": observation["prior_status"],
+    })
+    fact["membership_id"] = compute_membership_id(fact)
+    return observation, fact
 
 
 def find_exact_membership(

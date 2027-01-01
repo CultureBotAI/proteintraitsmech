@@ -141,8 +141,8 @@ _CONTENT_GATE_CANDIDATE_FIELDS = (
 # Both are replayed from the same content-addressed snapshot (#652).
 _UNIPROT_FACT_METHODS = frozenset({"SOURCE_MEMBERSHIP", "SOURCE_ANNOTATION"})
 # The validator keeps ComplexPortal and Rhea's source-native lanes receipt-locked. The
-# UniProt lane opened for them (and for GO) is admitted only from a verified UniProt
-# fetch receipt that binds the exact staging membership bytes (#973).
+# REST lane requires the verified batch receipt (#973). The one archive control
+# has a separate, explicit replay gate and cannot be mixed into a REST batch.
 _UNIPROT_RECEIPT_REQUIRED_NAMESPACES = frozenset({"ComplexPortal", "RHEA", "GO"})
 
 _MEMBERSHIP_RESOLUTION_REASONS = {
@@ -2711,6 +2711,8 @@ def _review_flags(row: dict[str, Any]) -> list[str]:
     """Return deterministic flags whose cases the review protocol samples exhaustively."""
 
     flags: list[str] = []
+    if row.get("archive_control"):
+        flags.extend(["SWISSPROT_DAT_CONTROL", "PRIOR_HOLD_RELEASE_CONFLICT"])
     preview = row.get("archive_review_only")
     if isinstance(preview, dict):
         flags.append("ARCHIVE_PREVIEW_ONLY_NO_REST_RECEIPT")
@@ -4492,6 +4494,7 @@ def _validate_durable_paths(args: argparse.Namespace, traits_root: Path) -> None
         args.sifts_registry,
         args.fetch_request_plan,
         args.fetch_receipt,
+        getattr(args, "archived_rhea_control", None),
         args.interpro_xml,
         args.pfam_clans,
         args.pfam_types,
@@ -5141,6 +5144,17 @@ def promote(args: argparse.Namespace) -> int:
             "review protocol leaves alternatives undecided in an approved trait record: " + detail
         )
     selected = [by_id[key] for key in sorted(approved)]
+    archive_fact = None
+    if getattr(args, "archived_rhea_control", None) is not None:
+        from archived_rhea_control import verify
+
+        try:
+            archive_fact = verify(args, selected)
+        except (KeyError, ValueError, OSError) as exc:
+            raise GroundingError(f"invalid archive control: {exc}") from exc
+    elif (getattr(args, "archive_history", None) or getattr(args, "archive_owner_cleared", False)
+          or any("archive_control" in row or "archive_review_only" in row for row in selected)):
+        raise GroundingError("archive evidence requires explicit --archived-rhea-control replay")
     traits_root = args.traits.resolve()
     sfld_candidates = sorted(
         row["candidate_id"]
@@ -5317,10 +5331,18 @@ def promote(args: argparse.Namespace) -> int:
     membership_text = ""
     membership_changed = False
     if membership_selected:
-        _verify_uniprot_fact_receipt(args, selected)
+        if archive_fact is None:
+            _verify_uniprot_fact_receipt(args, selected)
         staging_memberships = _load_membership_rows(
             args.membership_registry.resolve(), required=True
         )
+        from uniprot_membership_snapshot import ARCHIVE_SCHEMA
+
+        if archive_fact is not None:
+            if not _same_json_value(staging_memberships, [archive_fact]):
+                raise GroundingError("archive membership changed during promotion")
+        elif any(fact["schema_version"] == ARCHIVE_SCHEMA for fact in staging_memberships):
+            raise GroundingError("archive membership outside the control replay")
         existing_memberships, durable_membership_digest = _load_durable_memberships(
             args.durable_membership_registry.resolve()
         )
@@ -5729,6 +5751,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     promoter.add_argument("--resolved", type=Path, required=True)
     promoter.add_argument("--approved", type=Path, required=True)
+    promoter.add_argument("--archived-rhea-control", type=Path,
+                          help="original pinned #2007 control receipt for archive-only replay")
+    promoter.add_argument("--archive-history", type=Path,
+                          help="PTM checkout holding prior review batches and structured reviews")
+    promoter.add_argument("--archive-owner-cleared", action="store_true",
+                          help="attest separate owner clearance for the exact archive approval digest")
     promoter.add_argument(
         "--approved-sha256", help="independently supplied SHA-256 of the complete --approved TSV"
     )
