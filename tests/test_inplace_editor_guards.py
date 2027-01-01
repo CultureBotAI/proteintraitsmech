@@ -46,6 +46,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 EDITORS = [
     "curate_actn1_calcium_affinity",
     "curate_structural_traits",
+    "repair_text",
     "repair_cdd_errata",
     "repair_complexportal_errata",
     "backfill_source_definitions",

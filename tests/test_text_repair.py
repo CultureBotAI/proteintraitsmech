@@ -216,6 +216,50 @@ def test_surnames_come_from_the_table_not_a_rule(damaged, restored):
     assert repair_lossy(damaged) == restored
 
 
+def test_audit_fails_only_for_repairable_lossy_text(tmp_path, monkeypatch, capsys):
+    import audit_text_quality as audit
+
+    monkeypatch.setattr(sys, "argv", ["audit-text", str(tmp_path)])
+    (tmp_path / "residue.yaml").write_text("label: undecided�\n")
+    assert audit.main() == 0
+    assert "repairable" in capsys.readouterr().out
+    (tmp_path / "repair.yaml").write_text("label: H�chler\n")
+    assert audit.main() == 1
+    out = capsys.readouterr().out.splitlines()
+    assert any(line.split()[:2] == ["repairable", "1"] for line in out)
+    assert any("U+FFFD (lossy)" in line and line.split()[2] == "2" for line in out)
+
+
+def test_repair_text_is_a_guarded_dry_run_and_reaches_a_fixed_point(tmp_path, monkeypatch, capsys):
+    import repair_text
+    import record_io
+
+    monkeypatch.setattr(repair_text, "TRAITS", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["repair-text"])
+    target = tmp_path / "target.yaml"
+    before = "label: H�chler\r\nnotes: undecided�\r\n".encode()
+    target.write_bytes(before)
+    validated = []
+    monkeypatch.setattr(record_io, "validate_record_candidate",
+                        lambda path, candidate: validated.append((path, candidate.read_bytes())))
+    assert repair_text.main() == 0
+    assert "would repair" in capsys.readouterr().out
+    assert target.read_bytes() == before and not validated
+
+    monkeypatch.setattr(sys, "argv", ["repair-text", "--apply"])
+    assert repair_text.main() == 0
+    after = before.replace("H�chler".encode(), "Hächler".encode())
+    assert target.read_bytes() == after
+    assert repair_text.main() == 0
+    assert validated == [(target, after)]
+
+    curated = before + b"mapping_status: REVIEWED\r\n"
+    target.write_bytes(curated)
+    assert repair_text.main() == 1
+    assert target.read_bytes() == curated
+    assert validated == [(target, after)]
+
+
 def test_names_that_are_not_confident_are_left_alone():
     """Whatever is in UNRESOLVED stays damaged — `just audit-text` keeps counting it.
 

@@ -468,13 +468,13 @@ audit-graphs-warnings *args:
 score-graphs *args:
     uv run python scripts/score_causal_graphs.py {{args}}
 
-# Reports encoding damage by source and kind. Separates REVERSIBLE damage (mojibake, C1
-# controls — repair_mojibake undoes these, and a non-zero count exits 1) from U+FFFD,
-# which is lossy: the original bytes are gone, so it is reported as a fact rather than a
-# failure. See #139.
-# Audit text-encoding damage
+# Fail on reversible damage and unapplied errata. Count remaining lossy marks separately.
 audit-text *args:
     uv run python scripts/audit_text_quality.py {{args}}
+
+# Preview the errata sweep. --apply validates each change and leaves curated records for review.
+repair-text *args:
+    uv run python scripts/repair_text.py {{args}}
 
 # Audit whether definitions read as prose (#149). Fails on definitions WE composed;
 # reports, without failing, the same defects in curator-written source abstracts we
