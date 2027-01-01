@@ -105,6 +105,20 @@ def load_names():
 def rid(chid): return f"proteintraitsmech:COFACTOR_REQ_CHEBI_{chid}"
 
 
+# Apply only to the named ChEBI entry and the affected source phrase.
+_DEFINITION_EDITS = {
+    "17489": ("having having adenine", "having adenine"),
+}
+
+
+def cofactor_definition(chid, defn):
+    text = defn.get(chid, "")
+    if chid in _DEFINITION_EDITS:
+        old, new = _DEFINITION_EDITS[chid]
+        return text.replace(old, new, 1)
+    return text
+
+
 def build(chid, name, defn, parent_curie, is_role, roles=()):
     lab = f"{name} cofactor class" if is_role else f"requires {name}"
     if is_role:
@@ -112,7 +126,7 @@ def build(chid, name, defn, parent_curie, is_role, roles=()):
     else:
         rn = ", ".join(r for r in roles) if roles else "cofactor"
         d = f"The functional requirement for {name} (CHEBI:{chid}) as a {rn}."
-    extra = defn.get(chid, "")
+    extra = cofactor_definition(chid, defn)
     if extra:
         d = f"{d} {extra}"
     lines = [f"identifier: {rid(chid)}", f"label: {yaml_escape(lab)}"]

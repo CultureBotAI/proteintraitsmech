@@ -1,0 +1,36 @@
+"""ChEBI wording corrections apply to a specific ID and source text on reseed."""
+
+from pathlib import Path
+import sys
+
+import pytest
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import seed_chebi_cofactor as chebi
+import seed_cofactor_alignment as alignment
+from record_io import merge_on_reseed
+
+
+@pytest.mark.parametrize("chid, imported, corrected", [
+    ("17489",
+     "A 3',5'-cyclic purine nucleotide having having adenine as the nucleobase.",
+     "A 3',5'-cyclic purine nucleotide having adenine as the nucleobase."),
+])
+def test_cofactor_wording(chid, imported, corrected):
+    path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")
+    current = path.read_text()
+    record = yaml.safe_load(current)
+    name = record["label"].removeprefix("requires ")
+
+    def emit(key, text):
+        if chid in {"17489", "16356"}:
+            return alignment.build_aligned(key, name, {key: text}, {"category": "energy_cofactors"})
+        return chebi.build(key, name, {key: text}, "", is_role=False)
+
+    fresh = emit(chid, imported)
+    assert yaml.safe_load(fresh)["definition"].endswith(corrected)
+    assert corrected in record["definition"]
+    assert yaml.safe_load(emit("1", imported))["definition"].endswith(imported)
+    assert yaml.safe_load(emit(chid, "Updated source."))["definition"].endswith("Updated source.")
+    assert yaml.safe_load(merge_on_reseed(current, fresh))["definition"].endswith(corrected)
