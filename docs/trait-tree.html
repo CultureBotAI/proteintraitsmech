@@ -38,32 +38,43 @@
   <script src="trait-tree-adapter.js"></script>
   <script>
     const tree = document.getElementById("mech-tree");
-    const supportsGzip = typeof DecompressionStream === "function";
-    if (!globalThis.crypto?.subtle || !supportsGzip) {
+    const needsHttps = !globalThis.crypto?.subtle;
+    if (needsHttps || typeof DecompressionStream !== "function") {
       const recovery = document.getElementById("record-recovery");
-      if (!supportsGzip) {
-        document.getElementById("lookup-requirement").textContent =
-          "This browser cannot open compressed record data. Use a browser with gzip decompression support (DecompressionStream).";
-        document.getElementById("published-record").hidden = true;
-      }
-      function updateRecordRecovery() {
+      const lookup = ProteinTraitTree.record;
+      function updateRecordRecovery(id, gzipError) {
         const params = new URLSearchParams(location.hash.slice(1));
-        const needsLookup = Boolean(params.get("record"));
-        recovery.hidden = !needsLookup;
-        tree.hidden = needsLookup;
-        if (needsLookup) {
+        const record = params.get("record");
+        if (id && id !== record) return; // The reader navigated away during lookup.
+        const blocked = Boolean(record && (needsHttps || gzipError));
+        recovery.hidden = !blocked;
+        tree.hidden = blocked;
+        if (!blocked) return;
+        if (gzipError) {
+          document.getElementById("lookup-requirement").textContent = gzipError.message;
+          document.getElementById("published-record").hidden = true;
+        } else {
           document.getElementById("published-record").href =
             "https://culturebotai.github.io/proteintraitsmech/trait-tree.html" + location.hash;
-          params.delete("record");
-          document.getElementById("local-category").href = "#" + params;
         }
+        params.delete("record");
+        document.getElementById("local-category").href = "#" + params;
+        if (id) recovery.focus();
       }
-      ProteinTraitTree.record = () => {
-        updateRecordRecovery();
-        recovery.focus();
+      ProteinTraitTree.record = async id => {
+        if (needsHttps) {
+          updateRecordRecovery(id);
+        } else {
+          // Only the selected row knows whether its detail file is compressed.
+          try { return await lookup(id); }
+          catch (error) {
+            if (error.code !== "GZIP_UNAVAILABLE") throw error;
+            updateRecordRecovery(id, error);
+          }
+        }
         return null;
       };
-      window.addEventListener("hashchange", updateRecordRecovery);
+      window.addEventListener("hashchange", () => updateRecordRecovery());
       updateRecordRecovery();
     }
     MechTree.mount(tree, ProteinTraitTree);

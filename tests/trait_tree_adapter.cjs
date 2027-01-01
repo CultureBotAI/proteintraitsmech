@@ -102,12 +102,17 @@ test("served build canary recovers the alcohol dehydrogenase parent", {skip: !pr
   assert.ok(record.relations.some(r => r.predicate === "biolink:subclass_of" && r.target === "EC:1.1.1.-"));
 });
 
-test("explains a browser without gzip decoding and lets the reader retry", async () => {
-  const {adapter} = fixture();
+test("without gzip, plain details still open and compressed records can be retried", async () => {
+  const {adapter, files} = fixture();
+  files.get("records.SEQUENCE.SEQ_DOMAIN.00.json")[1].df = "detail/119.json";
+  files.set("detail/119.json", {"test:1": {pt: ["old:parent"]}});
   const native = globalThis.DecompressionStream;
   try {
     globalThis.DecompressionStream = undefined;
-    await assert.rejects(adapter.record("test:0"), /browser cannot open compressed record data/i);
+    await assert.rejects(adapter.record("test:0"), {
+      code: "GZIP_UNAVAILABLE", message: /browser cannot open compressed record data/i
+    });
+    assert.equal((await adapter.record("test:1")).relations[0].target, "old:parent");
   } finally {
     globalThis.DecompressionStream = native;
   }

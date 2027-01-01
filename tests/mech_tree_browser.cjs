@@ -83,6 +83,47 @@ async function run() {
     await cold.getByRole("link", {name: "Return to the local tree"}).click();
     await cold.getByRole("navigation", {name: "Category tree"}).getByRole("link", {name: "ProteinTraitsMech"}).waitFor();
     await cold.close();
+
+    // The listing, not the browser alone, determines whether a record needs gzip.
+    const archive = await browser.newPage();
+    await archive.addInitScript(() => {
+      window.PTM_TREE_BASE = "/archive/";
+      window.DecompressionStream = undefined;
+    });
+    const axis = "FUNCTION", cat = "FUNC_ENZYMATIC_ACTIVITY";
+    const file = "records.function.json", id = "EC:1.1.1.1";
+    const data = {
+      "facets.json": {
+        shards: [{file, axis, categories: [cat], count: 2}],
+        lookup: {directory: "lookup", algorithm: "sha256-first16-mod", buckets: 1}
+      },
+      "lookup/0000.json": {[id]: file, "EC:2": file},
+      [file]: [
+        {axis, cat, id, label: "alcohol dehydrogenase", df: "detail/119.json"},
+        {axis, cat, id: "EC:2", label: "Compressed", df: "detail/002.json.gz"}
+      ],
+      "detail/119.json": {[id]: {pt: [["EC:1.1.1.-", "biolink:subclass_of"]]}}
+    };
+    await archive.route("https://tree.test/**", route => {
+      const url = new URL(route.request().url());
+      if (!url.pathname.startsWith("/archive/data/")) return serveLocalPage(route);
+      const item = data[url.pathname.slice("/archive/data/".length)];
+      return item ? route.fulfill({json: item}) : route.fulfill({status: 404});
+    });
+    const category = "#group=" + axis + "&category=" + cat;
+    await archive.goto("https://tree.test/trait-tree.html" + category + "&record=" + id);
+    await archive.locator(".mt-primary-id:visible, #record-recovery:visible").first().waitFor();
+    assert.equal(await archive.locator("#record-recovery").isVisible(), false, "plain archive needs no gzip");
+    await archive.getByRole("link", {name: "EC:1.1.1.-", exact: true}).waitFor();
+    await archive.getByRole("link", {name: "Return to category"}).click();
+    await archive.getByRole("link", {name: "Compressed EC:2"}).click();
+    await archive.getByText(/browser cannot open compressed record data/i).waitFor();
+    assert.equal(await archive.locator("#published-record").isVisible(), false);
+    await archive.getByRole("link", {name: "Return to the local tree"}).click();
+    await archive.getByRole("link", {name: "alcohol dehydrogenase " + id}).click();
+    await archive.getByRole("heading", {name: "alcohol dehydrogenase"}).waitFor();
+    await archive.close();
+
     for (const width of [1280, 390]) {
       const page = await browser.newPage({viewport: {width, height: 840}});
       await page.addInitScript(configureFixture);
