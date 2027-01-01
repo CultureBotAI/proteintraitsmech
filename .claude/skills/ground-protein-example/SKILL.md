@@ -90,12 +90,13 @@ first). Absence of `qualification_status` means `LEGACY_UNVERIFIED`.
 
 ### 2. Refresh the candidate queue
 
-Check the three provider artifacts first — all are gitignored and regenerable, so
+Check the local provider files first — all are gitignored and regenerable, so
 a fresh checkout has none of them:
 
 ```bash
 ls -l data/raw/align_cache/residue_frame.json \
       data/raw/align_cache/interpro_frame.json \
+      data/raw/align_cache/interpro_grouped_locations.json \
       data/profiles/profiles.jsonl
 ```
 
@@ -104,13 +105,20 @@ network-bound part of this workflow — `fetch_interpro_frame.py`'s own docstrin
 puts its crawl at 15,120 protein calls. Regenerating them is a batch: canary one
 before fanning out, and get authorization first.
 
+The audit requires matching completeness stamps on the compact and grouped
+InterPro frames for the organism panel. For a finished panel crawl that predates
+the stamps, run `just certify-interpro-frame` offline. Only if it confirms full
+coverage, run `just certify-interpro-frame --apply` to stamp both files. This
+changes their byte digests. If targets are missing, finish the crawl first.
+Use `--allow-incomplete-interpro-frame` only for diagnostics.
+
 ```bash
 just audit-uniprot-grounding
 ```
 
 Read-only once its inputs exist. Writes
-`reports/uniprot-grounding/candidates.jsonl` (gitignored) from the three provider
-artifacts and their release stamps. Candidacy is derived from what the providers
+`reports/uniprot-grounding/candidates.jsonl` (gitignored) from the provider
+files and their release stamps. Candidacy is derived from what the providers
 assert about the protein, not from sequence similarity.
 
 ### 3. Find the record's alternatives, and choose the organism
