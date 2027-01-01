@@ -3127,12 +3127,14 @@ def _go_promotion(local_sources, monkeypatch):
     return facts, approved
 
 
-def _fake_receipt(local_sources, monkeypatch, *, mode="UNIPROT_REST", membership_bytes=None):
+def _fake_receipt(local_sources, monkeypatch, *, mode="UNIPROT_REST", membership_bytes=None,
+                  registry_bytes=None):
     import fetch_uniprot_registry
 
     def verify(*, receipt_path, request_plan_path):
         return SimpleNamespace(
             request_plan={"acquisition_mode": mode},
+            protein_registry_jsonl_bytes=registry_bytes or local_sources["source_registry"].read_bytes(),
             membership_registry_jsonl_bytes=(
                 local_sources["membership"].read_bytes()
                 if membership_bytes is None
@@ -3144,6 +3146,29 @@ def _fake_receipt(local_sources, monkeypatch, *, mode="UNIPROT_REST", membership
     plan = local_sources["membership"].with_name("plan.json")
     receipt = local_sources["membership"].with_name("receipt.json")
     return ["--fetch-request-plan", str(plan), "--fetch-receipt", str(receipt)]
+
+
+def test_promotion_rechecks_fragment_even_after_a_fresh_approval(local_sources):
+    _set_registry_fragment(local_sources, True)
+    assert ground.main(_resolve_args(local_sources)) == 0
+    row = _resolved(local_sources)
+    row["uniprot_fragment"] = False
+    row["resolution_digest"] = ground._resolution_digest(row)
+    _jsonl(local_sources["resolved"], [row])
+    approved = local_sources["review"].with_name("approved.tsv")
+    _write_decisions(approved, [(row, "APPROVED")])
+    with pytest.raises(ground.GroundingError, match="mismatch:uniprot_fragment"):
+        ground.promote(ground._parser().parse_args(_promote_args(local_sources, approved)))
+
+
+def test_promotion_checks_fragment_against_verified_fetch_bytes(local_sources, monkeypatch):
+    _, approved = _go_promotion(local_sources, monkeypatch)
+    fetched = _jsonl_rows(local_sources["source_registry"])[0]
+    fetched["fragment"] = True
+    receipt = _fake_receipt(local_sources, monkeypatch, registry_bytes=json.dumps(fetched).encode())
+    with pytest.raises(ground.GroundingError, match="mismatch:uniprot_fragment"):
+        ground.promote(ground._parser().parse_args(_promote_args(local_sources, approved) + receipt))
+    assert not local_sources["durable_membership"].exists()
 
 
 def test_go_promotion_needs_a_receipt_bound_membership_snapshot(local_sources, monkeypatch):
