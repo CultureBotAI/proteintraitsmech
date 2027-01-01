@@ -43,6 +43,8 @@ GO annotation can never be recorded as a membership or the reverse.
 
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import dataclass
 import hashlib
 import json
 import math
@@ -727,8 +729,64 @@ def load_memberships(path: Path) -> list[dict[str, Any]]:
     return merge_memberships(rows)
 
 
+# The two immutable, privately replayed #2007 observations. These are preview
+# inputs only. Neither serialized archive facts nor a new acquisition mode
+# are admitted by load_memberships, merge_memberships or the promoter.
+_RHEA_PREVIEWS = {
+    "control": "42d0dcf11748b766bd0465d8eb641dc97d5ef2868b123c13339b46c5cd9e6f20",
+    "panel": "8372172401898f1c87d878f08489f1f9aacacea836d504aea403fe33a6ba08ff",
+}
+
+
+@dataclass(frozen=True)
+class ArchivedRheaPreview:
+    """An in-memory view of a pinned report, never a REST membership registry."""
+
+    stage: str
+    receipt: bytes
+
+    def observations(self) -> list[dict[str, Any]]:
+        if type(self.receipt) is not bytes or hashlib.sha256(self.receipt).hexdigest() != _RHEA_PREVIEWS.get(self.stage):
+            raise MembershipSnapshotError("unknown or altered archive preview")
+        report = json.loads(self.receipt)
+        rows = [r for r in report["rows"] if r["assessment"] == "review_reaction"]
+        counts = Counter(r["candidate"]["trait_id"] for r in rows)
+        return [r for r in rows if counts[r["candidate"]["trait_id"]] == 1]
+
+    def lookup(self, protein_id, trait, release, checksum):
+        for row in self.observations():
+            candidate = row["candidate"]
+            if (candidate["protein_id"], candidate["trait_id"], candidate["sequence_release"],
+                    candidate["sequence_sha256"]) != (protein_id, trait, release, checksum):
+                continue
+            # Preserve the actual archive selector and original binding in the
+            # hashed provider projection. No api_endpoint or REST response.
+            fact = {
+                "schema_version": "swissprot-dat-preview-v1",
+                "protein_id": protein_id, "source_trait_id": trait,
+                "uniprot_release": release, "sequence_sha256": checksum,
+                "database": "Rhea", "database_id": trait,
+                "database_cross_reference": {
+                    "database": "Rhea", "id": trait,
+                    "evidences": [
+                        {"evidenceCode": "ECO:0000269", "source": "PubMed", "id": token.split(":")[-1]}
+                        for token in row["evidence"]
+                    ],
+                    "archive": {
+                        "receipt_sha256": _RHEA_PREVIEWS[self.stage],
+                        "binding_sha256": row["archive_binding_sha256"],
+                        "entry_sha256": row["dat_record_sha256"],
+                        "candidate_id": candidate["candidate_id"],
+                    },
+                },
+            }
+            fact["membership_id"] = compute_membership_id(fact)
+            return fact
+        return None
+
+
 def find_exact_membership(
-    rows: Iterable[Mapping[str, Any]],
+    rows: Iterable[Mapping[str, Any]] | ArchivedRheaPreview,
     *,
     protein_id: str,
     source_trait_id: str,
@@ -736,6 +794,9 @@ def find_exact_membership(
     sequence_sha256: str,
 ) -> dict[str, Any] | None:
     """Return one exact positive fact; missing or ambiguous evidence never qualifies."""
+
+    if type(rows) is ArchivedRheaPreview:
+        return rows.lookup(protein_id, source_trait_id, uniprot_release, sequence_sha256)
 
     matches = [
         dict(row)
