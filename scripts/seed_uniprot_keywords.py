@@ -45,6 +45,12 @@ _SLUG_RE = re.compile(r"[^A-Za-z0-9]+")
 
 # Apply local copyedits only to these source accessions and phrases.
 _DEFINITION_EDITS = {
+    "KW-0114": (
+        ("3',5'- cyclic", "3',5'-cyclic"),
+    ),
+    "KW-0140": (
+        ("3',5'- cyclic", "3',5'-cyclic"),
+    ),
     "KW-0147": (
         ("N- acetylated", "N-acetylated"),
         ("cysteines residues", "cysteine residues"),
