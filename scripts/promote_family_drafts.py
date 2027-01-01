@@ -7641,6 +7641,13 @@ def promoted_graph_dict(ident: str, label: str, mech: list, drug: list, names: d
                              "snippet": i["snippet"],
                              "notes": i.get("notes", "")} for i in e["evidence"]]
         edges.append(edge)
+    if skipped:
+        # Only prune extra nodes that lost their last incident edge on this member (#391).
+        dropped = {endpoint for subj, obj, _ in skipped for endpoint in (subj, obj)}
+        used = {edge[role] for edge in edges for role in ("subject", "object")}
+        extras = {node["node_id"] for node in cfg.get("extra_nodes", [])}
+        orphans = (dropped & extras) - used
+        nodes = [node for node in nodes if node["node_id"] not in orphans]
     # A dropped edge used to be invisible: the promoter reports records, not edges, so a
     # family author could reasonably believe all their edges were written (#188).
     for subj, obj, why in skipped:

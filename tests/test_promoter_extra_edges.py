@@ -105,6 +105,21 @@ def test_extra_nodes_and_edges_are_emitted():
     assert "reference: PMID:2" in out
 
 
+def test_skipping_all_binding_edges_removes_only_their_orphaned_nodes():
+    for cfg in promote.family_configs("ARO:3005082"):
+        def graph(drug):
+            return promote.promoted_graph_dict(
+                "ARO:9999999", "test member", list(cfg["mech"]), [drug], {}, cfg
+            )
+
+        matched = graph("ARO:3000670")
+        other = graph("ARO:0000001")
+        before = {n["node_id"] for n in matched["nodes"]}
+        after = {n["node_id"] for n in other["nodes"]}
+        assert before - after == {"drug_binding", "peptide_bond"}
+        assert after == {e[role] for e in other["edges"] for role in ("subject", "object")}
+
+
 def test_an_extra_edge_with_a_missing_endpoint_is_skipped_not_dangled():
     """A member without the drug node must not get an edge pointing at `drug0`.
 
