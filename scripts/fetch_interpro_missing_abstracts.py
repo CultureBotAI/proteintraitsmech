@@ -139,13 +139,13 @@ def main() -> int:
             else:
                 got[acc] = rec
             if i % 25 == 0:
-                print(f"  {i}/{len(accs)}…  ({http.hits:,} cached, {http.misses:,} fetched)")
+                print(f"  {i}/{len(accs)}…  ({http.hits:,} cached, {http.fetched:,} fetched)")
                 http.flush()
     finally:
         # Flush on the way out however we leave -- a cache that only survives a clean run
         # is not much of a cache, and the run this protects is the one that gets killed.
         http.flush()
-    print(f"cache: {http.hits:,} hit(s), {http.misses:,} fetched, {http.errors:,} error(s)")
+    print(f"cache: {http.hits:,} hit(s), {http.fetched:,} fetched, {http.errors:,} error(s)")
 
     n_curated = sum(1 for r in got.values()
                     if r["description"] and not any(b["llm"] for b in r["description"]))
