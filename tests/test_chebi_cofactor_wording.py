@@ -19,6 +19,9 @@ from record_io import merge_on_reseed
     ("17996",
      "A halide anion formed when chlorine picks up an electron to form an an anion.",
      "A halide anion formed when chlorine picks up an electron to form an anion."),
+    ("18408",
+     "It is one of the two metabolically active form of vitamin B12.",
+     "It is one of the two metabolically active forms of vitamin B12."),
 ])
 def test_cofactor_wording(chid, imported, corrected):
     path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")

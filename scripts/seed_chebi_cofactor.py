@@ -109,6 +109,7 @@ def rid(chid): return f"proteintraitsmech:COFACTOR_REQ_CHEBI_{chid}"
 _DEFINITION_EDITS = {
     "17489": ("having having adenine", "having adenine"),
     "17996": ("form an an anion", "form an anion"),
+    "18408": ("two metabolically active form of", "two metabolically active forms of"),
 }
 
 
