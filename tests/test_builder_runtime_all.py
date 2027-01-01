@@ -23,8 +23,8 @@ returns an object with `.reactions` alone, while the builders also call
 `participants_of`, `lr_child`, `reactive_parts` and `.sides` further down. These tests
 never reach that code — every fixture record either already has the graph or fails to
 parse — so the stub is sufficient here and would NOT be sufficient for a test that
-exercises graph construction. Anyone extending this file to cover the build path needs a
-fuller fake, not a wider `BUILDERS` table.
+exercises graph construction. See test_builder_writes.py for the construction and
+refusal cases and test_builder_construction.py for MetalPDB.
 """
 
 from __future__ import annotations

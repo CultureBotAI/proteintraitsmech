@@ -3438,68 +3438,56 @@ def test_nat_mech_snippet_travels_with_its_own_reference():
                 assert item["snippet"] == promote._MECH_MUTATION
 
 
-@needs_obo
-def test_every_nat_evidence_reference_actually_contains_its_snippet():
-    """#402: no test in the suite pinned an evidence `reference` -- the blind spot #348,
-    #382 and #400 all slipped through.
-
-    The FIRST version of this test indexed only `Pfam:`/`GO:` identifiers, so every `ARO:`
-    reference fell through its `continue` -- it checked 5 of 19 items and **none of the
-    class it was written for**. Reproducing #400 against it left it green. Fourth
-    consecutive round in which a fix left the shape it was aimed at.
-
-    It now resolves references it actually sees: ARO ids from `aro.obo`, KB CURIEs from
-    their record. Collect-then-look-up, not index-everything -- the naive fix would read
-    429,271 files.
-    """
-    import yaml as _yaml
-    records, cited = {}, set()
-    for pth in promote.ARO_DIR.glob("*.yaml"):
-        text = pth.read_text(encoding="utf-8")
-        if not re.search(r'^identifier:\s*"?(ARO:3004910|ARO:3004930)"?\s*$', text, re.M):
+@pytest.fixture(scope="module")
+def nat_evidence():
+    """Collect both committed graphs even when the optional ontology is absent (#471)."""
+    expected = {"ARO:3004910", "ARO:3004930"}
+    records = {}
+    for path in promote.ARO_DIR.glob("*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        match = re.search(r'^identifier:\s*"?(ARO:\d+)"?\s*$', text, re.M)
+        if not match or match[1] not in expected:
             continue
-        graph = [g for g in _yaml.safe_load(text)["causal_graphs"]
-                 if g["graph_id"] == "resistance"][0]
-        records[pth.name] = graph
-        cited |= {ev["reference"] for e in graph["edges"] for ev in e["evidence"]}
-    assert records, "the two nat records were not found"
+        graph, = [g for g in yaml.safe_load(text)["causal_graphs"] if g["graph_id"] == "resistance"]
+        records[match[1]] = [ev for edge in graph["edges"] for ev in edge["evidence"]]
+    assert set(records) == expected, f"missing nat records: {expected - set(records)}"
+    return [ev for items in records.values() for ev in items]
 
+
+def _check_nat_snippets(items, bodies, expected):
+    # Exact counts catch a dropped item even if another still cites the same source (#404).
+    assert len(items) == expected
+    assert set(bodies) == {ev["reference"] for ev in items}
+    for ev in items:
+        ref = ev["reference"]
+        assert " ".join(ev["snippet"].split()) in bodies[ref], f"{ref} does not contain its snippet"
+
+
+def test_nat_snippets_in_committed_records(nat_evidence):
+    # Primary literature is external. Resolve the cited KB records only.
+    prefixes = ("Pfam:", "GO:", "CATH:", "PROSITE:", "NCBIfam:", "InterPro:")
+    items = [ev for ev in nat_evidence if ev["reference"].startswith(prefixes)]
     bodies = {}
-    obo = promote.E.OBO.read_text(encoding="utf-8")
-    for ref in cited:
-        if ref.startswith("ARO:"):
-            m = re.search(rf'^id: {re.escape(ref)}$(.*?)(?=^\[|\Z)', obo, re.M | re.S)
-            if m:
-                bodies[ref] = " ".join(m.group(1).split())
-        else:
-            hit = [q for q in promote.TRAITS_ROOT.rglob("*.yaml")
-                   if q.stem.endswith(ref.split(":")[1].lower())]
-            for q in hit:
-                head = q.read_text(encoding="utf-8")[:6000]
-                if re.search(rf'^identifier:\s*"?{re.escape(ref)}"?\s*$', head, re.M):
-                    bodies[ref] = " ".join(head.split())
-                    break
-    # Every reference OF A RESOLVABLE TYPE must resolve -- an unresolved one silently
-    # skipped is how the first version passed while checking a quarter of the items.
-    # PMIDs and DOIs are valid and not on disk; requiring them to resolve would false-fail
-    # the moment these records cite primary literature, which 7,119 of 7,211 promoted ARO
-    # records already do (#404).
-    on_disk = {r for r in cited if r.split(":")[0] in ("ARO", "Pfam", "GO", "CATH",
-                                                       "PROSITE", "NCBIfam", "InterPro")}
-    assert set(bodies) == on_disk, f"unresolved references: {on_disk - set(bodies)}"
+    for ref in {ev["reference"] for ev in items}:
+        suffix = ref.split(":")[1].lower()
+        for path in promote.TRAITS_ROOT.rglob(f"*{suffix}.yaml"):
+            head = path.read_text(encoding="utf-8")[:6000]
+            if re.search(rf'^identifier:\s*"?{re.escape(ref)}"?\s*$', head, re.M):
+                bodies[ref] = " ".join(head.split())
+                break
+    _check_nat_snippets(items, bodies, 5)
 
-    checked = 0
-    for name, graph in records.items():
-        for e in graph["edges"]:
-            for ev in e["evidence"]:
-                if ev["reference"] not in bodies:
-                    continue
-                checked += 1
-                assert " ".join(ev["snippet"].split()) in bodies[ev["reference"]], (
-                    f"{ev['reference']} does not contain its snippet on {name}")
-    # EXACT, not a floor: `>= 18` against 19 real items let one evidence item vanish
-    # silently, which is the #382/#387 class this test exists to catch (#404).
-    assert checked == 19, f"{checked} on-disk evidence items, expected 19"
+
+@needs_obo
+def test_nat_snippets_in_aro_release(nat_evidence):
+    items = [ev for ev in nat_evidence if ev["reference"].startswith("ARO:")]
+    obo = promote.E.OBO.read_text(encoding="utf-8")
+    bodies = {}
+    for ref in {ev["reference"] for ev in items}:
+        match = re.search(rf'^id: {re.escape(ref)}$(.*?)(?=^\[|\Z)', obo, re.M | re.S)
+        if match:
+            bodies[ref] = " ".join(match[1].split())
+    _check_nat_snippets(items, bodies, 14)
 
 
 def test_the_two_nat_configs_are_disjoint_so_list_order_is_not_load_bearing():
