@@ -538,11 +538,18 @@ def load_record(path: Path, *,
     if not identifier:
         return None
     rel = path.relative_to(REPO_ROOT).as_posix()
+    label = data.get("label") or ""
+    definition = data.get("definition") or ""
+    marker = str(label).strip()
+    if marker in {"", "-", r"\N"}:
+        label = identifier
+        # Only remove a missing name in the two generated definition prefixes.
+        if marker:
+            definition = definition.removeprefix(f"The {marker}. ").removeprefix(f"{marker} — ")
     return {
         "id": identifier,
-        "label": (data.get("label") if str(data.get("label") or "").strip() not in {"", "-"}
-                  else identifier),
-        "def": truncate(data.get("definition") or ""),
+        "label": label,
+        "def": truncate(definition),
         "axis": data.get("trait_axis") or "",
         "cat": data.get("trait_category") or "",
         "src": infer_source(identifier, path),

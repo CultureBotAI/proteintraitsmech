@@ -35,6 +35,12 @@ const run=code=>vm.runInContext(code,context);
 (async()=>{
  assert.equal(run('sourceUrl("PDB:1TIM")'),'https://www.rcsb.org/structure/1TIM');
  assert.equal(run('sourceUrl("PDB:1TIM_A")'),null);
+ // An unnamed record must still be linked, without repeating the identifier as a name.
+ run('LABELS={"OrthoDB:103089at2":"OrthoDB:103089at2","test:real":"A-B"}');
+ assert.equal(run('localTraitLink("OrthoDB:103089at2")'),
+              '<a href="#record=OrthoDB%3A103089at2">OrthoDB:103089at2</a>');
+ assert.match(run('localTraitLink("test:real")'), /— A-B/);
+ run('LABELS=null');
  assert.equal(run('sourceUrl("SCOP:63467")'),null);
  assert.equal(run('sourceUrl("unknown:1")'),null);
  run('LABELS={"parent:1":"Parent"};');

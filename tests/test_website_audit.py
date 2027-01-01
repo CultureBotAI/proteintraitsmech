@@ -64,6 +64,27 @@ def test_explicit_parent_edge_replaces_inference(tmp_path, monkeypatch, identifi
     ])
 
 
+@pytest.mark.parametrize("identifier,label,prefix,description", [
+    ("ComplexPortal:CPX-19809", "-", "The -. ", "A curated stable macromolecular complex."),
+    ("OMA:F0000031", "-", "- — ", "an OMA hierarchical orthologous group at the root level."),
+    ("OrthoDB:103089at2", r"\N", "\\N — ", "an OrthoDB orthologous group at the Bacteria level."),
+    ("test:real", "A-B", "", "A-B — a real hyphenated name."),
+    ("test:other", "-", "", "A real definition with a non-name dash - here."),
+])
+def test_names_on_cards_details_and_links(tmp_path, monkeypatch, identifier, label, prefix, description):
+    monkeypatch.setattr(BUILD, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(BUILD, "OUT_DIR", tmp_path)
+    path = tmp_path / "record.yaml"
+    path.write_text(yaml.safe_dump({"identifier": identifier, "label": label,
+                                   "definition": prefix + description}))
+    record = BUILD.load_record(path)
+    expected = "A-B" if label == "A-B" else identifier
+    labels = json.loads(BUILD.write_labels([record]).read_text())
+    card, detail = BUILD.split_detail([record])[0]
+    assert card["label"] == labels[identifier] == expected
+    assert card["def"] == detail["def"] == description
+
+
 def test_lookup_is_complete_bounded_and_cleans_stale_files(tmp_path, monkeypatch):
     monkeypatch.setattr(BUILD, "OUT_DIR", tmp_path)
     records = [{"id": f"test:{i}", "axis": "SEQUENCE", "cat": "SEQ_FAMILY"} for i in range(8100)]

@@ -1227,7 +1227,7 @@ function labelFor(curie) {
 // " — <label>" HTML suffix for an id, or "" when no label is known.
 function labelSuffix(curie) {
   const l = labelFor(curie);
-  return l ? ` <span class="curie-label">— ${escapeHTML(l)}</span>` : "";
+  return l && l !== curie ? ` <span class="curie-label">— ${escapeHTML(l)}</span>` : "";
 }
 
 const ROLE_LABEL = {
