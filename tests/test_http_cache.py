@@ -139,7 +139,7 @@ def test_both_callers_use_the_shared_class():
     assert "class Http" not in src, "the embedded copy came back"
 
 
-def test_a_404_storm_refuses_to_overwrite_a_good_artefact(monkeypatch, tmp_path):
+def test_a_404_storm_refuses_to_overwrite_a_good_artefact(monkeypatch, tmp_path, capsys):
     """The failure `http_cache` does NOT classify, reached through the fetch script.
 
     `strict=True` separates transient from absent and the fetch guard covers transient. A
@@ -165,4 +165,26 @@ def test_a_404_storm_refuses_to_overwrite_a_good_artefact(monkeypatch, tmp_path)
         "--cache", str(tmp_path / "cache.json")])
 
     assert F.main() == 1, "a 404 storm reported success"
+    assert "0 fetched, 0 error(s)" in capsys.readouterr().out
     assert artefact.read_text(encoding="utf-8") == before, "THE ARTEFACT WAS OVERWRITTEN"
+
+
+def test_outage_budget_is_per_url_and_per_run(monkeypatch, tmp_path):
+    flaky, good, missing = ("http://x/" + path for path in ("flaky", "good", "missing"))
+    outcomes = {flaky: TimeoutError(), good: {"ok": True},
+                missing: urllib.error.HTTPError(missing, 404, "absent", {}, None)}
+    calls = _patch(monkeypatch, outcomes)
+    path = tmp_path / "cache.json"
+    http = Http(path, sleep=0)
+    for _ in range(6):
+        assert http.get(flaky) is None
+    with pytest.raises(TransientHttpError):
+        http.get(flaky, strict=True)
+    assert calls == [flaky] * 3
+    assert http.get(good) == http.get(good) == {"ok": True}
+    assert http.get(missing) is None
+    assert (http.misses, http.errors, http.fetched, http.hits) == (5, 3, 1, 1)
+    http.flush()
+    assert flaky not in json.loads(path.read_text())
+    outcomes[flaky] = {"recovered": True}
+    assert Http(path, sleep=0).get(flaky, strict=True) == {"recovered": True}

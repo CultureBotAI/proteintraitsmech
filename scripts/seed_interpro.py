@@ -50,7 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from interpro_text import clean_abstract_element  # noqa: E402
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -179,7 +179,7 @@ def read_release() -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true", help="write YAMLs (default: dry-run)")
-    ap.add_argument("--force", action="store_true", help="overwrite existing files")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     ap.add_argument("--include-families", action="store_true",
                     help="also emit Family entries as SEQ_FAMILY (not recommended)")
     ap.add_argument("--limit", type=int, default=0, help="cap records (0 = all)")

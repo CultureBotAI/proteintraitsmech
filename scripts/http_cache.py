@@ -51,6 +51,9 @@ import urllib.request
 from pathlib import Path
 
 
+MAX_CONSECUTIVE_FAILURES = 3
+
+
 class TransientHttpError(RuntimeError):
     """A failure worth retrying: timeout, connection reset, 5xx.
 
@@ -74,6 +77,8 @@ class Http:
         self.user_agent = user_agent
         self.cache_missing_as_none = cache_missing_as_none
         self.cache: dict = {}
+        self._failures: dict[str, int] = {}
+        self.fetched = 0
         self.dirty = self.hits = self.misses = self.errors = 0
         if self.cache_path.exists():
             try:
@@ -93,6 +98,11 @@ class Http:
         if url in self.cache:
             self.hits += 1
             return self.cache[url]
+        failures = self._failures.get(url, 0)
+        if failures >= MAX_CONSECUTIVE_FAILURES:
+            if strict:
+                raise TransientHttpError(f"request suspended after {failures} failures: {url}")
+            return None
         self.misses += 1
         val = None
         transient = None
@@ -110,7 +120,11 @@ class Http:
         except (urllib.error.URLError, ValueError, TimeoutError, OSError) as exc:
             transient = f"{type(exc).__name__}: {exc}"
 
+        else:
+            self.fetched += 1
+
         if transient:
+            self._failures[url] = failures + 1
             self.errors += 1
             if self.sleep:
                 time.sleep(self.sleep)
@@ -120,6 +134,7 @@ class Http:
             # NOT cached. A timeout must not become a permanent "absent".
             return None
 
+        self._failures.pop(url, None)
         if val is not None or self.cache_missing_as_none:
             self.cache[url] = val
             self.dirty += 1

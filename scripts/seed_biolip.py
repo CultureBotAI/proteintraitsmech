@@ -45,8 +45,8 @@ Inputs (fetch via `just fetch-biolip`, gitignored under data/raw/biolip/):
 open license. Project-authored data use CC-BY-4.0, so every BioLiP record is
 stamped with the BioLiP license and FLAGGED. See download.yaml.
 
-Idempotent (skips existing files by path); dry-run unless --apply.
---force overwrites; --min-occurrences N drops ligands seen < N times;
+Skips existing files by default. Dry-run unless --apply.
+--min-occurrences N drops ligands seen fewer than N times.
 --limit N caps records. Stdlib-only.
 """
 
@@ -58,7 +58,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import slugify as _slugify, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -252,7 +252,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true", help="write YAMLs (default: dry-run)")
-    ap.add_argument("--force", action="store_true", help="overwrite existing files")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     ap.add_argument("--min-occurrences", type=int, default=1,
                     help="skip ligands seen fewer than N times (default 1 = keep all)")
     ap.add_argument("--limit", type=int, default=0, help="cap records processed (0 = all)")

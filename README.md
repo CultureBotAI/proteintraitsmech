@@ -355,7 +355,9 @@ supports them, and can also be added by curators:
   just resolve-uniprot-review-batch "$batch"
 
   # 4. Review <batch>.review.tsv source by source and save decisions as
-  #    <batch>.approved.tsv. Promotion requires reviewer/date/notes, >=25 decided
+  #    <batch>.approved.tsv. Residue positions and expected residues are read-only
+  #    review columns. For older TSVs, consult the matching resolved JSONL.
+  #    Promotion requires reviewer/date/notes, >=25 decided
   #    records per promoted source (or every available record when fewer exist), every
   #    flagged special case decided, every alternative decided for a promoted record,
   #    at most one approved exemplar per record, and <=1,000 records. Preflight first;

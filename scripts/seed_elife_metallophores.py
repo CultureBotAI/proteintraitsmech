@@ -13,13 +13,13 @@ import yaml
 from elife_metallophores import (
     RAW, build_record, catalog, source_facts, trait_path, verified_archive, write_jsonl,
 )
-from record_io import write_record
+from record_io import RESEED_FORCE_HELP, write_record
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--force", action="store_true")
+    parser.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     parser.add_argument("--raw", type=Path, default=RAW)
     args = parser.parse_args()
     with verified_archive(args.raw / "nrp-metallophore-SI.zip") as archive:

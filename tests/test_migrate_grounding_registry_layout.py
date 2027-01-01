@@ -582,3 +582,40 @@ def test_script_entry_point_dry_run(root: Path, report: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["registries"][EVIDENCE]["rows"] == 4
+
+
+@pytest.mark.parametrize("blocked", ["parent", "directory"])
+def test_unusable_report_refuses_before_install_and_allows_retry(root, report, capsys, blocked):
+    if blocked == "parent":
+        report.parent.write_text("keep this file")
+    else:
+        report.mkdir(parents=True)
+    before = tree(root.parent)
+    assert run(root, report, "--apply") == 2
+    assert "report" in capsys.readouterr().err
+    assert tree(root.parent) == before
+    recovery = root.parent / "usable.json"
+    assert run(root, recovery, "--apply") == 0
+    assert json.loads(recovery.read_text())["post_apply"]
+
+
+def test_late_report_failure_returns_the_verified_report(root, report, capsys, monkeypatch):
+    report.parent.mkdir()
+    report.write_text("previous report")
+    replace = os.replace
+
+    def fail_report_only(src, dst):
+        if Path(dst) == report:
+            raise OSError("late rename failure")
+        return replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_report_only)
+    assert run(root, report, "--apply") == 3
+    result = capsys.readouterr()
+    assert "migration applied" in result.err.lower() and "late rename failure" in result.err
+    saved = json.loads(result.out)
+    for name in (EVIDENCE, BINDINGS):
+        assert saved["post_apply"][name]["joined_shards_equal_flat_bytes"]
+        assert (root / f"{name}.jsonl.d").is_dir()
+    assert report.read_text() == "previous report"
+    assert list(report.parent.iterdir()) == [report]
