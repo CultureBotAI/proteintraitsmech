@@ -8117,6 +8117,29 @@ def _edge(subject: str, predicate: str, predicate_id: str, obj: str, ref: str, s
 LEGACY_PROMOTION = "2026-07-21T00:00:00Z"
 
 
+def preserve_participation_caveats(graph: dict, previous: list[dict]) -> None:
+    """Keep the source limitation with its original reference, even if mechN changed."""
+    def associations(g):
+        targets = {n["node_id"]: n.get("grounding") for n in g.get("nodes") or []}
+        for edge in g.get("edges") or []:
+            if edge.get("subject") == "determinant" and edge.get("predicate_id") == "RO:0000056":
+                target = targets.get(edge.get("object"))
+                if target:
+                    yield target, edge
+
+    destinations = dict(associations(graph))
+    for old in previous:
+        if old.get("graph_id") not in OWNED_GRAPH_IDS:
+            continue
+        for target, edge in associations(old):
+            if target not in destinations:
+                continue
+            evidence = destinations[target]["evidence"]
+            for item in edge.get("evidence") or []:
+                if "aro.obo asserts no participates_in" in (item.get("notes") or "") and item not in evidence:
+                    evidence.append(item)
+
+
 def graph_fingerprint(graph: dict) -> str:
     """sha256 of a graph, over its canonical dump rather than its repr (#204).
 
@@ -8738,6 +8761,7 @@ def main() -> int:
         # is for.
         existing = next((g for g in (doc.get("causal_graphs") or [])
                          if g.get("graph_id") == "resistance"), None)
+        preserve_participation_caveats(graph, doc.get("causal_graphs") or [])
         recorded, last_owner = promoter_wrote_this(doc, args.family)
         if existing is not None:
             # OWNERSHIP FIRST. Testing `recorded` first meant a family that had EVER

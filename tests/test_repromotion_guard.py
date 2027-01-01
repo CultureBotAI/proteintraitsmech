@@ -287,6 +287,44 @@ def test_rewrite_threshold_counts_only_planned_writes(
     assert {p for p, old in before.items() if p.read_bytes() != old} == set(paths[:rewrites + 1])
 
 
+@pytest.mark.parametrize("has_snippet", [False, True])
+def test_draft_caveat_follows_its_target_on_promotion(tmp_path, run_family, monkeypatch, has_snippet):
+    """Model the rpsE report with invented IDs and text, including reordered targets."""
+    import audit_reproducible
+
+    path = _record(tmp_path, 1, draft=True)
+    doc = yaml.safe_load(path.read_text())
+    first, second = "ARO:9999100", "ARO:9999101"
+    caveat = {"reference": doc["identifier"],
+              "notes": f"aro.obo asserts no participates_in between this determinant and {first}; "
+                       "verbatim snippet pending curation."}
+    if has_snippet:
+        caveat["snippet"] = "Original  source text."
+    doc["causal_graphs"][0].update(
+        nodes=[{"node_id": "mech0", "grounding": first}, {"node_id": "mech1", "grounding": second}],
+        edges=[{"subject": "determinant", "predicate_id": "RO:0000056", "object": "mech0",
+                "evidence": [caveat]},
+               {"subject": "determinant", "predicate_id": "RO:0000056", "object": "mech1",
+                "evidence": [{"reference": FAMILY, "notes": "Ordinary draft note."}]}],
+    )
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
+    cfg = promote.FAMILY_SNIPPETS[FAMILY]
+    cfg.update(mech={first: "First quote.", second: "Second quote."}, mech_res="Fixture.")
+    monkeypatch.setattr(promote.D, "parse_relations", lambda _: ([second, first], []))
+
+    assert "1 draft promoted" in run_family("--apply")
+    result = path.read_bytes()
+    graph = yaml.safe_load(result)["causal_graphs"][0]
+    expected = promote.promoted_graph_dict(doc["identifier"], doc["label"], [second, first], [], {}, cfg)
+    edge = next(e for e in expected["edges"] if e["object"] == "mech1")
+    edge["evidence"].append(caveat)
+    assert graph == expected
+    assert ": 1 records written" in run_family("--apply")
+    assert path.read_bytes() == result
+    _, counts, _ = audit_reproducible.audit({}, {}, tmp_path)
+    assert counts["reproduces"] == 1
+
+
 def test_repromote_edited_alone_is_refused_not_silently_ignored():
     """The flag is only read inside the re-promote guard, so without `--repromote` it did
     nothing and the run exited 0 having written nothing — while the REFUSED line that sends
