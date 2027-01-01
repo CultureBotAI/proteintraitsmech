@@ -18,9 +18,10 @@ cobalamin, corrinoid). This script:
      (chebi_id · our trait id · cofactor name · MG cofactor_id · MG category ·
      PFAS name), covering the union so all three projects can join on ChEBI.
 
-The MG path defaults to the sibling checkout; override with --mg-root. Gracefully
-no-ops the MG-derived additions if that checkout is absent (the crosswalk still
-lists our + PFAS entries). License stays CC-BY 4.0 (ChEBI) — we independently
+Set MICROGROWAGENTS_ROOT to the checkout containing data/references/cofactors_*.tsv
+or pass --mg-root to override it. If those tables are absent from a configured
+checkout, the crosswalk still lists our + PFAS entries.
+License stays CC-BY 4.0 (ChEBI) — we independently
 ground to the same ChEBI ids; MG is cited as curation provenance, not relicensed.
 
 Idempotent; dry-run unless --apply. Stdlib-only.
@@ -31,6 +32,7 @@ from __future__ import annotations
 import argparse
 import csv
 import glob
+import os
 import re
 import sys
 from pathlib import Path
@@ -44,9 +46,6 @@ from seed_chebi_cofactor import (  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COFACTOR_ROOT = "23357"
-DEFAULT_MG = Path(
-    "/Users/marcin/Documents/VIMSS/ontology/KG-Hub/KG-Microbe/MicroGrowAgents/"
-    "MicroGrowAgents")
 CROSSWALK = REPO_ROOT / "data" / "mappings" / "cofactor_crosswalk.tsv"
 
 # PFAS (PFASCommunityAgents) references cofactors by name only — pin the obvious
@@ -123,8 +122,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--force", action="store_true")
-    ap.add_argument("--mg-root", default=str(DEFAULT_MG))
+    ap.add_argument("--mg-root", default=os.environ.get("MICROGROWAGENTS_ROOT"),
+                    help="MicroGrowAgents checkout (defaults to MICROGROWAGENTS_ROOT)")
     args = ap.parse_args()
+    if not args.mg_root:
+        ap.error("set MICROGROWAGENTS_ROOT or pass --mg-root to the MicroGrowAgents "
+                 "checkout containing data/references/cofactors_*.tsv")
 
     name, defn = load_names()
     ours = our_chebi_ids()

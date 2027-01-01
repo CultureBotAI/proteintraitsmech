@@ -716,6 +716,7 @@ build-chebi:
 # Then align with the sibling projects' cofactor vocabularies (MicroGrowAgents +
 # PFAS) and write data/mappings/cofactor_crosswalk.tsv. Dry-run by default.
 seed-cofactor *args:
+    @: "${MICROGROWAGENTS_ROOT:?Set MICROGROWAGENTS_ROOT to the MicroGrowAgents checkout containing data/references/cofactors_*.tsv}"
     python3 scripts/seed_chebi_cofactor.py {{args}}
     python3 scripts/seed_cofactor_alignment.py {{args}}
 
@@ -1300,11 +1301,11 @@ fetch-pfam:
 seed-pfam *args:
     python3 scripts/seed_pfam.py {{args}}
 
-# Copy the ENIGMA trait-onto-map catalogue into data/raw/ (gitignored). The
-# source is a local sibling repo — adjust the path for your machine.
+# Set TRAITONTOMAP_CATALOG to the local trait-onto-map data/catalog/trait_catalog.tsv.
 fetch-traitontomap:
+    @test -f "${TRAITONTOMAP_CATALOG:-}" || { echo 'Set TRAITONTOMAP_CATALOG to the local trait-onto-map data/catalog/trait_catalog.tsv file' >&2; exit 1; }
     mkdir -p data/raw/traitontomap
-    cp /Users/marcin/Documents/VIMSS/ontology/ENIGMA/trait-onto-map/data/catalog/trait_catalog.tsv data/raw/traitontomap/
+    cp "$TRAITONTOMAP_CATALOG" data/raw/traitontomap/trait_catalog.tsv
     @ls -la data/raw/traitontomap/
 
 # Seed data/traits/function/enzymatic_activity/traitontomap/ from the ENIGMA
