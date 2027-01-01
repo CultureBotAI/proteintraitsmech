@@ -123,6 +123,8 @@ _DEFINITION_EDITS = {
         "carboxy group of divinyl chlorophyll a with",
         "carboxy group of divinyl chlorophyllide a with",
     ),
+    # CHEBI:58210 contains one phosphorus and is the conjugate base of CHEBI:17621.
+    "58210": ("diphosphate hydroxy groups", "phosphate hydroxy groups"),
 }
 
 

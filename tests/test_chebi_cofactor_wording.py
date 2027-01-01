@@ -36,6 +36,11 @@ from record_io import merge_on_reseed
     ("73113",
      "the carboxy group of divinyl chlorophyll a with the hydroxy group",
      "the carboxy group of divinyl chlorophyllide a with the hydroxy group"),
+    ("58210",
+     "The trianion arising from deprotonation of the diphosphate hydroxy groups and the imide "
+     "nitrogen of flavin mononucleotide (FMN).",
+     "The trianion arising from deprotonation of the phosphate hydroxy groups and the imide "
+     "nitrogen of flavin mononucleotide (FMN)."),
 ])
 def test_cofactor_wording(chid, imported, corrected):
     path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")
