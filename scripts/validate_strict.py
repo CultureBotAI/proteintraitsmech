@@ -30,6 +30,7 @@ import os
 import re
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Iterable
 
@@ -729,7 +730,7 @@ def main(argv: list[str] | None = None) -> int:
         "--out",
         type=Path,
         default=Path("reports/instance_validation_failures.tsv"),
-        help="TSV output path.",
+        help="TSV output path, or - for stdout.",
     )
     parser.add_argument(
         "--sample",
@@ -824,7 +825,8 @@ def main(argv: list[str] | None = None) -> int:
 
     # Sort for deterministic TSV output (avoids noisy diffs from worker scheduling).
     all_rows.sort(key=lambda r: (r["file"], r["path"], r["category"], r["message"]))
-    with args.out.open("w", newline="") as fh:
+    output = nullcontext(sys.stdout) if args.out == Path("-") else args.out.open("w", newline="")
+    with output as fh:
         writer = csv.DictWriter(
             fh,
             fieldnames=["file", "category", "detail", "path", "message"],

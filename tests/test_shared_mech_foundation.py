@@ -161,7 +161,15 @@ def test_the_record_exposes_the_shared_classes(slot, cls):
     assert attrs[slot]["multivalued"] is True
 
 
-def test_a_record_carrying_a_discussion_validates():
+def _validate_discussion(path):
+    # Each pytest directory owns its report, including for rejected records.
+    return subprocess.run(
+        [sys.executable, str(REPO / "scripts" / "validate_strict.py"),
+         "--workers", "1", "--out", str(path.with_suffix(".tsv")), str(path)],
+        capture_output=True, text=True, cwd=REPO)
+
+
+def test_a_record_carrying_a_discussion_validates(tmp_path):
     """A valid discussion passes. Paired with the test below, which is the half that
     actually detects a missing import."""
     rec = {
@@ -176,17 +184,11 @@ def test_a_record_carrying_a_discussion_validates():
             "prompt": "No structural evidence for the proposed mechanism.",
         }],
     }
-    import tempfile
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
-        yaml.safe_dump(rec, fh, sort_keys=False)
-        path = fh.name
-    # the repo's OWN strict validator, not a bare linkml call: closed mode is the gate
-    # that matters, and it is the one that would reject a slot the import failed to bring
-    # in. Running the real thing also means this test cannot pass against a laxer path.
-    out = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "validate_strict.py"), path],
-        capture_output=True, text=True, cwd=REPO)
+    path = tmp_path / "r.yaml"
+    path.write_text(yaml.safe_dump(rec, sort_keys=False), encoding="utf-8")
+    out = _validate_discussion(path)
     assert out.returncode == 0, out.stdout + out.stderr
+    assert len(path.with_suffix(".tsv").read_text().splitlines()) == 1
 
 
 def test_a_BOGUS_slot_inside_a_discussion_is_REJECTED(tmp_path):
@@ -208,11 +210,11 @@ def test_a_BOGUS_slot_inside_a_discussion_is_REJECTED(tmp_path):
         "discussions": [{"discussion_id": "g", "kind": "KNOWLEDGE_GAP", "status": "OPEN",
                          "prompt": "p", "not_a_real_slot": "x"}],
     }, sort_keys=False), encoding="utf-8")
-    out = subprocess.run([sys.executable, str(REPO / "scripts" / "validate_strict.py"),
-                          str(rec)], capture_output=True, text=True, cwd=REPO)
+    out = _validate_discussion(rec)
     assert out.returncode != 0, (
         "closed mode accepted an undeclared slot inside a Discussion -- the shared module "
         "is imported but not constraining anything\n" + out.stdout)
+    assert "not_a_real_slot" in rec.with_suffix(".tsv").read_text()
 
 
 def test_a_BOGUS_enum_value_in_a_discussion_is_REJECTED(tmp_path):
@@ -224,9 +226,9 @@ def test_a_BOGUS_enum_value_in_a_discussion_is_REJECTED(tmp_path):
         "discussions": [{"discussion_id": "g", "kind": "NOT_A_KIND", "status": "OPEN",
                          "prompt": "p"}],
     }, sort_keys=False), encoding="utf-8")
-    out = subprocess.run([sys.executable, str(REPO / "scripts" / "validate_strict.py"),
-                          str(rec)], capture_output=True, text=True, cwd=REPO)
+    out = _validate_discussion(rec)
     assert out.returncode != 0, out.stdout
+    assert "NOT_A_KIND" in rec.with_suffix(".tsv").read_text()
 
 
 # --- the history layer's split enforcement ------------------------------------------------

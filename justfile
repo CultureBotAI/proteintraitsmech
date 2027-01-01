@@ -134,11 +134,9 @@ build-slc10-docs *args:
 consume-molecular-evidence *args:
     uv run --extra molecular python scripts/consume_molecular_evidence.py {{args}}
 
-# Validate one ProteinTraitRecord in strict closed mode. One worker reduces the
-# multiprocess startup cost to a single child rather than avoiding it -- the pool is
-# still built and the schema still parsed there. Semantics are identical to validate-all.
+# Stream single-record diagnostics without replacing the full validation report.
 validate file:
-    uv run python scripts/validate_strict.py --workers 1 {{quote(file)}}
+    uv run python scripts/validate_strict.py --workers 1 --out - {{quote(file)}}
 
 # Reference LinkML CLI diagnostics (OPEN mode: not the data gate; unknown slots may pass).
 validate-reference file:
