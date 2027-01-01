@@ -296,3 +296,43 @@ def test_enum_usage_reports_how_many_records_it_read(tmp_path):
     assert records == 1
     _usage, records = A.enum_usage(REAL, tmp_path / "absent")
     assert records == 0
+
+
+def test_enum_usage_follows_the_owner_and_reads_both_roots(tmp_path):
+    schema = A.load_schema(A.SCHEMA)
+    # Profile traits use plain strings for axis and category. Give profiles
+    # their own enum here so missing the profile walk also fails this test.
+    schema["enums"]["ProfileSource"] = {"permissible_values": {"IMPORTED": {}, "LOCAL": {}}}
+    schema["classes"]["ProteinProfile"]["attributes"]["profile_source"]["range"] = "ProfileSource"
+    traits, profiles = tmp_path / "traits", tmp_path / "profiles"
+    traits.mkdir()
+    profiles.mkdir()
+    (traits / "a.yaml").write_text(
+        "canonical_examples:\n  - source: CURATOR\n"
+        "definitions:\n  - source: CURATOR\n    kind: STRUCTURAL\n"
+        "synonyms:\n  - source: UNIPROTKB_API\n"
+        "definition: >-\n  kind: GENERAL\n  source: CURATOR\n"
+        "# kind: MECHANISTIC\n"
+    )
+    (traits / "b.yml").write_text("trait_axis: FUNCTION\n")
+    (profiles / "c.yml").write_text(
+        "profile_source: LOCAL\ntraits:\n  - trait_axis: SEQUENCE\n    trait_category: OTHER\n"
+    )
+    (profiles / "d.yaml").write_text("profile_source: IMPORTED\n")
+
+    counts, read = A.enum_usage(schema, traits)
+    assert read == 4
+    assert counts["ExampleSourceEnum"] == {"CURATOR": 1}
+    assert counts["DefinitionKindEnum"] == {"STRUCTURAL": 1}
+    assert counts["TraitAxisEnum"] == {"FUNCTION": 1}
+    assert not counts.get("ProteinTraitCategoryEnum")
+    assert counts["ProfileSource"] == {"IMPORTED": 1, "LOCAL": 1}
+
+
+def test_enum_usage_tolerates_a_bad_byte_in_unrelated_prose(tmp_path):
+    traits = tmp_path / "traits"
+    traits.mkdir()
+    (traits / "damaged.yaml").write_bytes(b"definition: broken \xff prose\ntrait_axis: SEQUENCE\n")
+    usage, read = A.enum_usage(REAL, traits)
+    assert read == 1
+    assert usage["TraitAxisEnum"] == {"SEQUENCE": 1}

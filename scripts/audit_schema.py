@@ -133,48 +133,36 @@ def reachable_classes(schema: dict) -> set[str]:
 
 
 def enum_usage(schema: dict, traits: Path) -> tuple[dict[str, collections.Counter], int]:
-    """``(enum name -> Counter of permissible values seen on disk, records read)``.
-
-    The record count is returned, not inferred from the counters, because an empty
-    counter cannot distinguish "read nothing" from "read a corpus that happens to
-    use no enum values" -- and only the first is a broken audit (#534).
-
-    Counted by a line-anchored scan of the slots whose range is that enum, not by parsing
-    429,271 records: the values are single-token scalars and the scan is seconds rather
-    than minutes.
-    """
+    """Count permissible values on their declaring class in trait and profile YAML."""
     classes = schema.get("classes") or {}
-    slot_to_enum: dict[str, str] = {}
-    for cls in classes.values():
-        if not isinstance(cls, dict):
-            continue
-        for slot, attr in (cls.get("attributes") or {}).items():
-            if not isinstance(attr, dict):
-                continue
-            rng = attr.get("range")
-            if rng in (schema.get("enums") or {}):
-                slot_to_enum[slot] = rng
+    enums = schema.get("enums") or {}
     counts: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+
+    def visit(owner, record):
+        if not isinstance(record, dict):
+            return
+        attributes = classes[owner].get("attributes") or {}
+        for name, value in record.items():
+            target = (attributes.get(name) or {}).get("range")
+            if target not in enums and target not in classes:
+                continue
+            for item in value if isinstance(value, list) else [value]:
+                if target in classes:
+                    visit(target, item)
+                elif isinstance(item, str) and item in enums[target]["permissible_values"]:
+                    counts[target][item] += 1
+
     if not traits.is_dir():
         return counts, 0
-    # `(?:-[ \t]+)?` -- a LIST ITEM's key is `- kind: STRUCTURAL`, not `kind:`. Anchoring
-    # on `^\s*kind:` missed 156,386 uses and reported DefinitionKindEnum as 3-of-3 unused
-    # when all three are used ~154k times. That is an audit reporting a design as a defect,
-    # inside the number this file says "is the point".
-    #
-    # `[^\s]` for the value, and `[ \t]` not `\s` after the colon: `\s` matches a newline,
-    # so `trait_axis:\n    range: TraitAxisEnum` captured `range` as a value.
-    pattern = re.compile(
-        r"^[ \t]*(?:-[ \t]+)?("
-        + "|".join(re.escape(s) for s in slot_to_enum)
-        + r"):[ \t]*[\"']?([A-Za-z0-9_]+)",
-        re.M,
-    )
     records_read = 0
-    for path in traits.rglob("*.yaml"):
-        records_read += 1
-        for slot, value in pattern.findall(path.read_text(encoding="utf-8")):
-            counts[slot_to_enum[slot]][value] += 1
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    for root, owner in ((traits, "ProteinTraitRecord"), (traits.parent / "profiles", "ProteinProfile")):
+        for path in root.rglob("*.y*ml"):
+            if path.suffix not in {".yaml", ".yml"}:
+                continue
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                visit(owner, yaml.load(handle, Loader=loader))
+            records_read += 1
     return counts, records_read
 
 
@@ -238,7 +226,8 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--schema", default=str(SCHEMA))
-    ap.add_argument("--traits", default=str(TRAITS))
+    ap.add_argument("--traits", default=str(TRAITS),
+                    help="traits directory (its sibling profiles directory is included)")
     ap.add_argument("--show", type=int, default=12)
     ap.add_argument(
         "--allow-empty-corpus",
@@ -330,7 +319,7 @@ def main() -> int:
             f"Pass --allow-empty-corpus if that is intended."
         )
         return 1
-    if usage:
+    if records_read:
         print("\nunused permissible values (reported, not failed -- a value may be aspirational):")
         total_unused = 0
         for name, spec in sorted(enums.items()):
