@@ -28,7 +28,7 @@
     </div>
     <div id="mech-tree" tabindex="-1"></div>
     <section id="record-recovery" tabindex="-1" aria-label="Record lookup" hidden>
-      <p>Record lookup requires HTTPS or localhost.</p>
+      <p id="lookup-requirement">Record lookup requires HTTPS or localhost.</p>
       <p><a id="published-record">Open this selection on GitHub Pages</a></p>
       <p><a id="local-category">Return to the local tree</a></p>
     </section>
@@ -38,8 +38,14 @@
   <script src="trait-tree-adapter.js"></script>
   <script>
     const tree = document.getElementById("mech-tree");
-    if (!globalThis.crypto?.subtle) {
+    const supportsGzip = typeof DecompressionStream === "function";
+    if (!globalThis.crypto?.subtle || !supportsGzip) {
       const recovery = document.getElementById("record-recovery");
+      if (!supportsGzip) {
+        document.getElementById("lookup-requirement").textContent =
+          "This browser cannot open compressed record data. Use a browser with gzip decompression support (DecompressionStream).";
+        document.getElementById("published-record").hidden = true;
+      }
       function updateRecordRecovery() {
         const params = new URLSearchParams(location.hash.slice(1));
         const needsLookup = Boolean(params.get("record"));

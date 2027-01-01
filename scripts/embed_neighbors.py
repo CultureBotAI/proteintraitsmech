@@ -5,8 +5,7 @@ Consumes the record embeddings (scripts/embed_records.py) and computes, for
 every record, its top-k most similar records by cosine similarity (vectors are
 L2-normalized, so cosine = dot product). Two products:
 
-1. Browser "Related traits (semantic)". Neighbors are written sharded the SAME
-   way build_docs shards detail sidecars — md5(id) % 256 → docs/data/neighbors/
+1. Browser "Related traits (semantic)". Neighbors use fixed buckets — md5(id) % 256 → docs/data/neighbors/
    NNN.json, keyed by id → [[neighbor_id, score], …]. These files are COMMITTED
    (the docs deploy has no embedding stack to recompute them); browse.js lazily
    loads the shard for the record on view, mirroring detail-sidecar loading.
@@ -34,12 +33,13 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+from docs_detail import NEIGHBOR_BUCKETS as BUCKETS
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EMB = REPO_ROOT / "data" / "embeddings"
 SHARDS = REPO_ROOT / "docs" / "data"
 NEIGH_DIR = SHARDS / "neighbors"
 CAND = REPO_ROOT / "data" / "analysis" / "semantic_merge_candidates.yaml"
-BUCKETS = 256
 
 
 def bucket(rec_id: str) -> int:

@@ -33,6 +33,25 @@ let source=fs.readFileSync('docs/browse.js','utf8').replace(/boot\(\);\s*$/, '')
 vm.runInContext(source,context);
 const run=code=>vm.runInContext(code,context);
 (async()=>{
+ const neighborRecord = {id:'test:1', df:'detail/517.json.gz', nb:9};
+ context.neighborRecord = neighborRecord;
+ payload = {'test:1':[['test:2', 0.95]]};
+ await run('loadNeighbors(neighborRecord)');
+ assert.equal(calls.at(-1), 'data/neighbors/009.json');
+ assert.deepEqual(neighborRecord._nb, payload['test:1']);
+ context.DecompressionStream = undefined;
+ await assert.rejects(run('loadDetail(neighborRecord)'), /browser cannot open compressed record data/i);
+ await run('LABELS = {}; METHODS = {}; neighborRecord.label = "Test label";');
+ await run('renderDetail(neighborRecord)');
+ assert.match(node('results').innerHTML, /role="alert">This browser cannot open compressed record data/);
+ assert.match(node('results').innerHTML, /Test label/);
+ context.DecompressionStream = DecompressionStream;
+ location.hash = '#record=test:1'; // An old bookmark can contain a literal CURIE colon.
+ node('results').innerHTML = 'Loading record…';
+ await run('renderDetail(neighborRecord)');
+ assert.match(node('results').innerHTML, /Test label/);
+ location.hash = '#record=test%3A1';
+ calls = []; payload = {};
  assert.equal(run('sourceUrl("PDB:1TIM")'),'https://www.rcsb.org/structure/1TIM');
  assert.equal(run('sourceUrl("PDB:1TIM_A")'),null);
  assert.equal(run('sourceUrl("SCOP:63467")'),null);

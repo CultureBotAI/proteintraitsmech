@@ -101,3 +101,15 @@ test("served build canary recovers the alcohol dehydrogenase parent", {skip: !pr
   assert.equal(record.label, "alcohol dehydrogenase");
   assert.ok(record.relations.some(r => r.predicate === "biolink:subclass_of" && r.target === "EC:1.1.1.-"));
 });
+
+test("explains a browser without gzip decoding and lets the reader retry", async () => {
+  const {adapter} = fixture();
+  const native = globalThis.DecompressionStream;
+  try {
+    globalThis.DecompressionStream = undefined;
+    await assert.rejects(adapter.record("test:0"), /browser cannot open compressed record data/i);
+  } finally {
+    globalThis.DecompressionStream = native;
+  }
+  assert.equal((await adapter.record("test:0")).id, "test:0");
+});

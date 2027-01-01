@@ -149,7 +149,9 @@ async function exactRecord(id) {
   if (!record) throw new Error("Record index is temporarily inconsistent");
   return record;
 }
+const GZIP_UNAVAILABLE = "This browser cannot open compressed record data. Use a browser with gzip decompression support (DecompressionStream).";
 async function fetchJSON(url) {
+  if (url.endsWith(".json.gz") && typeof DecompressionStream !== "function") throw new Error(GZIP_UNAVAILABLE);
   const response = await fetch(url);
   if (!response.ok) throw new Error("Request failed");
   const data = url.endsWith(".json.gz")
@@ -798,24 +800,26 @@ window._retryShardLoad = function () { route(); };
 /* ------------------------------------------------------------------ */
 
 async function renderDetail(r) {
+  const recordHash = window.location.hash;
   const results = document.getElementById("results");
   // Detail-only fields (full definition, path, parents, xrefs, mapped assocs,
   // chemistry, examples + sequences, pattern) live in a lazy per-record detail
   // sidecar to keep the upfront list/facet payload small. Fetch + merge before
   // rendering; bail if the user navigated away meanwhile.
+  let unsupportedGzip = false;
   if (!r._dl) {
-    try { await loadDetail(r); } catch (_) { /* Show lean metadata with an explicit warning below. */ }
-    if (window.location.hash !== "#record=" + encodeURIComponent(r.id)) return;
+    try { await loadDetail(r); } catch (error) { unsupportedGzip = error.message === GZIP_UNAVAILABLE; }
+    if (window.location.hash !== recordHash) return;
   }
   let graphsFailed = false;
   try { await loadGraphs(r); } catch (_) { graphsFailed = true; }
-  if (window.location.hash !== "#record=" + encodeURIComponent(r.id)) return;
+  if (window.location.hash !== recordHash) return;
   await loadNeighbors(r);
-  if (window.location.hash !== "#record=" + encodeURIComponent(r.id)) return;
+  if (window.location.hash !== recordHash) return;
   // Labels for every id rendered below (`<CURIE> — <label>`); one cached fetch.
   let labelsFailed = false;
   try { await loadLabels(); } catch (_) { labelsFailed = true; }
-  if (window.location.hash !== "#record=" + encodeURIComponent(r.id)) return;
+  if (window.location.hash !== recordHash) return;
   // Semantic neighbors: [neighbor_id, cosine] → internal record links.
   const relatedHtml = (r._nb || []).length
     ? `<ul class="xref-list">
@@ -907,7 +911,7 @@ async function renderDetail(r) {
       <h1 id="record-title" tabindex="-1">${escapeHTML(r.label)}</h1>
       <div class="cid">${escapeHTML(r.id)}</div>
       <p>${sourceEntry(r.id)}</p>
-      ${!r._dl ? '<p role="alert">Record details could not be loaded. Evidence, examples and other supplemental fields are unavailable. <button onclick="_retrySupplement()">Retry details</button></p>' : ""}
+      ${unsupportedGzip ? `<p role="alert">${GZIP_UNAVAILABLE}</p>` : !r._dl ? '<p role="alert">Record details could not be loaded. Evidence, examples and other supplemental fields are unavailable. <button onclick="_retrySupplement()">Retry details</button></p>' : ""}
       ${graphsFailed ? '<p role="alert">Causal graphs could not be loaded. <button onclick="_retrySupplement()">Retry graphs</button>, or use the repository YAML source below.</p>' : ""}
       ${labelsFailed ? '<p role="alert">Reference labels could not be loaded. Identifiers remain available. <button onclick="_retrySupplement()">Retry labels</button></p>' : ""}
       <div class="pills">
@@ -968,7 +972,7 @@ async function renderDetail(r) {
   // sidecar loads (the row already shows linked ChEBI ids + roles).
   if ((r.cp || []).length && !CHEBI) {
     loadChebi().then(() => {
-      if (window.location.hash === "#record=" + encodeURIComponent(r.id)) {
+      if (window.location.hash === recordHash) {
         const dd = document.getElementById("chem-list");
         if (dd) dd.innerHTML = chemistryHtml(r);
       }
@@ -977,12 +981,12 @@ async function renderDetail(r) {
   // Fill the detection-methods row once the (small) methods catalogue loads —
   // resolved from the record's source + category, not stored per-record.
   loadMethods().then(() => {
-    if (window.location.hash === "#record=" + encodeURIComponent(r.id)) {
+    if (window.location.hash === recordHash) {
       const dd = document.getElementById("method-list");
       if (dd) dd.innerHTML = methodsHtml(r) || "<em>— (no catalogued method for this source/category)</em>";
     }
   }).catch(() => {
-    if (window.location.hash !== "#record=" + encodeURIComponent(r.id)) return;
+    if (window.location.hash !== recordHash) return;
     const dd = document.getElementById("method-list");
     if (dd) dd.innerHTML = '<span role="alert">Detection methods could not be loaded.</span> <button onclick="_retrySupplement()">Retry methods</button>';
   });
@@ -1256,7 +1260,7 @@ function chemistryHtml(r) {
    </ul>`;
 }
 
-// Detail sidecars are bucketed: r.df is a bucket path (e.g. "detail/023.json")
+// Detail sidecars are bucketed: r.df is a bucket path (e.g. "detail/023.json.gz")
 // holding {record_id: detail} for ~780 records. Everything the list/facet views
 // don't need (full definition, path, parents, xrefs, mapped assocs, chemistry,
 // examples + their sequences, pattern) lives here so the upfront payload stays
@@ -1299,15 +1303,17 @@ async function loadGraphs(r) {
 }
 
 // Semantic "related traits" — precomputed nearest neighbors (scripts/
-// embed_neighbors.py) live in neighbors/NNN.json, sharded by the SAME bucket
-// number as the detail sidecar (r.df = "detail/NNN.json"). Lazy-loaded per
+// embed_neighbors.py) live in 256 fixed, uncompressed buckets. New listings
+// carry their number in nb; older listings only have the detail path. Lazy-loaded per
 // record; absent (feature not built) → the row simply doesn't render.
 async function loadNeighbors(r) {
   if (r._nb !== undefined) return;
   r._nb = null;
   if (!r.df) return;
   try {
-    const bucket = await fetchDetailBucket(r.df.replace("detail/", "neighbors/"));
+    const file = Number.isInteger(r.nb) ? `neighbors/${String(r.nb).padStart(3, "0")}.json`
+      : r.df.replace("detail/", "neighbors/").replace(/\.gz$/, "");
+    const bucket = await fetchDetailBucket(file);
     if (bucket[r.id]) r._nb = bucket[r.id];   // [[neighbor_id, cosine], …]
   } catch (_) { /* no neighbors */ }
 }

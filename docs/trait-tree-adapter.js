@@ -27,6 +27,9 @@
       return existing;
     }
     const pending = (async () => {
+      if (file.endsWith(".json.gz") && typeof DecompressionStream !== "function") {
+        throw new Error("This browser cannot open compressed record data. Use a browser with gzip decompression support (DecompressionStream).");
+      }
       const response = await fetchFile(new URL("data/" + file, site));
       if (!response.ok) throw new Error(`Could not load ${file} (HTTP ${response.status})`);
       const data = file.endsWith(".json.gz")
