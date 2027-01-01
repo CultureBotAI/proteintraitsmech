@@ -31,6 +31,7 @@ def page(browser):
                              "lookup": {"algorithm": "sha256-first16-mod", "buckets": 1,
                                         "directory": "lookup"}},
         "data/records.json": records,
+        "data/labels.json": {r["id"]: r["label"] for r in records},
         "data/lookup/0000.json": {r["id"]: "records.json" for r in records},
     }
 
@@ -135,3 +136,20 @@ def test_coordinate_source_links_to_the_accession(page, source, url):
         return node.querySelector('a')?.href;
     }""", source)
     assert href == url
+
+
+@pytest.mark.parametrize(("reference", "url"), [
+    ("https://example.org/receipt?a=1&b=2", "https://example.org/receipt?a=1&b=2"),
+    ("DOI:10.1234/test", "https://doi.org/10.1234/test"),
+    ("PMID:12345", "https://pubmed.ncbi.nlm.nih.gov/12345"),
+    ("javascript:<script>bad()</script>", None),
+])
+def test_example_citation_is_safe_and_visible_without_sequence(page, reference, url):
+    record = {"id": "test:Alpha", "label": "Alpha", "cat": CATEGORY, "axis": "STRUCTURE",
+              "ex": [{"ref": reference}]}
+    page.route("**/records.json", lambda route: route.fulfill(json=[record]))
+    page.goto(SITE + "browse.html#record=test%3AAlpha")
+    card = page.locator(".ex-item")
+    assert "Example reference" in card.inner_text()
+    assert card.locator("a").evaluate_all("links => links.map(a => a.href)") == ([url] if url else [])
+    assert card.locator("script").count() == 0

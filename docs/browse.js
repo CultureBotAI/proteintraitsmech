@@ -1140,6 +1140,7 @@ function sourceUrl(curie) {
   if (index < 0) return null;
   const prefix = curie.slice(0, index), local = curie.slice(index + 1);
   if (prefix === "PDB" && !/^[0-9][A-Za-z0-9]{3}$/.test(local) && !/^pdb_[A-Za-z0-9]{8}$/.test(local)) return null;
+  if (prefix === "DOI") return PREFIXES.DOI + encodeURIComponent(local).replaceAll("%2F", "/");
   return PREFIXES[prefix] ? PREFIXES[prefix] + encodeURIComponent(local) : null;
 }
 function sourceEntry(id) {
@@ -1383,6 +1384,9 @@ function renderExample(e, lazyPending) {
   const idLink = e.id ? curieLink(e.id) : "";
   const tax = e.tax ? `<div class="ex-tax">${escapeHTML(e.tax)}</div>` : "";
 
+  const citation = !e.ref ? "" : /^https?:\/\//i.test(e.ref)
+    ? `<a href="${escapeAttr(e.ref)}" target="_blank" rel="noopener">Example reference ↗</a>`
+    : `Example reference · ${curieLink(e.ref)}`;
   const sequenceHtml = e.seq
     ? renderSequenceViewer(e.seq, e.feats || [])
     : "";
@@ -1402,6 +1406,7 @@ function renderExample(e, lazyPending) {
       ${tax}
       <div class="ex-badges">${badges.join(" ")}</div>
       ${families}
+      ${citation ? `<div class="ex-reference">${citation}</div>` : ""}
       ${renderTraitCoordinates(e)}
       ${sequenceReference}
       ${sequenceHtml}

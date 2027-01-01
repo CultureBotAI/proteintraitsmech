@@ -61,6 +61,7 @@ Record shape:
         "asc":   5,                          # annotation_score
         "fams":  ["Pfam:PF00244", ...],
         "src":   "UNIPROTKB_API",
+        "ref":   "PMID:12345",              # optional per-example citation
         "seq":   "MDDREDLVYQAK...",          # full amino-acid sequence
         # QUALIFIED examples load seq from the validated registry and also have:
         "seqsrc": "ProteinReference",
@@ -450,6 +451,8 @@ def _project_example(ex: dict, trait_id: str = "", *,
         proj["fams"] = list(ex["family_classifications"])
     if ex.get("source"):
         proj["src"] = ex["source"]
+    if ex.get("reference"):
+        proj["ref"] = ex["reference"]
     if ex.get("note"):
         proj["note"] = ex["note"]
     if ex.get("sequence"):

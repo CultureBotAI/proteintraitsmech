@@ -247,3 +247,14 @@ assert.doesNotMatch(html3, /ex-location-source/);
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_cp12_example_keeps_its_own_reference_in_detail_only():
+    reference = ("https://api.github.com/repos/CultureBotAI/proteintraitsmech/git/blobs/"
+                 "d0ed16060202cad04b960c5cbaccbf07a9671bc8")
+    cited = BUILD._project_example({"protein_id": "UniProtKB:O22914", "reference": reference})
+    other = BUILD._project_example({"protein_id": "UniProtKB:P12345"})
+    lean, detail = BUILD.split_detail([{"id": "Pfam:PF02672", "ex": [other, cited]}])[0]
+    assert "ex" not in lean
+    assert "ref" not in detail["ex"][0]
+    assert detail["ex"][1]["ref"] == reference
