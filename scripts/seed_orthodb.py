@@ -107,9 +107,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             return
+        write_record(path, text, dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, text)
             written += 1
 
     # per-level parent nodes

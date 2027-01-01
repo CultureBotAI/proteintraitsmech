@@ -729,9 +729,8 @@ def main() -> int:
             bump("skipped: already present")
             continue
 
+        write_record(path, text, dry_run=not args.apply)
         if args.apply:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            write_record(path, text)
             if existing is not None and existing != path:
                 existing.unlink()
                 bump("renamed: removed the stale file at the old label's path")

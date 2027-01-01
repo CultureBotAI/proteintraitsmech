@@ -371,9 +371,8 @@ def process(entries, target_fn, build_fn, release, apply_, force, stats):
             continue
 
         stats["planned"] += 1
+        write_record(path, lambda: build_fn(entry, release), dry_run=not apply_)
         if apply_:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, build_fn(entry, release))
             stats["written"] += 1
 
 

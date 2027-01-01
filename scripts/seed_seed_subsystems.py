@@ -223,9 +223,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, text, dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, text)
             written += 1
 
     for slug, text in subsystem_plan:
@@ -233,9 +232,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, text, dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, text)
             written += 1
 
     total = len(spine) + len(subsystem_plan)

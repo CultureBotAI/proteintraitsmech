@@ -388,9 +388,8 @@ def main() -> int:
             skipped += 1
             continue
         planned += 1
+        write_record(path, body, dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, body)
             written += 1
 
     print()

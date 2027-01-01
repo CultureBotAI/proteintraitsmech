@@ -162,10 +162,9 @@ def main() -> int:
                 return 1
             planned.append((path, text))
 
-    if args.apply:
-        for path, text in planned:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, text)
+    for path, text in planned:
+        write_record(path, text, dry_run=not args.apply)
+        if args.apply:
             written += 1
 
     print(f"Complex Portal: {total} complexes across {len(tsvs)} species → "

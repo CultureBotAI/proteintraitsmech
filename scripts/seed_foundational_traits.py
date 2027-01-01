@@ -10548,9 +10548,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: emit_record(spec), validate=True, dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, emit_record(spec), validate=True)
             written += 1
 
     # Also merge GO:0004085 alt_id into existing GO:0016937 record if not already present.
@@ -10560,8 +10559,7 @@ def main() -> int:
         existing_go = go_path.read_text(encoding="utf-8")
         if "GO:0004085" not in existing_go or args.force:
             go_updated = True
-            if args.apply:
-                write_record(go_path, go_seed, validate=True)
+            write_record(go_path, go_seed, validate=True, dry_run=not args.apply)
 
     n_cats = len({s.trait_category for s in SPECS})
     print(f"{len(SPECS)} foundational protein-trait records defined across {n_cats} categories.")

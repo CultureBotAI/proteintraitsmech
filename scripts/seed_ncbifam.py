@@ -209,7 +209,8 @@ def checked_seed_batch(pending: list[PlannedSeed], apply: bool) -> int:
             if path.is_file():
                 before = path.read_bytes()
                 if (hashes == {hashlib.sha256(before).hexdigest()} and
-                        merge_on_reseed(decode_record_snapshot(before), seed.text).encode("utf-8") == before):
+                        merge_on_reseed(decode_record_snapshot(before), seed.text,
+                                        dry_run=not apply).encode("utf-8") == before):
                     continue  # Matching receipts and unchanged bytes need no write.
             raise ValueError(f"{path}: a coverage or grounding receipt pins this record; "
                              "use a receipt-aware migration before reseeding")
@@ -233,10 +234,11 @@ def checked_seed_batch(pending: list[PlannedSeed], apply: bool) -> int:
             # Refuse the entire batch if a checked target changed while planning.
             for seed in writable:
                 check_seed_preimage(seed.path, seed.expected)
-            for seed in writable:
+        for seed in writable:
+            if apply:
                 # A manual file edit can bypass the cooperating writer locks.
                 check_seed_preimage(seed.path, seed.expected)
-                write_record(seed.path, seed.text)
+            write_record(seed.path, seed.text, dry_run=not apply)
     return len(writable)
 
 

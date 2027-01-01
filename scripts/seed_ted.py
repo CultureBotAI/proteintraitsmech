@@ -252,9 +252,8 @@ def main() -> int:
                 stats["skipped"] += 1
                 continue
             stats["planned"] += 1
+            write_record(path, lambda: build_yaml(entry, src), dry_run=not args.apply)
             if args.apply:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                write_record(path, build_yaml(entry, src))
                 stats["written"] += 1
 
     print()

@@ -650,6 +650,8 @@ def main() -> int:
         rel = path.relative_to(REPO_ROOT)
         counts[entry["category"]] = counts.get(entry["category"], 0) + 1
 
+        if args.force and not args.apply and path.exists():
+            write_record(path, lambda: yaml_for(entry), validate=True, dry_run=True)
         if path.exists() and not args.force:
             action = "SKIP (exists)"
             skipped += 1

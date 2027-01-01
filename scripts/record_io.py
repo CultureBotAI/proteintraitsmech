@@ -38,6 +38,7 @@ import os
 import re
 import stat
 import tempfile
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -349,9 +350,10 @@ def reset_held_definitions() -> None:
     _held_definitions = 0
 
 
-def _report_held() -> None:                                     # pragma: no cover
+def _report_held(dry_run: bool = False) -> None:
     if _held_definitions:
-        print(f"\nrecord_io: kept the existing definition on {_held_definitions:,} record"
+        verb = "would keep" if dry_run else "kept"
+        print(f"\nrecord_io: {verb} the existing definition on {_held_definitions:,} record"
               f"(s) whose definition_source disagreed with the seeder's (#455). If you "
               f"meant to pick up new definitions from a bumped release, re-run with "
               f"PTM_RESEED_REFRESH_DEFINITIONS=1.")
@@ -422,7 +424,7 @@ def _definition_was_enriched(existing: str, fresh: str) -> bool:
     return old != new
 
 
-def merge_on_reseed(existing: str, fresh: str) -> str:
+def merge_on_reseed(existing: str, fresh: str, *, dry_run: bool = False) -> str:
     """Fold a freshly seeded record into an existing one without losing curation.
 
     #100: `--force` overwrote the file outright, so a re-seed would have destroyed
@@ -514,7 +516,7 @@ def merge_on_reseed(existing: str, fresh: str) -> str:
     if enriched:
         _held_definitions += 1
         if not _reporter_registered:
-            atexit.register(_report_held)
+            atexit.register(_report_held, dry_run)
             _reporter_registered = True
     for key in CURATED_SCALARS:
         block = extract_block(existing, key)
@@ -846,10 +848,14 @@ def _publish_ncbifam_seed(path: Path, text: str, encoding: str) -> None:
 
 
 def write_record(
-    path, text: str, encoding: str = "utf-8", *, merge: bool = True,
-    validate: bool = False,
+    path, text: str | Callable[[], str], encoding: str = "utf-8", *, merge: bool = True,
+    validate: bool = False, dry_run: bool = False,
 ) -> None:
     """Write a seeded record, folding it into whatever curation the file already has.
+
+    With dry_run=True, count definition holds without writing or creating directories.
+    A seeder may pass a zero-argument builder instead of text. It runs synchronously
+    and only if the record is needed for a write or a definition comparison.
 
     The single choke point for #100. Seeders called `path.write_text(...)` directly,
     so `--force` replaced the file and took the curation with it. Routing every trait
@@ -885,7 +891,16 @@ def write_record(
     and what `path.write_text` would have done.
     """
     path = Path(path)
-    if validate:
+    if dry_run:
+        # A new or unsourced record cannot trigger a hold (#455).
+        if merge and path.is_file():
+            existing = path.read_text(encoding=encoding)
+            if definition_source(existing) is not None:
+                merge_on_reseed(existing, text() if callable(text) else text, dry_run=True)
+        return
+    if callable(text):
+        text = text()
+    if merge or validate:
         path.parent.mkdir(parents=True, exist_ok=True)
     with _record_writer_lock(path.parent):
         if merge and path.exists():
