@@ -3,10 +3,8 @@
 At [7c65c18](https://github.com/CultureBotAI/proteintraitsmech/commit/7c65c18a07268ff3428ed573be568196f0f2200d),
 seven public tables contain **508 selected ISA occurrences for 402 distinct
 traits on 455 UniProt accessions**. All selected protein–trait pairs are
-distinct. None of the 402 traits had a canonical example. Comparing those
-same selections with [the registry branch](https://github.com/CultureBotAI/proteintraitsmech/commit/f7612c12ccc9654c15719f4371a215d330267e77)
-gave the same result. In both snapshots all 402 Git records matched the
-trait digests in the expansion catalogues.
+distinct. None of the 402 traits had a canonical example. All 402 Git records matched
+the trait digests in the expansion catalogues at that revision.
 
 | Selection | Distinct traits | Selected occurrences |
 | --- | ---: | ---: |
@@ -43,13 +41,18 @@ uv run python scripts/adhoc/audit_pfam_isa_coverage.py
 ```
 
 The one-model control should give one selection and one missing sequence
-digest. Supply `--traits-revision` with either full commit hash above to
-compare those records when the commit is available locally. Without that
+digest. Supply `--traits-revision` with a locally available commit to
+compare its records with the published selections. Without that
 option the audit compares the tables and records at the same HEAD.
 
 A nonempty canonical list counts once per trait regardless of qualification.
 An exact accession in that list also counts as an overlapping pair. Neither
 measure verifies sequence identity or promotes an ISA result. A changed
 trait digest is counted separately and calls for review before reusing the
-historical interpretation. Missing records and mismatched identifiers,
-axes or categories stop the audit.
+historical interpretation.
+
+A renamed file is found by its stable Pfam identifier in the requested Git
+revision. A record marked `mapping_status: DEPRECATED` appears in
+`retired_traits`. Its historical selections remain in the totals, while
+live canonical counts and overlap exclude it. An unexplained missing
+identifier, a conflicting identity or a different axis or category stops the audit.

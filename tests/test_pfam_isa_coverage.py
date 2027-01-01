@@ -28,7 +28,8 @@ def test_published_coverage():
     assert metrics["distinct_proteins"] == 455
     assert metrics["missing_taxon_rows"] == metrics["missing_sequence_sha256_rows"] == 40
     # Current canonical coverage may grow independently of the immutable tables.
-    assert metrics["traits_with_canonical_examples"] + metrics["traits_without_canonical_examples"] == 402
+    assert (metrics["traits_with_canonical_examples"] + metrics["traits_without_canonical_examples"]
+            + len(metrics["retired_traits"])) == 402
 
 
 def test_control_and_plan():
@@ -121,7 +122,7 @@ def test_changed_canonical_record_and_exact_overlap():
         ledger.summarize(models, rows, [])
 
 
-def run_control(tmp_path, *options, raw=None):
+def run_control(tmp_path, *options, raw=None, filename=None):
     """Run the command, optionally against a throwaway commit holding only `raw` as the control trait."""
     env = dict(os.environ)
     if raw is not None:
@@ -139,7 +140,7 @@ def run_control(tmp_path, *options, raw=None):
 
         models, _, _ = ledger.tables("HEAD", True)
         (trait,) = models.values()
-        path = f"data/traits/sequence/{trait['category']}/pfam/{trait['slug']}.yaml"
+        path = f"data/traits/sequence/{trait['category']}/pfam/{filename or trait['slug']}.yaml"
         blob = git("hash-object", "-w", "--stdin", data=raw)
         git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
         options = (*options, "--traits-revision", git("commit-tree", git("write-tree"), "-m", "test"))
@@ -174,6 +175,38 @@ def test_duplicate_yaml_key_stops_the_audit(tmp_path, duplicate, reverse):
     assert done.returncode != 0
     assert done.stdout == ""
     assert f"Pfam:PF04702: duplicate key {duplicate} at line " in done.stderr
+
+
+def test_renamed_record_follows_identifier_not_slug(tmp_path):
+    record, protein = control_trait()
+    record["canonical_examples"] = [{"protein_id": protein}]
+    done = run_control(tmp_path, raw=yaml.safe_dump(record).encode(), filename="renamed")
+    assert done.returncode == 0, done.stderr
+    coverage = json.loads(done.stdout)["coverage"]
+    assert coverage["pairs_in_canonical_examples"] == 1
+    assert coverage["retired_traits"] == []
+
+
+def test_retired_record_is_separate_from_live_coverage(tmp_path):
+    record, protein = control_trait()
+    record["mapping_status"] = "DEPRECATED"
+    record["canonical_examples"] = [{"protein_id": protein}]
+    done = run_control(tmp_path, raw=yaml.safe_dump(record).encode())
+    assert done.returncode == 0, done.stderr
+    coverage = json.loads(done.stdout)["coverage"]
+    assert coverage["retired_traits"] == ["Pfam:PF04702"]
+    assert coverage["traits"] == coverage["selected_occurrences"] == 1
+    assert coverage["traits_with_canonical_examples"] == coverage["traits_without_canonical_examples"] == 0
+    assert coverage["pairs_in_canonical_examples"] == 0
+
+
+def test_unrelated_renamed_record_is_not_retirement(tmp_path):
+    record, _ = control_trait()
+    record["identifier"] = "Pfam:PF00001"
+    record["notes"] = "Pfam:PF04702"
+    done = run_control(tmp_path, raw=yaml.safe_dump(record).encode(), filename="other")
+    assert done.returncode != 0 and not done.stdout
+    assert "missing expected trait" in done.stderr
 
 
 def test_unique_keys_in_a_changed_revision_are_counted(tmp_path):

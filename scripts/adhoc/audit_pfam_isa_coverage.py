@@ -105,18 +105,48 @@ def tables(revision, control):
     return models, rows, cohorts
 
 
-def read_traits(revision, models):
-    """Read the exact catalogue paths, including in a sparse checkout."""
-    paths = [f"data/traits/sequence/{m['category']}/pfam/{m['slug']}.yaml" for m in models.values()]
+def read_blobs(revision, paths):
     request = "".join(f"{revision}:{path}\n" for path in paths).encode()
     stream = io.BytesIO(git("cat-file", "--batch", data=request))
-    for model, path in zip(models, paths):
+    for path in paths:
         header = stream.readline().split()
+        if header[-1:] == [b"missing"]:
+            yield None
+            continue
         if len(header) != 3 or header[1] != b"blob":
             raise ValueError(f"missing expected trait at {path}")
         raw = stream.read(int(header[2]))
         if stream.read(1) != b"\n":
             raise ValueError(f"truncated Git response for {path}")
+        yield raw
+
+
+def find_trait(revision, key):
+    """Resolve a moved record in the same Git snapshot, ignoring mentions in other records."""
+    try:
+        hits = git("grep", "--threads=1", "-F", "-l", "-z", key, revision, "--",
+                   "data/traits/sequence/*.yaml")
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        hits = b""
+    paths = [hit.decode().split(":", 1)[1] for hit in hits.split(b"\0") if hit]
+    matches = [raw for raw in read_blobs(revision, paths)
+               if text(lookup(key, trait_record(key, raw)).get("identifier")) == key]
+    if len(matches) != 1:
+        problem = "duplicate trait" if matches else "missing expected trait"
+        raise ValueError(f"{key}: {problem}")
+    return matches[0]
+
+
+def read_traits(revision, models):
+    """Use the catalogue path as a fast path, never as the record identity."""
+    paths = [f"data/traits/sequence/{m['category']}/pfam/{m['slug']}.yaml" for m in models.values()]
+    for model, raw in zip(models, read_blobs(revision, paths)):
+        key = trait_id(model)
+        if raw is None or (sha(raw) != models[model]["trait_sha256"]
+                           and text(lookup(key, trait_record(key, raw)).get("identifier")) not in (None, key)):
+            raw = find_trait(revision, key)
         yield model, raw
 
 
@@ -164,14 +194,13 @@ def text(node):
     return node.value if isinstance(node, yaml.ScalarNode) and node.tag == STRING else None
 
 
-def canonical_proteins(model, raw, category):
-    """Return the protein_id of each canonical example, or name the trait and the field at fault.
+def trait_record(key, raw):
+    """Read a trait mapping, or name the trait and the field at fault.
 
     This reads YAML nodes and never converts them to Python values. A conversion can
     drop a field, or fail with an error that quotes the record. The schema validator,
     not this audit, checks the other fields and catches a misspelled name.
     """
-    key = trait_id(model)
     try:
         root = yaml.compose(raw, Loader=yaml.SafeLoader)
     except Exception as error:  # Not only YAMLError, and the parser's own text can quote the record.
@@ -181,10 +210,19 @@ def canonical_proteins(model, raw, category):
         raise ValueError(f"{key}: record is not a mapping")
     for mapping in mappings(root):
         fields(key, mapping)
+    return root
+
+
+def canonical_proteins(model, raw, category):
+    """Return canonical accessions, or None for an explicitly retired trait."""
+    key = trait_id(model)
+    root = trait_record(key, raw)
     record = lookup(key, root)
     for field, expected in zip(IDENTITY, (key, "SEQUENCE", "SEQ_" + category.upper())):
         if text(record.get(field)) != expected:
             raise ValueError(f"{key}: unexpected trait identity in {field} {line(record.get(field, root))}")
+    if text(record.get("mapping_status")) == "DEPRECATED":
+        return None
     if "canonical_examples" not in record:
         return []
     listed = record["canonical_examples"]
@@ -203,7 +241,7 @@ def canonical_proteins(model, raw, category):
 def summarize(models, rows, blobs):
     """Distinguish overlap at the trait and exact primary accession levels."""
     changed, populated, canonical = set(), set(), set()
-    seen = set()
+    seen, retired = set(), set()
     for model, raw in blobs:
         key = trait_id(model)
         proteins = canonical_proteins(model, raw, models[model]["category"])
@@ -212,7 +250,9 @@ def summarize(models, rows, blobs):
         seen.add(model)
         if sha(raw) != models[model]["trait_sha256"]:
             changed.add(key)
-        if proteins:
+        if proteins is None:
+            retired.add(key)
+        elif proteins:
             populated.add(key)
             canonical.update((key, protein) for protein in proteins)
     if seen != models.keys():
@@ -227,7 +267,8 @@ def summarize(models, rows, blobs):
         "missing_sequence_sha256_rows": sum(not r.get("sequence_sha256") for r in rows),
         "traits_changed_since_catalogue": len(changed),
         "traits_with_canonical_examples": len(populated),
-        "traits_without_canonical_examples": len(seen) - len(populated),
+        "traits_without_canonical_examples": len(seen) - len(populated) - len(retired),
+        "retired_traits": sorted(retired),
         "pairs_in_canonical_examples": len(pairs & canonical),
     }
 
