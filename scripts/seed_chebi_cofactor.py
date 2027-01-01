@@ -112,6 +112,7 @@ _DEFINITION_EDITS = {
     "18408": ("two metabolically active form of", "two metabolically active forms of"),
     # Historical spelling in PMID:2914949.
     "61345": ("Erwinia chrysanthem)", "Erwinia chrysanthemi)"),
+    "15346": ("panthothenate", "pantothenate"),
 }
 
 

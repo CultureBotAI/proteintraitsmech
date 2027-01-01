@@ -25,6 +25,9 @@ from record_io import merge_on_reseed
     ("61345",
      "Dickeya dadantii (previously known as Erwinia chrysanthem).",
      "Dickeya dadantii (previously known as Erwinia chrysanthemi)."),
+    ("15346",
+     "A thiol comprising a panthothenate unit",
+     "A thiol comprising a pantothenate unit"),
 ])
 def test_cofactor_wording(chid, imported, corrected):
     path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")
