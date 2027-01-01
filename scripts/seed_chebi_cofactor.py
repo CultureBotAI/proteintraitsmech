@@ -135,6 +135,11 @@ _DEFINITION_EDITS = {
         "the FeV cofactor contains a central carbide and eight sulfides. The authors tentatively "
         "assigned the bridging ligand as carbonate.",
     ),
+    # CHEBI:16356 is a guanyl ribonucleotide (CHEBI:61295).
+    "16356": (
+        "purine nucleobase is specified as guanidine.",
+        "purine nucleobase is specified as guanine.",
+    ),
 }
 
 

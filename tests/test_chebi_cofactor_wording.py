@@ -51,6 +51,9 @@ from record_io import merge_on_reseed
      "In the Azotobacter vinelandii structure reported by Sippel and Einsle (PMID:28692069), the "
      "FeV cofactor contains a central carbide and eight sulfides. The authors tentatively "
      "assigned the bridging ligand as carbonate."),
+    ("16356",
+     "A 3',5'-cyclic purine nucleotide in which the purine nucleobase is specified as guanidine.",
+     "A 3',5'-cyclic purine nucleotide in which the purine nucleobase is specified as guanine."),
 ])
 def test_cofactor_wording(chid, imported, corrected):
     path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")
@@ -71,7 +74,11 @@ def test_cofactor_wording(chid, imported, corrected):
     if chid == "60357":
         revised = imported + " Updated source."
         assert yaml.safe_load(emit(chid, revised))["definition"].endswith(revised)
-    assert yaml.safe_load(merge_on_reseed(current, fresh))["definition"].endswith(corrected)
+    # A verbatim source quotation is evidence, even if it contains the original typo.
+    quoted = current + yaml.safe_dump({"evidence": [{"snippet": imported}]})
+    merged = yaml.safe_load(merge_on_reseed(quoted, fresh))
+    assert merged["definition"].endswith(corrected)
+    assert merged["evidence"] == [{"snippet": imported}]
 
 
 def test_root_cofactor_label():
