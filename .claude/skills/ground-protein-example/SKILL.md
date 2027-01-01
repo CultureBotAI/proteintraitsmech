@@ -105,11 +105,12 @@ network-bound part of this workflow — `fetch_interpro_frame.py`'s own docstrin
 puts its crawl at 15,120 protein calls. Regenerating them is a batch: canary one
 before fanning out, and get authorization first.
 
-The audit requires matching completeness stamps on the compact and grouped
-InterPro frames for the organism panel. For a finished panel crawl that predates
-the stamps, run `just certify-interpro-frame` offline. Only if it confirms full
-coverage, run `just certify-interpro-frame --apply` to stamp both files. This
-changes their byte digests. If targets are missing, finish the crawl first.
+The compact InterPro frame needs a complete stamp for the organism panel. The
+audit also runs without the grouped frame; if that file is present, its stamp
+must match. To certify an older finished crawl offline you need both files: run
+`just certify-interpro-frame`, and only if it confirms full coverage run
+`just certify-interpro-frame --apply` to stamp them. This changes their byte
+digests. If targets are missing, finish the crawl first.
 Use `--allow-incomplete-interpro-frame` only for diagnostics.
 
 ```bash
