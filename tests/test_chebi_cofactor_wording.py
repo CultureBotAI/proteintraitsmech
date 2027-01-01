@@ -41,6 +41,9 @@ from record_io import merge_on_reseed
      "nitrogen of flavin mononucleotide (FMN).",
      "The trianion arising from deprotonation of the phosphate hydroxy groups and the imide "
      "nitrogen of flavin mononucleotide (FMN)."),
+    ("30409",
+     "a {Mo:7Fe:9S:C]:homocitrate cluster",
+     "a [Mo:7Fe:9S:C]:homocitrate cluster"),
 ])
 def test_cofactor_wording(chid, imported, corrected):
     path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")

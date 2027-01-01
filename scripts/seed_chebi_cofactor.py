@@ -125,6 +125,7 @@ _DEFINITION_EDITS = {
     ),
     # CHEBI:58210 contains one phosphorus and is the conjugate base of CHEBI:17621.
     "58210": ("diphosphate hydroxy groups", "phosphate hydroxy groups"),
+    "30409": ("{Mo:7Fe:9S:C]", "[Mo:7Fe:9S:C]"),
 }
 
 
