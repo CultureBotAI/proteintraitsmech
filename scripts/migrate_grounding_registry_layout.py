@@ -12,7 +12,8 @@ row the layout would not accept (it never normalizes), requires the two registri
 have the same key sequence, proves the round trip, and prints the JSON plan.
 ``--apply`` then, under the registry lock, re-hashes both flat files, installs both
 directories and deletes both flat files in one promoter transaction (rolled back on any
-failure), re-checks the result on disk, and writes the JSON report.
+failure), re-checks the result on disk, and writes the JSON report. If the final
+report save fails after installation, stdout carries the verified JSON and the command exits 3.
 
 A mixed or partial state (one registry migrated, both layouts present, a registry
 missing) is refused rather than repaired. Until the migration is committed its
@@ -34,6 +35,8 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -330,6 +333,38 @@ def _already_migrated(root: Path, expected: dict[str, str | None]) -> int:
     return 0
 
 
+@contextmanager
+def _stage_report(report: Path):
+    """Reserve a sibling for atomic publication before changing either registry."""
+    created = []
+    staged = None
+    try:
+        try:
+            if report.exists() and not report.is_file():
+                raise MigrationError(f"report destination is not a file: {report}")
+            for parent in reversed(report.absolute().parents):
+                if not parent.exists():
+                    parent.mkdir()
+                    created.append(parent)
+            with tempfile.NamedTemporaryFile(dir=report.parent, prefix=f".{report.name}.",
+                                             delete=False) as stream:
+                staged = Path(stream.name)
+        except OSError as exc:
+            raise MigrationError(f"cannot stage report {report}: {exc}") from exc
+        yield staged
+    finally:
+        if staged is not None:
+            try:
+                staged.unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"Could not remove temporary report {staged}: {exc}", file=sys.stderr)
+        for parent in reversed(created):
+            try:
+                parent.rmdir()
+            except OSError:
+                break  # The published report or a concurrent file still uses this directory.
+
+
 def run(args: argparse.Namespace) -> int:
     root = args.grounding_root
     report = args.report
@@ -359,9 +394,17 @@ def run(args: argparse.Namespace) -> int:
         print("DRY-RUN: nothing written; pass --apply to migrate.", file=sys.stderr)
         return 0
 
-    plan["post_apply"] = _apply(registries, root, unchanged)
-    report_text = json.dumps(plan, indent=2, sort_keys=True) + "\n"
-    ground._atomic_text(report, report_text)
+    with _stage_report(report) as staged:
+        plan["post_apply"] = _apply(registries, root, unchanged)
+        report_text = json.dumps(plan, indent=2, sort_keys=True) + "\n"
+        try:
+            staged.write_text(report_text, encoding="utf-8")
+            staged.replace(report)
+        except OSError as exc:
+            print(f"Migration applied. Could not save {report}: {exc}. "
+                  "The verified JSON report is on stdout.", file=sys.stderr)
+            print(report_text, end="")
+            return 3
     print(report_text, end="")
     print(
         f"MIGRATED {len(registries)} registries under {ground._display_path(root)}; "
