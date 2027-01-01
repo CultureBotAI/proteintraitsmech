@@ -2358,7 +2358,9 @@ def test_unrecorded_fragment_status_leaves_localized_rows_qualified(local_source
     row = _resolved(local_sources)
     assert row["qualification_status"] == "QUALIFIED"
     assert row["uniprot_fragment"] is None
-    assert _review_row(local_sources)["uniprot_fragment"] == ""
+    review = _review_row(local_sources)
+    assert review["uniprot_fragment"] == ""
+    assert "UNIPROT_FRAGMENT_UNKNOWN" in review["review_flags"].split(";")
 
 
 @pytest.mark.parametrize(

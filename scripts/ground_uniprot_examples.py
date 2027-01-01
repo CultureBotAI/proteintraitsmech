@@ -2734,6 +2734,8 @@ def _review_flags(row: dict[str, Any]) -> list[str]:
         flags.append("PARTIAL_SIFTS")
     if row.get("uniprot_fragment") is True:
         flags.append("UNIPROT_FRAGMENT")
+    elif row.get("scope") == "LOCALIZED" and row.get("uniprot_fragment") is None:
+        flags.append("UNIPROT_FRAGMENT_UNKNOWN")
     if row.get("candidate_state") == "AMBIGUOUS_LOCAL_EXACT_CANDIDATES":
         flags.append("MULTI_CANDIDATE")
     for finding in row.get("record_content_findings") or []:

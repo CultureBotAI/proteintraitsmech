@@ -325,6 +325,8 @@ def test_dry_run_emits_exact_canonical_plan_without_outputs(
     assert plan["target_count"] == 1
     assert plan["target_rows"][0]["protein_id"] == "UniProtKB:P12345"
     assert plan["requests"][0]["accessions"] == ["P12345"]
+    assert "fragment" in plan["request_policy"]["return_fields"]
+    assert "fragment" in plan["requests"][0]["request_url"]
     assert plan["requests"][0]["request_url"].startswith(
         "https://rest.uniprot.org/uniprotkb/search?"
     )
@@ -335,6 +337,23 @@ def test_dry_run_emits_exact_canonical_plan_without_outputs(
 
 def raise_network_attempt() -> None:
     raise AssertionError("dry-run attempted a network fetch")
+
+
+@pytest.mark.parametrize("flag, expected", [("Fragment", True), (None, False), ("Unknown", None)])
+def test_sifts_fetch_captures_fragment_status(tmp_path, flag, expected):
+    entry = _entry("P12345")
+    if flag:
+        entry["proteinDescription"]["flag"] = flag
+    responses = tmp_path / "responses.json"
+    _responses(responses, [{"requested": ["P12345"], "results": [entry]}])
+    args, out, _, _, blocked, _ = _prepare_apply(tmp_path, responses)
+    assert fetcher.main(args) == 0
+    rows = _jsonl_rows(out)
+    if expected is None:
+        assert not rows
+        assert "unrecognized proteinDescription.flag" in blocked.read_text()
+    else:
+        assert rows[0]["fragment"] is expected
 
 
 def test_offline_apply_writes_references_memberships_blocked_and_receipt(tmp_path: Path) -> None:
