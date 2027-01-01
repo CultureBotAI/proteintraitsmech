@@ -29,6 +29,10 @@ def render(keyword):
     ("KW-0373", [
         "binds hyaluronic acid, an acidic glycosaminoglycan",
     ]),
+    ("KW-0547", [
+        "a nucleotide, a phosphate ester of a nucleoside.",
+        "A nucleoside consists of a purine or pyrimidine base linked to ribose or deoxyribose.",
+    ]),
 ])
 def test_keyword_definition(accession, phrases):
     keywords = seed.parse_blocks(SOURCE.read_text(encoding="utf-8"))

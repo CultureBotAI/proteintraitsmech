@@ -55,6 +55,14 @@ _DEFINITION_EDITS = {
     "KW-0373": (
         ("hyaluronic acic", "hyaluronic acid"),
     ),
+    "KW-0547": (
+        (
+            "a nucleoside consisting of a purine or pyrimidine base linked to ribose or "
+            "deoxyribose phosphates.",
+            "a nucleoside. A nucleoside consists of a purine or pyrimidine base linked to "
+            "ribose or deoxyribose.",
+        ),
+    ),
 }
 
 # Biological-process keyword names that denote an environmental / stress response.
