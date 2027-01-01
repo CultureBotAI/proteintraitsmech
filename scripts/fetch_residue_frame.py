@@ -190,7 +190,11 @@ def _get(url: str, tries: int = 4):
                 url, headers={"Accept": "application/json",
                               "User-Agent": "ProteinTraitsMech-residue-frame/1.0"})
             with urllib.request.urlopen(req, timeout=90) as r:
-                return json.loads(r.read().decode("utf-8")), r.headers.get("Link", "")
+                data = json.loads(r.read().decode("utf-8"))
+                total = r.headers.get("X-Total-Results", "")
+                if isinstance(data, dict) and total.isdecimal():
+                    data["total"] = int(total)
+                return data, r.headers.get("Link", "")
         except Exception as e:                       # noqa: BLE001
             if i == tries - 1:
                 print(f"  fetch failed: {e}", file=sys.stderr)
@@ -221,7 +225,7 @@ def stream(query: str, limit: int, page: int = 200, status: dict | None = None):
                 status["complete"] = False
             break
         if status is not None and status.get("expected") is None:
-            status["expected"] = data.get("total") 
+            status["expected"] = data.get("total")
         for e in data.get("results", []):
             yield e
             got += 1

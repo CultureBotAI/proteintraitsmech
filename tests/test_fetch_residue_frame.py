@@ -66,6 +66,18 @@ def test_a_cap_equal_to_the_reported_total_is_not_truncation(tmp_path, monkeypat
     assert status == 0 and _stamp(out)["complete"] is True
 
 
+@pytest.mark.parametrize(("total", "truncated"), [("3", False), ("4", True), ("?", True)])
+def test_query_limit_uses_response_header(monkeypatch, total, truncated):
+    from io import BytesIO
+
+    response = BytesIO(json.dumps({"results": ENTRIES}).encode())
+    response.headers = {"X-Total-Results": total}
+    monkeypatch.setattr(R.urllib.request, "urlopen", lambda *a, **kw: response)
+    status = {}
+    assert list(R.stream("q", limit=3, status=status)) == ENTRIES
+    assert status["truncated"] is truncated
+
+
 def test_a_cap_without_a_reported_total_counts_as_truncation(tmp_path, monkeypatch):
     status, out = _run(tmp_path, monkeypatch, "--limit", "3", total=None)
     assert status == 0 and _stamp(out)["complete"] is False
