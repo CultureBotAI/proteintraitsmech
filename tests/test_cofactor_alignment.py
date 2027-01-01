@@ -72,3 +72,68 @@ def test_remap_simultaneously_and_keep_native_traits():
                     "CHEBI:15361": "pyruvate-trait"}
     assert linked == {"CHEBI:17321": {"name": "H4MPT"}}
     assert not held
+
+
+def test_unresolved_and_duplicate_traits_are_visible_without_false_links(capsys):
+    records = {
+        "CHEBI:24024": ("old-mfr", "MFR"),
+        "CHEBI:25374": ("old-moco", "MoCo"),
+        "CHEBI:17755": ("old-com", "CoM"),
+        "CHEBI:17905": ("native-com", ""),
+        "CHEBI:28788": ("old-siroheme", "siroheme"),
+        "CHEBI:28599": ("native-siroheme", ""),
+        "CHEBI:15721": ("old-cob", "CoB"),
+        "CHEBI:28890": ("native-cob", ""),
+    }
+    mg = {cid: {"name": term} for cid, (_, term) in records.items() if term}
+    labels = {"17905": "coenzyme M", "28599": "siroheme", "28890": "coenzyme B",
+              "17448": "methanofuran", "21437": "Mo-molybdopterin cofactor"}
+    ours, linked, held = align.align_sources(records, mg, labels)
+    assert ours == {"CHEBI:17905": "native-com", "CHEBI:28599": "native-siroheme",
+                    "CHEBI:28890": "native-cob"}
+    assert linked.keys() == ours.keys()
+    assert {v[0] for v in held.values()} == {v[0] for v in records.values() if v[1]}
+    log = capsys.readouterr().err
+    for key in ("24024", "25374", "old-com", "native-com", "old-siroheme", "native-siroheme"):
+        assert key in log
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_conflicting_heme_names_do_not_depend_on_source_order(tmp_path, reverse, capsys):
+    refs = tmp_path / "data/references"
+    refs.mkdir(parents=True)
+    rows = ["CHEBI:60052\theme C\theme_c\tmetals\n", "CHEBI:60052\theme d1\theme_d1\tother\n"]
+    (refs / "cofactors_complete.tsv").write_text(
+        "chebi_id\tchemical_name\tcofactor_id\tcategory\n"
+        + "".join(reversed(rows) if reverse else rows)
+    )
+    raw = align.load_mg_cofactors(tmp_path)
+    ours, linked, _ = align.align_sources(
+        {"CHEBI:60052": ("siroheme-charge", ""), "CHEBI:60562": ("ferroheme-c", "")},
+        raw, {"60052": "siroheme(8−)", "60562": "ferroheme c"},
+    )
+    assert ours == {"CHEBI:60052": "siroheme-charge", "CHEBI:60562": "ferroheme-c"}
+    assert linked == {"CHEBI:60562": {"name": "heme C", "cofactor_id": "heme_c",
+                                      "category": "metals"}}
+    assert "heme d1" in capsys.readouterr().err
+
+
+def test_two_source_rows_cannot_overwrite_the_same_target():
+    sources = {"CHEBI:33375": {"name": "Eu"}, "CHEBI:32999": {"name": "europium atom"}}
+    with pytest.raises(ValueError, match="32999"):
+        align.align_sources({}, sources, {"32999": "europium atom"})
+
+
+def test_crosswalk_refuses_a_changed_pfas_label_before_writing(tmp_path, monkeypatch):
+    output = tmp_path / "cofactor_crosswalk.tsv"
+    output.write_bytes(b"previous export")
+    monkeypatch.setattr(align, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(align, "CROSSWALK", output)
+    monkeypatch.setattr(align, "our_chebi_ids", dict)
+    monkeypatch.setattr(align, "load_mg_cofactors", lambda root: {})
+    labels = {"16238": "FAD", "15846": "NAD+", "30411": "adenosine", "33913": "corrinoid"}
+    monkeypatch.setattr(align, "load_names", lambda: (labels, {}))
+    monkeypatch.setattr(sys, "argv", ["align", "--mg-root", str(tmp_path), "--apply"])
+    with pytest.raises(ValueError, match="cobalamin"):
+        align.main()
+    assert output.read_bytes() == b"previous export"

@@ -83,7 +83,7 @@ CORRECTIONS = {
 # Different spellings in the existing catalog. Pin the ChEBI side of each
 # entry so a changed source ID cannot silently reassign an abbreviation.
 PREFERRED = {
-    "CoA": "coenzyme A", "SAM": "S-adenosyl-L-methionine",
+    "NAD": "NAD+", "CoA": "coenzyme A", "SAM": "S-adenosyl-L-methionine",
     "THF": "(6S)-5,6,7,8-tetrahydrofolic acid", "vitamin B7": "biotin",
     "cGMP": "3',5'-cyclic GMP", "cAMP": "3',5'-cyclic AMP",
     "vitamin K2": "menaquinone", "coenzyme Q": "ubiquinones",
@@ -124,6 +124,11 @@ def align_sources(records, mg, names):
             continue
         target = checked_id(cid, term, names)
         if not target or target in ours:
+            reason = (f"{target} already has {ours[target]}" if target
+                      else f"no verified exact link for {cid}")
+            print(f"Unlinked {trait} ({term}): {reason}", file=sys.stderr)
+            if term in held:
+                raise ValueError(f"duplicate pending traits for {term}")
             held[term] = (trait, {})
         else:
             ours[target] = trait
@@ -131,6 +136,8 @@ def align_sources(records, mg, names):
         term = source.get("name", "")
         target = checked_id(cid, term, names)
         if target:
+            if target in linked:
+                raise ValueError(f"multiple MicroGrowAgents rows resolve to {target}")
             linked[target] = source
         else:
             held[term] = (held.get(term, ("", {}))[0], source)
@@ -149,7 +156,15 @@ def load_mg_cofactors(mg_root: Path) -> dict[str, dict]:
                     cid = (r.get("chebi_id") or "").strip()
                     if not cid.startswith("CHEBI:"):
                         continue
+                    # Two different entries claim this ID in the same table.
+                    # Only heme C has a reviewed replacement (#645).
+                    term = (r.get("chemical_name") or "").strip()
+                    if (cid, term) == ("CHEBI:60052", "heme d1"):
+                        print(f"Skipping {term}: conflicting {cid} in {tsv}", file=sys.stderr)
+                        continue
                     m = meta.setdefault(cid, {})
+                    if term and m.get("name", term) != term:
+                        raise ValueError(f"conflicting MicroGrowAgents names for {cid}")
                     for src, dst in [("chemical_name", "name"), ("category", "category"),
                                      ("cofactor_id", "cofactor_id")]:
                         v = (r.get(src) or "").strip()
@@ -174,6 +189,8 @@ def our_chebi_ids() -> dict[str, tuple[str, str]]:
                 if not label:
                     raise ValueError(f"{p}: missing aligned cofactor name")
                 term = label.group(1)
+            if x.group(1) in out:
+                raise ValueError(f"{p}: duplicate trait for {x.group(1)}")
             out[x.group(1)] = (i.group(1), term)
     return out
 
@@ -217,6 +234,10 @@ def main() -> int:
     records = our_chebi_ids()
     sources = load_mg_cofactors(Path(args.mg_root))
     ours, mg, held = align_sources(records, sources, name)
+    pfas = {cid: term for cid, term in PFAS_NAME_CHEBI.items() if checked_id(cid, term, name)}
+    for cid in ours:
+        if not name.get(cid.removeprefix("CHEBI:")):
+            raise ValueError(f"{cid}: missing ChEBI label for {ours[cid]}")
     if not sources:
         print(f"warning: no MG cofactor tables under {args.mg_root} — "
               f"crosswalk will cover only our + PFAS entries", file=sys.stderr)
@@ -237,7 +258,7 @@ def main() -> int:
             written += 1
 
     # 3-way crosswalk over the union of all chebi ids seen anywhere
-    all_ids = sorted(set(ours) | set(mg) | set(PFAS_NAME_CHEBI),
+    all_ids = sorted(set(ours) | set(mg) | set(pfas),
                      key=lambda c: int(c.split(":")[1]))
     rows = [["chebi_id", "proteintraitsmech_trait", "cofactor_name",
              "microgrowagents_cofactor_id", "microgrowagents_category",
@@ -248,7 +269,7 @@ def main() -> int:
         rows.append([c, ours.get(c, ""), clean(nm),
                      mg.get(c, {}).get("cofactor_id", ""),
                      mg.get(c, {}).get("category", ""),
-                     PFAS_NAME_CHEBI.get(c, "")])
+                     pfas.get(c, "")])
     for term, (trait, source) in sorted(held.items()):
         rows.append(["", trait, term, source.get("cofactor_id", ""), source.get("category", ""), ""])
     if args.apply:
@@ -261,7 +282,7 @@ def main() -> int:
           f"{written if args.apply else len(missing)-skipped}; skipped {skipped}.")
     print(f"Crosswalk: {len(all_ids)} ChEBI links, {len(held)} unlinked rows "
           f"({'wrote ' + str(CROSSWALK.relative_to(REPO_ROOT)) if args.apply else 'dry-run'}); "
-          f"PFAS-named={len(PFAS_NAME_CHEBI)}.")
+          f"PFAS-named={len(pfas)}.")
     if not args.apply:
         print("Dry-run — re-run with --apply.")
     return 0
