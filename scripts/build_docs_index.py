@@ -102,7 +102,6 @@ CONTENT_COMPONENT = Path(__file__).resolve().parents[1] / "docs" / "record-conte
 sys.path.insert(0, str(CONTENT_COMPONENT))
 from facets import Facets, verify as verify_content_component  # noqa: E402
 from docs_protein_sequences import ProteinSequenceRegistry  # noqa: E402
-from example_coordinates import localized_occurrences  # noqa: E402
 
 # The bucket count is calculated from serialized detail size. This target sits below the
 # post-build 1 MB hard budget so a successful build cannot require a multi-megabyte fetch.
@@ -425,10 +424,12 @@ def _project_example(ex: dict, trait_id: str = "", *,
     """Lean projection of a CanonicalExample suitable for the browser
     detail view. Skips empty fields to keep records.json small."""
     sequence_payload = {}
+    locations = ()
     if ex.get("qualification_status") == "QUALIFIED":
         if protein_sequences is None:
             raise ValueError(f"{record_path}: QUALIFIED example requires a protein sequence registry")
         sequence_payload = protein_sequences.project(ex, trait_id=trait_id, record_path=record_path)
+        locations = protein_sequences.checked_locations(ex, trait_id, record_path)
     proj: dict = {}
     if ex.get("protein_id"):
         proj["id"] = ex["protein_id"]
@@ -467,7 +468,7 @@ def _project_example(ex: dict, trait_id: str = "", *,
     # this record on this exact protein. Do not overlay the optional legacy
     # sequence: it is not the authoritative ProteinReference sequence.
     occurrences = []
-    for occurrence in localized_occurrences(ex, trait_id):
+    for occurrence in locations:
         ranges = [[r["start"], r["end"]] for r in occurrence.get("intervals") or []]
         positions = list(occurrence.get("residue_positions") or [])
         item = {key: occurrence[key] for key in (
@@ -940,6 +941,8 @@ def main() -> int:
         print(f"  facet cube: {len(cube):,} of {MAX_CUBE_ROWS:,} rows")
     if skipped:
         print(f"Skipped {skipped} unparseable files")
+    if protein_sequences.skipped_occurrences:
+        print(f"Skipped {protein_sequences.skipped_occurrences} invalid trait coordinate claims", file=sys.stderr)
     return 0
 
 

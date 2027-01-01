@@ -10,13 +10,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from validate_uniprot_grounding import _validate_qualified_example, load_registry
+from example_coordinates import localized_occurrences
+from grounding_registry_layout import KEY_RE as EVIDENCE_ID_RE
+from validate_uniprot_grounding import (
+    _validate_intervals, _validate_positions, _validate_qualified_example, load_registry,
+)
 
 
 class ProteinSequenceRegistry:
     """A once-loaded, validated ProteinReference registry for one docs build."""
 
     def __init__(self, path: Path):
+        self.skipped_occurrences = 0
         self._references, findings = load_registry(path)
         if findings:
             details = "; ".join(f"{f.file}: {f.code}: {f.message}" for f in findings[:3])
@@ -53,3 +58,18 @@ class ProteinSequenceRegistry:
         if "sequence_version" in reference:
             result["sv"] = reference["sequence_version"]
         return result
+
+    def checked_locations(self, example: dict, trait_id: str, record_path: str):
+        """Check local invariants against the validated sequence before display."""
+        ref = self._references[example["protein_id"]]
+        frame = "UNIPROT_ISOFORM" if "-" in example["protein_id"] else "UNIPROT_CANONICAL"
+        context = {"file": record_path}
+        for occ in localized_occurrences(example, trait_id):
+            if (occ.get("sequence_sha256") != ref["sequence_sha256"]
+                    or not EVIDENCE_ID_RE.fullmatch(str(occ.get("source_evidence_id")))
+                    or occ.get("coordinate_frame") != frame
+                    or _validate_intervals(occ, ref["sequence"], context)
+                    or _validate_positions(occ, ref["sequence"], context)):
+                self.skipped_occurrences += 1
+                continue
+            yield occ
