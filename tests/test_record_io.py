@@ -983,6 +983,23 @@ def test_graphs_survive_on_a_record_that_still_looks_pristine():
     assert out["evidence"][0]["reference"] == "PMID:1"
 
 
+@pytest.mark.parametrize("indent", ["", "  "])
+def test_list_union_keeps_the_existing_item_indent(indent):
+    existing = f"xrefs:\n{indent}- DeltaMass:0\n{indent}- PMID:11857757\n"
+    fresh = "xrefs:\n- PMID:11857757\n- Unimod:162\n"
+    merged = merge_on_reseed(existing, fresh)
+    assert merged == existing + f"{indent}- Unimod:162\n"
+    assert merge_on_reseed(merged, fresh) == merged
+
+
+def test_list_union_keeps_multiline_mapping_indent():
+    existing = "trait_relations:\n  - predicate: p\n    object: X:1\n"
+    fresh = "trait_relations:\n- predicate: p\n  object: X:2\n"
+    merged = merge_on_reseed(existing, fresh)
+    assert merged == existing + "  - predicate: p\n    object: X:2\n"
+    assert yaml.safe_load(merged)["trait_relations"][1]["object"] == "X:2"
+
+
 def test_definitions_are_merged_not_replaced():
     existing = CURATED.replace(
         "license: CC0",

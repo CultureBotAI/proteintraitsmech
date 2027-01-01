@@ -36,6 +36,7 @@ from __future__ import annotations
 import atexit
 import os
 import re
+import textwrap
 import stat
 import tempfile
 from contextlib import contextmanager
@@ -652,9 +653,15 @@ def _union_list_keys(existing: str, fresh: str, out: str) -> str:
             merged = _merge_causal_graphs(old_val, new_val)
         else:
             merged = list(old_val) + [v for v in new_val if _key(v) not in {_key(o) for o in old_val}]
-        if merged == old_val and old_val == new_val:
-            continue
-        block = yaml.safe_dump({key: merged}, sort_keys=False, allow_unicode=True, width=100)
+        original = extract_block(existing, key)
+        if merged == old_val and original:
+            block = original
+        else:
+            block = yaml.safe_dump({key: merged}, sort_keys=False, allow_unicode=True, width=100)
+            match = re.search(r"^( *)- ", original or "", re.MULTILINE)
+            if match and match[1]:
+                header, _, items = block.partition("\n")
+                block = header + "\n" + textwrap.indent(items, match.group(1))
         out = replace_block(out, key, block)
     return out
 
