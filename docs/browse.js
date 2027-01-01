@@ -1465,7 +1465,7 @@ function renderSequenceViewer(seq, feats) {
       f.axis && AXIS_COLORS[f.axis] &&
       f.start >= 1 && f.end >= f.start && f.start <= seq.length
     )
-    .map(f => ({ ...f, end: Math.min(f.end, seq.length) }));
+    .map(f => f.type === "DISULFID" ? f : { ...f, end: Math.min(f.end, seq.length) });
 
   // Assign each unique feature a stable colour + row index. Ordering:
   // by axis (SEQUENCE, MIXED, STRUCTURE), then by start position.
@@ -1481,6 +1481,12 @@ function renderSequenceViewer(seq, feats) {
   const residueFeats = new Array(seq.length);
   for (let i = 0; i < seq.length; i++) residueFeats[i] = [];
   featObjs.forEach((f, idx) => {
+    // One bond, not an interval. Never clip a remote endpoint onto the last residue.
+    if (f.type === "DISULFID") {
+      residueFeats[f.start - 1].push(idx);
+      if (f.end !== f.start && f.end <= seq.length) residueFeats[f.end - 1].push(idx);
+      return;
+    }
     for (let p = f.start; p <= f.end; p++) residueFeats[p - 1].push(idx);
   });
 
