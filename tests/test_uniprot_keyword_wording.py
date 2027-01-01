@@ -39,6 +39,9 @@ def render(keyword):
     ("KW-0608", [
         "Protein which binds or transports pigments",
     ]),
+    ("KW-0846", [
+        "equatorial sites occupied by a corrin ring with a cobalt(III) ion",
+    ]),
 ])
 def test_keyword_definition(accession, phrases):
     keywords = seed.parse_blocks(SOURCE.read_text(encoding="utf-8"))

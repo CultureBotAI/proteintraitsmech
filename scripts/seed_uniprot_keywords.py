@@ -69,6 +69,9 @@ _DEFINITION_EDITS = {
     "KW-0683": (
         ("one of the active form of", "one of the active forms of"),
     ),
+    "KW-0846": (
+        ("a tetrapyrrol ring structure (corrin ring)", "a corrin ring"),
+    ),
 }
 
 # Biological-process keyword names that denote an environmental / stress response.
