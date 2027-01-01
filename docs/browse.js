@@ -30,6 +30,7 @@ const PREFIXES = {
   Pfam:          "https://www.ebi.ac.uk/interpro/entry/pfam/",
   InterPro:      "https://www.ebi.ac.uk/interpro/entry/InterPro/",
   CDD:           "https://www.ncbi.nlm.nih.gov/Structure/cdd/cddsrv.cgi?uid=",
+  NCBIfam:       "https://www.ncbi.nlm.nih.gov/genome/annotation_prok/evidence/",
   IEDB:          "https://www.iedb.org/epitope/",
   TED:           "https://ted.cathdb.info/",
   PR:            "https://www.ebi.ac.uk/ols4/ontologies/pr/classes/http%253A%252F%252Fpurl.obolibrary.org%252Fobo%252FPR_",

@@ -125,6 +125,7 @@ def test_landing_heading_fits_inside_the_hero(page, width):
 
 @pytest.mark.parametrize(("source", "url"), [
     ("CDD:cd00112", "https://www.ncbi.nlm.nih.gov/Structure/cdd/cddsrv.cgi?uid=cd00112"),
+    ("NCBIfam:NF052512", "https://www.ncbi.nlm.nih.gov/genome/annotation_prok/evidence/NF052512"),
 ])
 def test_coordinate_source_links_to_the_accession(page, source, url):
     page.goto(SITE + "browse.html")
