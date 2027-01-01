@@ -109,9 +109,9 @@ def main() -> int:
             if path.exists() and not args.force:
                 skipped += 1
                 continue
+            write_record(path, lambda: build_yaml(epid, seq, row[11].strip(), acc, row[13].strip()),
+                         dry_run=not args.apply)
             if args.apply:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                write_record(path, build_yaml(epid, seq, row[11].strip(), acc, row[13].strip()))
                 written += 1
 
     print(f"IEDB: {kept} linear-peptide epitope classes (UniProt-grounded, capped "

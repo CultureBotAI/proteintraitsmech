@@ -65,6 +65,18 @@ def test_classify_separates_layout_from_prose_from_evidence_from_structure():
     assert A.classify(old, pred) == "structure"
 
 
+def test_reordered_edges_keep_their_identities_and_multiplicity():
+    a = {"subject": "a", "object": "b", "predicate": "activates", "evidence": [{"ref": "1"}]}
+    b = {**a, "subject": "c"}
+    c = {**a, "evidence": [{"ref": "2"}]}
+    old = _graph(edges=[a, b, c])
+    assert A.classify(old, _graph(edges=[c, a, b])) == "reproduces"
+    assert A.classify(old, _graph(edges=[c, a, b], title="new")) == "description"
+    assert A.classify(old, _graph(edges=[b, c, c])) == "evidence"
+    assert A.classify(old, _graph(edges=[b, b, c])) == "structure"
+    assert A.classify(old, _graph(edges=[b, c, {**a, "predicate": "inhibits"}])) == "structure"
+
+
 def test_a_prose_change_is_not_reported_as_structural():
     """`description` and `structure` carry opposite consequences: one is a trivial
     re-promotion, the other may destroy a curator's work (#204). Conflating them is how a

@@ -15,7 +15,7 @@ THREE KINDS, WHICH NEED DIFFERENT ANSWERS
   only routes are inferring the character or getting a better source.
 
 Reporting them separately matters because the first two are a bug to fix and the third
-is a fact to decide about (#139).
+is a fact to decide about (#139). Repairable records fail until the errata are applied.
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ import collections
 import pathlib
 import re
 import sys
+
+from lossy_text_errata import repair
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 TRAITS = REPO / "data" / "traits"
@@ -46,6 +48,7 @@ def main() -> int:
 
     root = pathlib.Path(args.path)
     by_kind: dict[str, collections.Counter] = {k: collections.Counter() for k in KINDS}
+    by_kind["repairable"] = collections.Counter()
     hits: list[tuple[str, str, pathlib.Path]] = []
     scanned = 0
 
@@ -55,16 +58,17 @@ def main() -> int:
         if text.isascii():          # the overwhelming majority; skip the regexes
             continue
         src = (_SRC.search(text) or [0, "?"])[1]
+        if repair(text) != text:
+            by_kind["repairable"][src] += 1
+            hits.append(("repairable", src, p))
         for kind, pat in KINDS.items():
             if pat.search(text):
                 by_kind[kind][src] += 1
                 hits.append((kind, src, p))
 
     print(f"text-quality audit: {scanned:,} records scanned")
-    total = 0
     for kind, counts in by_kind.items():
         n = sum(counts.values())
-        total += n
         detail = "  ".join(f"{s}={c}" for s, c in counts.most_common(5)) or "none"
         print(f"  {kind:<18}{n:>6}   {detail}")
     if args.list:
@@ -73,12 +77,15 @@ def main() -> int:
 
     # Reversible damage is a defect and should be zero; U+FFFD is a recorded fact (#139).
     reversible = sum(by_kind["mojibake"].values()) + sum(by_kind["C1 control"].values())
+    repairable = sum(by_kind["repairable"].values())
+    if repairable:
+        print("  pending errata — preview with just repair-text", file=sys.stderr)
     if reversible:
         print(f"\n  {reversible} record(s) carry REVERSIBLE damage — repair_mojibake "
               f"should fix these", file=sys.stderr)
         return 1
     print("\n  no reversible damage", file=sys.stderr)
-    return 0
+    return int(bool(repairable))
 
 
 if __name__ == "__main__":

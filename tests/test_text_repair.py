@@ -216,14 +216,76 @@ def test_surnames_come_from_the_table_not_a_rule(damaged, restored):
     assert repair_lossy(damaged) == restored
 
 
-def test_names_that_are_not_confident_are_left_alone():
-    """Whatever is in UNRESOLVED stays damaged — `just audit-text` keeps counting it.
+def test_audit_fails_only_for_repairable_lossy_text(tmp_path, monkeypatch, capsys):
+    import audit_text_quality as audit
 
-    UNRESOLVED is empty since #146, so today this asserts nothing about any name. It is
-    written as a loop rather than a `parametrize` for exactly that reason: an empty
-    `parametrize` collects as one skipped test, which reads like a passing invariant
-    while checking nothing. The disjointness assertion below always runs.
-    """
+    monkeypatch.setattr(sys, "argv", ["audit-text", str(tmp_path)])
+    (tmp_path / "residue.yaml").write_text("label: undecided�\n")
+    assert audit.main() == 0
+    assert "repairable" in capsys.readouterr().out
+    (tmp_path / "repair.yaml").write_text("label: H�chler\n")
+    assert audit.main() == 1
+    out = capsys.readouterr().out.splitlines()
+    assert any(line.split()[:2] == ["repairable", "1"] for line in out)
+    assert any("U+FFFD (lossy)" in line and line.split()[2] == "2" for line in out)
+
+
+def test_repair_text_is_a_guarded_dry_run_and_reaches_a_fixed_point(tmp_path, monkeypatch, capsys):
+    import repair_text
+    import record_io
+
+    monkeypatch.setattr(repair_text, "TRAITS", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["repair-text"])
+    target = tmp_path / "target.yaml"
+    before = "label: H�chler\r\nnotes: undecided�\r\n".encode()
+    target.write_bytes(before)
+    validated = []
+    monkeypatch.setattr(record_io, "validate_record_candidate",
+                        lambda path, candidate: validated.append((path, candidate.read_bytes())))
+    assert repair_text.main() == 0
+    assert "would repair" in capsys.readouterr().out
+    assert target.read_bytes() == before and not validated
+
+    monkeypatch.setattr(sys, "argv", ["repair-text", "--apply"])
+    assert repair_text.main() == 0
+    after = before.replace("H�chler".encode(), "Hächler".encode())
+    assert target.read_bytes() == after
+    assert repair_text.main() == 0
+    assert validated == [(target, after)]
+
+    curated = before + b"mapping_status: REVIEWED\r\n"
+    target.write_bytes(curated)
+    assert repair_text.main() == 1
+    assert target.read_bytes() == curated
+    assert validated == [(target, after)]
+
+
+@pytest.mark.parametrize("option", ["--a", "--appl"])
+def test_repair_text_refuses_abbreviated_apply(tmp_path, monkeypatch, capsys, option):
+    import repair_text
+
+    target = tmp_path / "example.yaml"
+    before = (
+        "identifier: EXAMPLE:1\nlabel: Example\n"
+        "definition: Text attributed to H�chler H.\n"
+        "trait_axis: FUNCTION\ntrait_category: FUNC_BINDING_CAPACITY\n"
+        "term_kind: CLASS\nmapping_status: SEEDED\n"
+    ).encode("utf-8")
+    target.write_bytes(before)
+    monkeypatch.setattr(repair_text, "TRAITS", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["repair-text", option])
+
+    with pytest.raises(SystemExit) as exit_info:
+        repair_text.main()
+    assert exit_info.value.code == 2
+    assert f"unrecognized arguments: {option}" in capsys.readouterr().err
+    assert target.read_bytes() == before
+
+
+def test_names_that_are_not_confident_are_left_alone():
+    """Only the compound surname has enough context for a repair (#186)."""
+    assert "Cu_v" in UNRESOLVED
+    assert repair_lossy("Ó Cu" + FFFD + "v") == "Ó Cu" + FFFD + "v"
     for damaged in sorted(UNRESOLVED):
         text = "author " + damaged.replace("_", FFFD) + " et al."
         assert repair_lossy(text) == text, f"{damaged} must stay damaged"

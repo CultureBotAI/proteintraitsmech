@@ -1311,6 +1311,48 @@ license: CC0
 """
 
 
+@pytest.mark.parametrize("prefix,acc,stub", [
+    ("HAMAP", "MF_00001", "HAMAP signature name (composed; no curated InterPro abstract)"),
+    ("PANTHER", "PTHR11111",
+     "PANTHER 19.0 (composed from the family name and its GO / protein-class annotations)"),
+])
+def test_reseed_refreshes_only_the_members_own_sources(tmp_path, prefix, acc, stub):
+    import seed_interpro_members
+    import seed_panther
+
+    path = tmp_path / "example.yaml"
+
+    def record(source, text, status="SEEDED"):
+        return yaml.safe_dump({
+            "identifier": f"{prefix}:{acc}", "definition": text, "definition_source": source,
+            "definitions": [{"text": text, "source": source}], "mapping_status": status,
+        })
+
+    abstract = f"InterPro:IPR000001 abstract ({prefix} {acc} is a member signature)"
+    fresh = record(abstract, "New abstract")
+    owned = (seed_panther.definition_sources(acc) if prefix == "PANTHER"
+             else seed_interpro_members.definition_sources(prefix, acc))
+    for old in (stub, abstract.replace("IPR000001", "IPR000002")):
+        path.write_text(record(old, "Old text"))
+        before = path.read_bytes()
+        preview = write_record(path, fresh, owned_sources=owned, dry_run=True)
+        assert path.read_bytes() == before
+        write_record(path, fresh, owned_sources=owned)
+        assert preview == path.read_text()
+        assert yaml.safe_load(path.read_text()) == yaml.safe_load(fresh)
+
+    for source, status in [(stub, "REVIEWED"), ("Enricher", "SEEDED"),
+                           (abstract.replace(acc, "OTHER"), "SEEDED")]:
+        path.write_text(record(source, "Protected", status))
+        before = path.read_bytes()
+        preview = write_record(path, fresh, owned_sources=owned, dry_run=True)
+        assert path.read_bytes() == before
+        write_record(path, fresh, owned_sources=owned)
+        assert preview == path.read_text()
+        kept = yaml.safe_load(path.read_text())
+        assert (kept["definition"], kept["definition_source"]) == ("Protected", source)
+
+
 def test_a_force_reseed_no_longer_reverts_an_enriched_definition():
     """The measured defect: seed_pfam.py --force shortened 27,784 definitions, e.g.
     atrophin-1 from 1,043 characters of InterPro abstract to a 68-character stub."""
@@ -1442,6 +1484,17 @@ def test_a_curated_record_is_still_handled_by_rule_2():
     assert out["mapping_status"] == "PROPOSED"
     assert out["definition"].strip() == "a real curated definition"
     assert out["causal_graphs"] and out["curation_history"]
+
+
+def test_definition_source_refuses_duplicate_keys():
+    with pytest.raises(DuplicateKeyError, match="definition_source"):
+        definition_source("definition_source: first\ndefinition_source: second\n")
+
+
+@pytest.mark.parametrize("value", ["Pfam # note", "'A # B' # note", r'"a\"b\nc"'])
+def test_definition_source_reads_the_yaml_value(value):
+    text = f"definition_source: {value}\n"
+    assert definition_source(text) == yaml.safe_load(text)["definition_source"]
 
 
 def test_definition_source_is_read_from_a_folded_or_quoted_scalar():

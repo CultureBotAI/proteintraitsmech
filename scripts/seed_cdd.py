@@ -194,10 +194,9 @@ def main() -> int:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
 
-    if args.apply:
-        for path, text in planned:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, text)
+    for path, text in planned:
+        write_record(path, text, dry_run=not args.apply)
+        if args.apply:
             written += 1
 
     n_kog = sum(1 for _, (c, _) in seedable.items() if c == "FUNC_ORTHOLOG_GROUP")

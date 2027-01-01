@@ -168,9 +168,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: build_yaml(tc, name, kind, parent, chebi), dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, build_yaml(tc, name, kind, parent, chebi))
             written += 1
 
     n_fam = len(families)

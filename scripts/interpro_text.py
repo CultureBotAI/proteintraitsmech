@@ -136,6 +136,12 @@ def clean_abstract_element(el) -> str:
 # WHICH InterPro entry integrates a member signature (#344)
 # ---------------------------------------------------------------------------------------
 
+def member_sources(prefix: str, accession: str, composed: str) -> re.Pattern[str]:
+    """Source forms a member seeder owns for this one signature (#473)."""
+    suffix = f" abstract ({prefix} {accession} is a member signature)"
+    return re.compile(re.escape(composed) + r"|InterPro:IPR[0-9]+" + re.escape(suffix))
+
+
 def iter_member_signatures(xml_gz):
     """Yield `(db, dbkey, interpro_id)` for every signature in every `member_list`.
 

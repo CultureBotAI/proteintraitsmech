@@ -108,9 +108,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: "\n".join(lines) + "\n", dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, "\n".join(lines) + "\n")
             written += 1
 
     print(f"{len(referenced)} referenced PROSITE PDOC groups → SEQUENCE/SEQ_FAMILY.")

@@ -185,9 +185,7 @@ def main() -> int:
         if exists and not args.force:
             skipped += 1
             continue
-        if args.apply:
-            OUT_DIR.mkdir(parents=True, exist_ok=True)
-            write_record(path, emit(rec), validate=True)
+        write_record(path, lambda: emit(rec), validate=True, dry_run=not args.apply)
         if exists:
             enriched += 1
         else:

@@ -93,9 +93,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: build_yaml(cls, desc, syns), dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, build_yaml(cls, desc, syns))
             written += 1
 
     print(f"{len(CLASSES)} RiPP leader-peptide classes → SEQ_LEADER_PEPTIDE.")

@@ -142,10 +142,11 @@ def main() -> int:
         ours[chid] = our_id            # so the crosswalk sees it
         if path.exists() and not args.force:
             skipped += 1
-        elif args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, build_aligned(chid.split(":")[1], nm, defn, mg[chid]))
-            written += 1
+        else:
+            write_record(path, lambda: build_aligned(chid.split(":")[1], nm, defn, mg[chid]),
+                         dry_run=not args.apply)
+            if args.apply:
+                written += 1
 
     # 3-way crosswalk over the union of all chebi ids seen anywhere
     all_ids = sorted(set(ours) | set(mg) | set(PFAS_NAME_CHEBI),

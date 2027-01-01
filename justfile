@@ -468,13 +468,13 @@ audit-graphs-warnings *args:
 score-graphs *args:
     uv run python scripts/score_causal_graphs.py {{args}}
 
-# Reports encoding damage by source and kind. Separates REVERSIBLE damage (mojibake, C1
-# controls — repair_mojibake undoes these, and a non-zero count exits 1) from U+FFFD,
-# which is lossy: the original bytes are gone, so it is reported as a fact rather than a
-# failure. See #139.
-# Audit text-encoding damage
+# Fail on reversible damage and unapplied errata. Count remaining lossy marks separately.
 audit-text *args:
     uv run python scripts/audit_text_quality.py {{args}}
+
+# Preview the errata sweep. --apply validates each change and leaves curated records for review.
+repair-text *args:
+    uv run python scripts/repair_text.py {{args}}
 
 # Audit whether definitions read as prose (#149). Fails on definitions WE composed;
 # reports, without failing, the same defects in curator-written source abstracts we
@@ -582,16 +582,20 @@ seed-ecod *args:
 # Reactome pathways (CC0) -> FUNC_PATHWAY.
 fetch-reactome:
     mkdir -p data/raw/reactome
-    curl -sSLf --max-time 120 -o data/raw/reactome/ReactomePathways.txt https://reactome.org/download/current/ReactomePathways.txt
-    curl -sSLf --max-time 120 -o data/raw/reactome/ReactomePathwaysRelation.txt https://reactome.org/download/current/ReactomePathwaysRelation.txt
+    python3 scripts/fetch_source.py https://reactome.org/download/current/ReactomePathways.txt \
+      data/raw/reactome/ReactomePathways.txt --max-time 120 --min-bytes 100000 --contains R-HSA-
+    python3 scripts/fetch_source.py https://reactome.org/download/current/ReactomePathwaysRelation.txt \
+      data/raw/reactome/ReactomePathwaysRelation.txt --max-time 120 --min-bytes 100000 --contains R-HSA-
 
 seed-reactome *args:
     python3 scripts/seed_reactome.py {{args}}
 
 fetch-tcdb:
     mkdir -p data/raw/tcdb
-    curl -sSLf --max-time 120 -o data/raw/tcdb/families.tsv https://www.tcdb.org/cgi-bin/projectv/public/families.py
-    curl -sSLf --max-time 120 -o data/raw/tcdb/substrates.tsv https://www.tcdb.org/cgi-bin/substrates/getSubstrates.py
+    python3 scripts/fetch_source.py https://www.tcdb.org/cgi-bin/projectv/public/families.py \
+      data/raw/tcdb/families.tsv --max-time 120 --min-bytes 10000 --contains 1.A.
+    python3 scripts/fetch_source.py https://www.tcdb.org/cgi-bin/substrates/getSubstrates.py \
+      data/raw/tcdb/substrates.tsv --max-time 120 --min-bytes 10000 --contains CHEBI:
 
 seed-tcdb *args:
     python3 scripts/seed_tcdb.py {{args}}
@@ -667,8 +671,10 @@ seed-biolip *args:
 
 fetch-cog:
     mkdir -p data/raw/cog
-    curl -sSLf --max-time 120 -o data/raw/cog/cog-20.def.tab https://ftp.ncbi.nlm.nih.gov/pub/COG/COG2020/data/cog-20.def.tab
-    curl -sSLf --max-time 60 -o data/raw/cog/fun-20.tab https://ftp.ncbi.nlm.nih.gov/pub/COG/COG2020/data/fun-20.tab
+    python3 scripts/fetch_source.py https://ftp.ncbi.nlm.nih.gov/pub/COG/COG2020/data/cog-20.def.tab \
+      data/raw/cog/cog-20.def.tab --max-time 120 --min-bytes 100000 --contains COG
+    python3 scripts/fetch_source.py https://ftp.ncbi.nlm.nih.gov/pub/COG/COG2020/data/fun-20.tab \
+      data/raw/cog/fun-20.tab --max-time 60 --min-bytes 300 --contains Translation
 
 seed-cog *args:
     python3 scripts/seed_cog.py {{args}}
@@ -676,14 +682,16 @@ seed-cog *args:
 # SEED subsystems via BV-BRC subsystem_ref (US Gov public domain) -> FUNC_PATHWAY.
 fetch-seed-subsystems:
     mkdir -p data/raw/seed_subsystems
-    curl -sSLf --max-time 300 -H "Accept: application/json" -o data/raw/seed_subsystems/subsystem_ref.json "https://www.bv-brc.org/api/subsystem_ref/?limit(25000)&http_accept=application/json"
+    python3 scripts/fetch_source.py 'https://www.bv-brc.org/api/subsystem_ref/?limit(25000)&http_accept=application/json' \
+      data/raw/seed_subsystems/subsystem_ref.json --max-time 300 --min-bytes 100000 --header 'Accept: application/json' --contains subsystem_id
 
 seed-seed-subsystems *args:
     python3 scripts/seed_seed_subsystems.py {{args}}
 
 fetch-rhea:
     mkdir -p data/raw/rhea
-    curl -sSLf --max-time 300 -o data/raw/rhea/rhea-reactions.tsv "https://www.rhea-db.org/rhea?query=&columns=rhea-id,equation,chebi-id,ec&format=tsv"
+    python3 scripts/fetch_source.py 'https://www.rhea-db.org/rhea?query=&columns=rhea-id,equation,chebi-id,ec&format=tsv' \
+      data/raw/rhea/rhea-reactions.tsv --max-time 300 --min-bytes 1000000 --contains RHEA:
 
 # Exact release-141 direction quartet used by cross-Mech and native Rhea grounding.
 # Recover from the historical archive; a changed live export cannot replace the pin.
@@ -695,8 +703,10 @@ seed-rhea *args:
 
 fetch-ec:
     mkdir -p data/raw/ec
-    curl -sSLf --max-time 120 -o data/raw/ec/enzyme.dat https://ftp.expasy.org/databases/enzyme/enzyme.dat
-    curl -sSLf --max-time 60 -o data/raw/ec/enzclass.txt https://ftp.expasy.org/databases/enzyme/enzclass.txt
+    python3 scripts/fetch_source.py https://ftp.expasy.org/databases/enzyme/enzyme.dat \
+      data/raw/ec/enzyme.dat --max-time 120 --min-bytes 1000000 --contains 'ID   '
+    python3 scripts/fetch_source.py https://ftp.expasy.org/databases/enzyme/enzclass.txt \
+      data/raw/ec/enzclass.txt --max-time 60 --min-bytes 10000 --contains Oxidoreductases
 
 seed-ec *args:
     python3 scripts/seed_ec.py {{args}}
@@ -747,8 +757,8 @@ curate-structural-traits *args:
 # FUNC_BINDING_CAPACITY (Ligand) / FUNC_ENVIRONMENTAL_RESPONSE / SEQ_TARGETING_SIGNAL.
 fetch-uniprot-keywords:
     mkdir -p data/raw/uniprot_keywords
-    curl -sSLf --max-time 120 -o data/raw/uniprot_keywords/keywlist.txt \
-      https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/complete/docs/keywlist.txt
+    python3 scripts/fetch_source.py https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/complete/docs/keywlist.txt \
+      data/raw/uniprot_keywords/keywlist.txt --max-time 120 --min-bytes 100000 --contains KW-
     @wc -l data/raw/uniprot_keywords/keywlist.txt
 
 seed-uniprot-keywords *args:
@@ -944,7 +954,8 @@ measure-sequence-map *args:
 
 fetch-repeatsdb:
     mkdir -p data/raw/repeatsdb
-    curl -sSLf --max-time 60 -o data/raw/repeatsdb/classification.json https://repeatsdb.org/api/production/classification
+    python3 scripts/fetch_source.py https://repeatsdb.org/api/production/classification \
+      data/raw/repeatsdb/classification.json --max-time 60 --min-bytes 1000 --contains '"name"'
 
 seed-repeatsdb *args:
     python3 scripts/seed_repeatsdb.py {{args}}
@@ -964,7 +975,8 @@ seed-cazy *args:
 
 fetch-ncbifam:
     mkdir -p data/raw/ncbifam
-    curl -sSLf --max-time 120 -o data/raw/ncbifam/hmm_PGAP.tsv https://ftp.ncbi.nlm.nih.gov/hmm/current/hmm_PGAP.tsv
+    python3 scripts/fetch_source.py https://ftp.ncbi.nlm.nih.gov/hmm/current/hmm_PGAP.tsv \
+      data/raw/ncbifam/hmm_PGAP.tsv --max-time 120 --min-bytes 1000000 --contains ncbi_accession
 
 # Install the PGAP 20.0 enolase family model for the one-protein control.
 fetch-ncbifam-enolase-model:
@@ -989,30 +1001,36 @@ build-reaction-graphs *args:
 
 fetch-panther:
     mkdir -p data/raw/panther
-    curl -sSLf --max-time 900 -o data/raw/panther/PANTHER19.0_HMM_classifications http://data.pantherdb.org/ftp/hmm_classifications/current_release/PANTHER19.0_HMM_classifications
+    python3 scripts/fetch_source.py http://data.pantherdb.org/ftp/hmm_classifications/current_release/PANTHER19.0_HMM_classifications \
+      data/raw/panther/PANTHER19.0_HMM_classifications --max-time 900 --min-bytes 1000000 --contains PTHR
 
 seed-panther *args:
     python3 scripts/seed_panther.py {{args}}
 
 fetch-cdd:
     mkdir -p data/raw/cdd
-    curl -sSLf --max-time 120 -o data/raw/cdd/cddid_all.tbl.gz https://ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/cddid_all.tbl.gz
-    curl -sSLf --max-time 60 -o data/raw/cdd/family_superfamily_links https://ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/family_superfamily_links
+    python3 scripts/fetch_source.py https://ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/cddid_all.tbl.gz \
+      data/raw/cdd/cddid_all.tbl.gz --max-time 120 --min-bytes 1000000 --prefix-hex 1f8b
+    python3 scripts/fetch_source.py https://ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/family_superfamily_links \
+      data/raw/cdd/family_superfamily_links --max-time 60 --min-bytes 100000 --contains cl
 
 seed-cdd *args:
     python3 scripts/seed_cdd.py {{args}}
 
 fetch-ideal:
     mkdir -p data/raw/ideal
-    curl -sSLf --max-time 90 -o data/raw/ideal/IDEAL.xml.gz https://www.ideal-db.org/IDEAL.xml.gz
+    python3 scripts/fetch_source.py https://www.ideal-db.org/IDEAL.xml.gz \
+      data/raw/ideal/IDEAL.xml.gz --max-time 90 --min-bytes 100000 --prefix-hex 1f8b
 
 seed-ideal *args:
     python3 scripts/seed_ideal.py {{args}}
 
 fetch-elm:
     mkdir -p data/raw/elm
-    curl -sSLf --max-time 60 -o data/raw/elm/elm_classes.tsv http://elm.eu.org/elms/elms_index.tsv
-    curl -sSLf --max-time 90 -o data/raw/elm/elm_instances.tsv "http://elm.eu.org/instances.tsv?q=*"
+    python3 scripts/fetch_source.py http://elm.eu.org/elms/elms_index.tsv \
+      data/raw/elm/elm_classes.tsv --max-time 60 --min-bytes 10000 --contains ELMIdentifier
+    python3 scripts/fetch_source.py 'http://elm.eu.org/instances.tsv?q=*' \
+      data/raw/elm/elm_instances.tsv --max-time 90 --min-bytes 100000 --contains InstanceLogic
 
 seed-elm *args:
     python3 scripts/seed_elm.py {{args}}
@@ -1039,8 +1057,10 @@ stage-cath-grounding-discovery *args:
 
 fetch-merops:
     mkdir -p data/raw/merops
-    curl -sSLf --max-time 300 -o data/raw/merops/pepunit.lib https://ftp.ebi.ac.uk/pub/databases/merops/current_release/pepunit.lib
-    curl -sSLf --max-time 300 -o data/raw/merops/Substrate_search.txt https://ftp.ebi.ac.uk/pub/databases/merops/current_release/Substrate_search.txt
+    python3 scripts/fetch_source.py https://ftp.ebi.ac.uk/pub/databases/merops/current_release/pepunit.lib \
+      data/raw/merops/pepunit.lib --max-time 300 --min-bytes 1000000
+    python3 scripts/fetch_source.py https://ftp.ebi.ac.uk/pub/databases/merops/current_release/Substrate_search.txt \
+      data/raw/merops/Substrate_search.txt --max-time 300 --min-bytes 1000000
 
 # Seed protease cleavage-site specificity from MEROPS Substrate_search.txt →
 # one SEQ_CLEAVAGE_SITE class per peptidase (P4–P4' consensus). Requires
@@ -1066,7 +1086,8 @@ seed-foundational-traits *args:
 # ARO (Antibiotic Resistance Ontology, CC-BY) -> FUNC_RESISTANCE (seed-obo aro).
 fetch-aro:
     mkdir -p data/raw/aro
-    curl -sSLf --max-time 120 -o data/raw/aro/aro.obo https://raw.githubusercontent.com/arpcard/aro/master/src/ontology/aro.obo
+    python3 scripts/fetch_source.py https://raw.githubusercontent.com/arpcard/aro/master/src/ontology/aro.obo \
+      data/raw/aro/aro.obo --max-time 120 --min-bytes 1000000 --contains 'id: ARO:'
 
 # Enrich ARO determinant records with inherited drug-class + mechanism relations
 # (CARD confers_resistance_to_drug_class / participates_in, walked up the is_a
@@ -1088,6 +1109,8 @@ draft-aro-causal-graphs *args:
 # evidence set promotes every family member). Snippets live in FAMILY_SNIPPETS in the
 # script, keyed by family ARO id. --apply to write; --family <ARO:id> required.
 # e.g. just promote-family-drafts --family ARO:3000059 --apply   (KPC beta-lactamase)
+# --repromote includes prior promotions. --repromote-edited also allows replacing
+# edits and other families' graphs. --force-repromote lifts only the count limit.
 promote-family-drafts *args:
     python3 scripts/promote_family_drafts.py {{args}}
 
@@ -1122,10 +1145,13 @@ seed-cath *args:
 # these fine over https now). Then `just seed-scope --apply`.
 fetch-scope-parse:
     mkdir -p data/raw/scope
-    curl -sSLf --max-time 120 -o data/raw/scope/dir.des.scope.2.08-stable.txt https://scop.berkeley.edu/downloads/parse/dir.des.scope.2.08-stable.txt
-    curl -sSLf --max-time 120 -o data/raw/scope/dir.hie.scope.2.08-stable.txt https://scop.berkeley.edu/downloads/parse/dir.hie.scope.2.08-stable.txt
+    python3 scripts/fetch_source.py https://scop.berkeley.edu/downloads/parse/dir.des.scope.2.08-stable.txt \
+      data/raw/scope/dir.des.scope.2.08-stable.txt --max-time 120 --min-bytes 1000000
+    python3 scripts/fetch_source.py https://scop.berkeley.edu/downloads/parse/dir.hie.scope.2.08-stable.txt \
+      data/raw/scope/dir.hie.scope.2.08-stable.txt --max-time 120 --min-bytes 1000000
     # dir.com carries the fold-level structural descriptions (enrich_scop_structural_defs.py)
-    curl -sSLf --max-time 120 -o data/raw/scope/dir.com.scope.2.08-stable.txt https://scop.berkeley.edu/downloads/parse/dir.com.scope.2.08-stable.txt
+    python3 scripts/fetch_source.py https://scop.berkeley.edu/downloads/parse/dir.com.scope.2.08-stable.txt \
+      data/raw/scope/dir.com.scope.2.08-stable.txt --max-time 120 --min-bytes 10000
     @ls -la data/raw/scope/
 
 # Download InterPro entries + hierarchy (public domain). Only the small
@@ -1236,8 +1262,8 @@ seed-interpro *args:
 # Download the current PSI-MOD OBO release (HUPO-PSI/psi-mod-CV, CC-BY-4.0).
 fetch-psimod:
     mkdir -p data/raw
-    curl -sSLf --max-time 120 -o data/raw/PSI-MOD.obo \
-      https://raw.githubusercontent.com/HUPO-PSI/psi-mod-CV/master/PSI-MOD.obo
+    python3 scripts/fetch_source.py https://raw.githubusercontent.com/HUPO-PSI/psi-mod-CV/master/PSI-MOD.obo \
+      data/raw/PSI-MOD.obo --max-time 120 --min-bytes 100000 --contains 'id: MOD:'
     @ls -la data/raw/PSI-MOD.obo
 
 # Seed data/traits/sequence/{modified_residue,glycosylation,lipidation,
@@ -1263,12 +1289,12 @@ fetch-go:
 # all CC-BY-4.0). Files land gitignored in data/raw/.
 fetch-obo:
     mkdir -p data/raw
-    curl -sSLf --max-time 120 -o data/raw/PSI-MI.obo \
-      https://raw.githubusercontent.com/HUPO-PSI/psi-mi-CV/master/psi-mi.obo
-    curl -sSLf --max-time 120 -o data/raw/PATO.obo \
-      https://raw.githubusercontent.com/pato-ontology/pato/master/pato.obo
-    curl -sSLf --max-time 120 -o data/raw/METPO.obo \
-      https://raw.githubusercontent.com/berkeleybop/metpo/main/metpo.obo
+    python3 scripts/fetch_source.py https://raw.githubusercontent.com/HUPO-PSI/psi-mi-CV/master/psi-mi.obo \
+      data/raw/PSI-MI.obo --max-time 120 --min-bytes 100000 --contains 'id: MI:'
+    python3 scripts/fetch_source.py https://raw.githubusercontent.com/pato-ontology/pato/master/pato.obo \
+      data/raw/PATO.obo --max-time 120 --min-bytes 100000 --contains 'id: PATO:'
+    python3 scripts/fetch_source.py https://raw.githubusercontent.com/berkeleybop/metpo/main/metpo.obo \
+      data/raw/METPO.obo --max-time 120 --min-bytes 10000 --contains 'id: METPO:'
     @just fetch-go
     @ls -la data/raw/PSI-MI.obo data/raw/PATO.obo data/raw/METPO.obo data/raw/go-basic.obo
 
@@ -1887,6 +1913,10 @@ repair-pfam-interpro *args:
 audit-reproducible *args:
     uv run python scripts/audit_reproducible.py \
         --max-drift 410 --baseline audit/reproducible-baseline.json {{args}}
+
+# Verify snippet replacements against the local ARO release and KB. Dry run unless --apply.
+repair-misattributed-snippets *args:
+    uv run python scripts/repair_misattributed_snippets.py {{args}}
 
 # Restore the ASCII spelling in the serine-hydrolysis note (#466)
 # LOCAL ONLY -- defaults to data/traits/function/resistance/aro (override with --path).

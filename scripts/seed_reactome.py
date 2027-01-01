@@ -86,9 +86,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: build_yaml(rid, name, parent), dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, build_yaml(rid, name, parent))
             written += 1
 
     print(f"{total} Homo sapiens Reactome pathways → FUNC_PATHWAY.")
