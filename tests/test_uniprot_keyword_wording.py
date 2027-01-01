@@ -26,6 +26,9 @@ def render(keyword):
     ("KW-0148", [
         "most green organisms that carry out oxygenic photosynthesis",
     ]),
+    ("KW-0373", [
+        "binds hyaluronic acid, an acidic glycosaminoglycan",
+    ]),
 ])
 def test_keyword_definition(accession, phrases):
     keywords = seed.parse_blocks(SOURCE.read_text(encoding="utf-8"))

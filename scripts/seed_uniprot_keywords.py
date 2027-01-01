@@ -52,6 +52,9 @@ _DEFINITION_EDITS = {
     "KW-0148": (
         ("most oygenic green organisms", "most green organisms that carry out oxygenic photosynthesis"),
     ),
+    "KW-0373": (
+        ("hyaluronic acic", "hyaluronic acid"),
+    ),
 }
 
 # Biological-process keyword names that denote an environmental / stress response.
