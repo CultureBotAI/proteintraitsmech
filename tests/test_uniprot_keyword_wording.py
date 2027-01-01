@@ -33,6 +33,9 @@ def render(keyword):
         "a nucleotide, a phosphate ester of a nucleoside.",
         "A nucleoside consists of a purine or pyrimidine base linked to ribose or deoxyribose.",
     ]),
+    ("KW-0683", [
+        "one of the active forms of Vitamin A",
+    ]),
 ])
 def test_keyword_definition(accession, phrases):
     keywords = seed.parse_blocks(SOURCE.read_text(encoding="utf-8"))

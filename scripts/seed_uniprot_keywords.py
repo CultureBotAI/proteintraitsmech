@@ -63,6 +63,9 @@ _DEFINITION_EDITS = {
             "ribose or deoxyribose.",
         ),
     ),
+    "KW-0683": (
+        ("one of the active form of", "one of the active forms of"),
+    ),
 }
 
 # Biological-process keyword names that denote an environmental / stress response.
