@@ -430,3 +430,37 @@ def test_the_CLI_lists_a_two_cause_record_exactly_once(tmp_path, capsys, monkeyp
     assert "FAIL: 1 record(s)" in out, out
     # and that one line names BOTH causes rather than picking one
     assert summary[0].strip() == "both.yaml: 1 drifted, 1 unwrappable", summary
+
+
+_RAW_ABSTRACT = 'Alpha <db_xref db="PFAM" dbkey="PF12345"/> beta.'
+
+
+def _abstract_record(body, style=">-", source="InterPro", identifier="InterPro:IPR000001"):
+    lines = "\n".join("  " + line for line in body.splitlines())
+    return (f"identifier: {identifier}\ndefinition: {style}\n{lines}\n"
+            f"definition_source: {source}\nlicense: CC0\n")
+
+
+def _abstract_sweep(path, monkeypatch, capsys, *options):
+    monkeypatch.setattr(ABSTRACTS, "interpro_abstracts", lambda: {"IPR000001": _RAW_ABSTRACT})
+    monkeypatch.setattr(sys, "argv", ["repair_interpro_abstracts.py", str(path), *options])
+    before = {p: p.read_bytes() for p in path.glob("*.yaml")}
+    rc = ABSTRACTS.main()
+    assert {p: p.read_bytes() for p in path.glob("*.yaml")} == before
+    return rc, capsys.readouterr().out
+
+
+def test_abstract_limit_distinguishes_partial_stranded_and_complete(tmp_path, monkeypatch, capsys):
+    first, last = tmp_path / "a.yaml", tmp_path / "b.yaml"
+    first.write_text(_abstract_record("Alpha beta."))
+    last.write_text(_abstract_record("Alpha\nbeta."))
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--limit", "1")
+    assert rc == 2 and "PARTIAL" in report and "unscanned" in report
+    assert "STRANDED" not in report
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys)
+    assert rc == 1 and "STRANDED b.yaml" in report and "PARTIAL" not in report
+    first.write_text(_abstract_record(ABSTRACTS.clean_abstract(_RAW_ABSTRACT)))
+    last.write_text(_abstract_record("Alpha beta."))
+    for options in ((), ("--limit", "1")):
+        rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, *options)
+        assert rc == 0 and "PARTIAL" not in report and "would repair: 1" in report

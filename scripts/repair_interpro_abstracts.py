@@ -153,7 +153,9 @@ def main() -> int:
 
     repaired = already = unchanged = skipped = 0
     restored = stranded = 0
-    for path in sorted(Path(args.path).rglob("*.yaml")):
+    paths = sorted(Path(args.path).rglob("*.yaml"))
+    limited = False
+    for index, path in enumerate(paths, 1):
         text = path.read_text(encoding="utf-8")
         sm, dm = _SRC.search(text), _DEF.search(text)
         if not (sm and dm):
@@ -223,7 +225,8 @@ def main() -> int:
             path.write_text(out, encoding="utf-8")
         repaired += 1
         restored += len(re.findall(r'<db_xref\s', raw))
-        if args.limit and repaired >= args.limit:
+        if args.limit and repaired >= args.limit and index < len(paths):
+            limited = True
             break
 
     verb = "repaired" if args.apply else "would repair"
@@ -233,13 +236,16 @@ def main() -> int:
         print(f"  no change once re-cleaned       : {unchanged:,}")
     if skipped:
         print(f"  skipped (curated or unmatched)  : {skipped:,}")
-    if args.limit and repaired >= args.limit:
-        print(f"  PARTIAL: stopped at --limit {args.limit}")
+    if limited:
+        print(f"  PARTIAL: stopped at --limit {args.limit}. The remaining files are unscanned."
+              " Re-run without --limit for a complete stranded-record check.")
     if stranded:
         print(f"FAIL: {stranded:,} record(s) have a wrapped definition this cannot read. "
               f"They are unexamined, not clean.")
     if not args.apply:
         print("dry run -- pass --apply to write")
+    if limited:
+        return 2
     return 1 if stranded else 0
 
 
