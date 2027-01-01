@@ -40,6 +40,30 @@ def test_projection_preserves_synonyms_graph_history_and_placeholder_identity(tm
     assert path.read_bytes() == original
 
 
+@pytest.mark.parametrize("identifier,parent,predicate", [
+    ("CDD:cd05137", "CDD:cl02569", "biolink:member_of"),
+    ("Reactome:R-HSA-1221632", "Reactome:R-HSA-1500620", "biolink:part_of"),
+    ("OMA:F0004714", "proteintraitsmech:OMA_LEVEL_root", "biolink:member_of"),
+    ("OrthoDB:1148421at2", "proteintraitsmech:ORTHODB_LEVEL_2", "biolink:member_of"),
+    ("Pfam:PF16998", "Pfam:CL0051", "biolink:member_of"),
+])
+def test_explicit_parent_edge_replaces_inference(tmp_path, monkeypatch, identifier, parent, predicate):
+    monkeypatch.setattr(BUILD, "REPO_ROOT", tmp_path)
+    path = tmp_path / "trait.yaml"
+    relation = {"object": parent, "predicate": predicate}
+    raw = {"identifier": identifier, "parent_traits": [parent], "trait_relations": [relation]}
+    path.write_text(yaml.safe_dump(raw))
+    _, detail = BUILD.split_detail([BUILD.load_record(path)])[0]
+    assert detail["pt"] == [[parent, predicate]]
+
+    raw["parent_traits"].append("other:1")
+    raw["trait_relations"].extend([relation, {"object": parent, "predicate": "biolink:subclass_of"}])
+    path.write_text(yaml.safe_dump(raw))
+    assert sorted(BUILD.load_record(path)["pt"]) == sorted([
+        [parent, predicate], [parent, "biolink:subclass_of"], ["other:1", "biolink:subclass_of"],
+    ])
+
+
 def test_lookup_is_complete_bounded_and_cleans_stale_files(tmp_path, monkeypatch):
     monkeypatch.setattr(BUILD, "OUT_DIR", tmp_path)
     records = [{"id": f"test:{i}", "axis": "SEQUENCE", "cat": "SEQ_FAMILY"} for i in range(8100)]

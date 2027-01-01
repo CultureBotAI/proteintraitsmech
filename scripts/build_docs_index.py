@@ -514,6 +514,16 @@ def _chem_fields(data: dict) -> dict:
     return out
 
 
+def parent_edges(data: dict) -> list[list[str]]:
+    """Infer a predicate only for parents without an explicit relation."""
+    explicit = [(r["object"], r["predicate"]) for r in data.get("trait_relations") or []
+                if r.get("object") and r.get("predicate")]
+    typed = {target for target, _ in explicit}
+    inferred = [(p, parent_predicate(data["identifier"], p))
+                for p in data.get("parent_traits") or [] if p not in typed]
+    return [list(edge) for edge in dict.fromkeys(inferred + explicit)]
+
+
 def load_record(path: Path, *,
                 protein_sequences: ProteinSequenceRegistry | None = None) -> dict[str, Any] | None:
     try:
@@ -541,13 +551,7 @@ def load_record(path: Path, *,
         "sta": data.get("mapping_status") or "",
         "pat": data.get("sequence_pattern") or None,
         "rs": data.get("residue_sequence") or None,
-        # Parent edges as [curie, biolink_predicate] pairs (subclass_of by
-        # default; member_of for family→clan / COG→category / signature→PDOC).
-        # Explicit trait_relations are appended with their own predicate.
-        "pt": ([[p, parent_predicate(identifier, p)]
-                for p in (data.get("parent_traits") or [])]
-               + [[r.get("object"), r.get("predicate")]
-                  for r in (data.get("trait_relations") or []) if r.get("object")]),
+        "pt": parent_edges(data),
         "xr": list(data.get("xrefs") or []),
         # Mapping-derived xrefs as [object, mapping_source, biolink_predicate].
         "mx": [[m.get("object"), m.get("mapping_source"), mx_predicate(m.get("mapping_source"))]
