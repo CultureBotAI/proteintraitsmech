@@ -260,6 +260,28 @@ def test_repair_text_is_a_guarded_dry_run_and_reaches_a_fixed_point(tmp_path, mo
     assert validated == [(target, after)]
 
 
+@pytest.mark.parametrize("option", ["--a", "--appl"])
+def test_repair_text_refuses_abbreviated_apply(tmp_path, monkeypatch, capsys, option):
+    import repair_text
+
+    target = tmp_path / "example.yaml"
+    before = (
+        "identifier: EXAMPLE:1\nlabel: Example\n"
+        "definition: Text attributed to H�chler H.\n"
+        "trait_axis: FUNCTION\ntrait_category: FUNC_BINDING_CAPACITY\n"
+        "term_kind: CLASS\nmapping_status: SEEDED\n"
+    ).encode("utf-8")
+    target.write_bytes(before)
+    monkeypatch.setattr(repair_text, "TRAITS", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["repair-text", option])
+
+    with pytest.raises(SystemExit) as exit_info:
+        repair_text.main()
+    assert exit_info.value.code == 2
+    assert f"unrecognized arguments: {option}" in capsys.readouterr().err
+    assert target.read_bytes() == before
+
+
 def test_names_that_are_not_confident_are_left_alone():
     """Only the compound surname has enough context for a repair (#186)."""
     assert "Cu_v" in UNRESOLVED

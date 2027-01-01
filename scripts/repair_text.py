@@ -14,7 +14,7 @@ def should_enrich(text: str) -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--apply", action="store_true", help="validate and write changed records")
     args = parser.parse_args()
     changed = held = 0
