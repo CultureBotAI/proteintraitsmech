@@ -464,3 +464,23 @@ def test_abstract_limit_distinguishes_partial_stranded_and_complete(tmp_path, mo
     for options in ((), ("--limit", "1")):
         rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, *options)
         assert rc == 0 and "PARTIAL" not in report and "would repair: 1" in report
+
+
+def test_only_eligible_wrapped_abstracts_are_stranded(tmp_path, monkeypatch, capsys):
+    examples = {
+        "curator": _abstract_record("Alpha\nbeta.", source="Curator"),
+        "edited": _abstract_record("Alpha\ncurator edit."),
+        "unmatched": _abstract_record("Alpha\nbeta.", identifier="InterPro:IPR000002"),
+        "current": _abstract_record("Alpha Pfam:PF12345\nbeta."),
+        "eligible": _abstract_record("Alpha\nbeta.", source="InterPro:IPR000001 abstract",
+                                     identifier="Pfam:PF12345"),
+    }
+    for name, text in examples.items():
+        (tmp_path / f"{name}.yaml").write_text(text)
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
+    assert rc == 1
+    lines = [line for line in report.splitlines() if "STRANDED" in line]
+    assert len(lines) == 1 and "eligible.yaml" in lines[0], report
+    (tmp_path / "eligible.yaml").write_text(_abstract_record("Different\nrelease."))
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
+    assert rc == 0 and "STRANDED" not in report

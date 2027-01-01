@@ -175,21 +175,11 @@ def main() -> int:
         raw = abstracts.get(ipr_m.group(1)) if ipr_m else None
         if raw is None:
             continue
-        # PLACED HERE, not with the other pre-filters: only a record this script actually
-        # targets can be stranded BY this script. The first draft checked before the
-        # source and abstract lookups, which would have reported every wrapped definition
-        # in the corpus -- a guard against silence that manufactures noise instead.
-        if _DEF_MULTILINE.search(text):
-            # `_DEF` read one line of several, so every comparison below is against a
-            # fragment. Reported, not skipped: "cannot read it" and "nothing to do" must
-            # never print the same thing (#462).
-            stranded += 1
-            print(f"  STRANDED {path.name}: folded definition wraps across lines; the "
-                  f"pattern reads only the first")
-            continue
-
         new = clean_abstract(raw)
-        current = dm.group(1)
+        wrapped = _DEF_MULTILINE.search(text)
+        # Compare the complete block with the seeder's output. The normalized
+        # value is for eligibility only, never for replacement in the file.
+        current = _collapse(wrapped.group(0).partition("\n")[2]) if wrapped else dm.group(1)
         # Two old cleaners produced two different strings from one abstract;
         # a record could have come from either.
         olds = (old_clean_string(raw), old_clean_element(raw))
@@ -216,6 +206,11 @@ def main() -> int:
             unchanged += 1
             continue
 
+        if wrapped:
+            stranded += 1
+            print(f"  STRANDED {path.name}: cannot rewrite a wrapped definition safely")
+            continue
+
         out = text.replace(current, capped_new)
         if out == text:
             skipped += 1
@@ -240,8 +235,7 @@ def main() -> int:
         print(f"  PARTIAL: stopped at --limit {args.limit}. The remaining files are unscanned."
               " Re-run without --limit for a complete stranded-record check.")
     if stranded:
-        print(f"FAIL: {stranded:,} record(s) have a wrapped definition this cannot read. "
-              f"They are unexamined, not clean.")
+        print(f"FAIL: {stranded:,} eligible wrapped definition(s) require manual repair.")
     if not args.apply:
         print("dry run -- pass --apply to write")
     if limited:
