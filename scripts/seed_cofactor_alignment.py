@@ -103,17 +103,18 @@ def build_aligned(chid, name, defn, mg):
         d = f"{d} {extra}"
     f = folded(d)
     lines += [f"definition: {f[0]}", *f[1:]]
-    lines += ["definition_source: ChEBI (cofactor curated by MicroGrowAgents)",
+    source = "ChEBI (cofactor curated by MicroGrowAgents)"
+    if mg.get("category"):
+        source += f" [category={mg['category']}]"
+    lines += [f"definition_source: {yaml_escape(source)}",
               "trait_axis: FUNCTION",
               "trait_category: FUNC_COFACTOR_REQUIREMENT", "term_kind: CLASS",
               "mapping_status: SEEDED",
               "parent_traits:", f"  - {rid(COFACTOR_ROOT)}"]
-    syns = [s for s in (mg.get("cofactor_id"), mg.get("category")) if s]
-    if syns:
-        lines.append("synonyms:")
-        for s in dict.fromkeys(syns):
-            lines += [f"  - synonym_text: {yaml_escape(s)}",
-                      "    synonym_type: RELATED_SYNONYM", "    source: MicroGrowAgents"]
+    alias = mg.get("cofactor_id")
+    if alias:
+        lines += ["synonyms:", f"  - synonym_text: {yaml_escape(alias)}",
+                  "    synonym_type: RELATED_SYNONYM", "    source: MicroGrowAgents"]
     lines += ["xrefs:", f"  - CHEBI:{chid}"]
     lines.append(f"license: {LICENSE}")
     return "\n".join(lines) + "\n"
