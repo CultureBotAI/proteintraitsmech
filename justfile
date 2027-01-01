@@ -87,7 +87,7 @@ check-record-reviews:
 
 # Check native routes and the shared synthetic save/validation contract.
 test-record-reviews:
-    uv run pytest tests/test_record_review_contract.py -q
+    uv run --extra dev python -m pytest tests/test_record_review_contract.py -q
 
 # Deterministic machine-readable corpus + generated-site metrics. Does not depend on a
 # current Pages build; missing docs/data artifacts are reported as zero.
@@ -304,7 +304,7 @@ audit-schema:
 # -rx prints why a test was an expected failure (e.g. a stage pin tracked in an issue),
 # which plain -q reduces to an "x".
 test *args:
-    uv run --extra molecular pytest tests/ -rx {{args}}
+    uv run --extra dev --extra molecular python -m pytest tests/ -rx {{args}}
 
 # Static checks over the Python. Gated at ZERO rather than ratcheted from a baseline:
 # the 63 pre-existing errors were all trivial (semicolons, `l` as a variable name,

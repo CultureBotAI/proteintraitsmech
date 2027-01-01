@@ -330,8 +330,7 @@ def verified_review_resolution(
     resolved = _verified_resolution_row(stage, disposition)
     if source_root is not None:
         _verify_qualified_stage(stage, source_root, receipt_root, disposition, resolved)
-    expected_review = grounding.render_review_tsv([resolved], interpro={}).encode("utf-8")
-    if (stage / "review.tsv").read_bytes() != expected_review:
+    if not grounding.matches_native_review((stage / "review.tsv").read_bytes(), resolved):
         raise ValueError("review template differs from the unadjudicated PDXK resolution")
     return resolved
 

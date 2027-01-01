@@ -32,7 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cdd_errata as errata  # noqa: E402
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 # KOG definitions are composed by the shared enrichment composer so a fresh seed
@@ -122,7 +122,7 @@ def build_yaml(acc, short, desc, category, parent):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     args = ap.parse_args()
     if not CDDID.exists():
         print("missing data/raw/cdd/cddid_all.tbl.gz; run `just fetch-cdd`",

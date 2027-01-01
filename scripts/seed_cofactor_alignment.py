@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from seed_chebi_cofactor import (  # noqa: E402
@@ -121,7 +121,7 @@ def build_aligned(chid, name, defn, mg):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     ap.add_argument("--mg-root", default=os.environ.get("MICROGROWAGENTS_ROOT"),
                     help="MicroGrowAgents checkout (defaults to MICROGROWAGENTS_ROOT)")
     args = ap.parse_args()

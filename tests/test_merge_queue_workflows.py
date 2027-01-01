@@ -73,3 +73,12 @@ def test_merge_group_validates_the_full_corpus_without_pr_fields(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert output.read_text().splitlines() == ["mode=full", "changed_count=0"]
+
+
+def test_checks_installs_dev_dependencies_from_the_committed_lock():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/checks.yml").read_text())
+    commands = [step.get("run", "").split() for step in workflow["jobs"]["checks"]["steps"]]
+    syncs = [cmd for cmd in commands if cmd[:2] == ["uv", "sync"]]
+    assert syncs
+    for cmd in syncs:
+        assert "--locked" in cmd and cmd[cmd.index("--extra") + 1] == "dev"
