@@ -32,7 +32,8 @@ Dry-run unless --apply. Stdlib-only.
 `_meta.completeness` (issue #1070) records the queries and whether each paginated
 to its end: a query cut short by --limit or by a failed page makes it
 `complete: false`. A top-up-only run inherits the stamp of the frame it extends,
-and leaves an unstamped frame unstamped (#1108).
+and leaves an unstamped frame unstamped (#1108). A failed top-up makes a stamped
+frame incomplete until retried. Only successful lookups can confirm absence.
 The printed content digest (`sidecar.content_sha256`, issue #1071) ignores the
 build date, so it is what a byte-pinned consumer can pin across rebuilds.
 
@@ -167,9 +168,8 @@ def fetch_accessions(accs, batch: int = 100, sleep: float = 0.15):
             yield from (data.get("results") if isinstance(data, dict) else data) or []
             return
         if len(chunk) == 1:
-            # An accession the endpoint will never serve — malformed or
-            # withdrawn. That is a fact about the corpus, not a fetch failure,
-            # so it is reported but must not block the write (issue #54).
+            # A failed request cannot distinguish an invalid accession (#54)
+            # from a transient outage. Leave it eligible for the next top-up.
             _dropped.append(chunk[0])
             return
         mid = len(chunk) // 2
@@ -352,8 +352,9 @@ def main() -> int:
               + ("  ** INCOMPLETE — pagination aborted **" if not st.get("complete", True) else ""),
               file=sys.stderr)
 
+    failed = set()
     if args.top_up:
-        absent = set(meta.get("absent") or []) if args.top_up else set()
+        absent = set(meta.get("absent") or [])
         missing = corpus_exemplars_missing(frame, absent)
         if absent:
             print(f"skipping {len(absent):,} accessions previously confirmed "
@@ -377,15 +378,15 @@ def main() -> int:
         # transient failure — UniProt does not serve it (withdrawn, demerged).
         # Recording that stops the next top-up re-requesting ~10,000 dead
         # accessions forever, which it did on every run until now.
-        still_missing = {a for a in missing if a not in frame}
+        failed = set(_dropped) - frame.keys()
+        still_missing = set(missing) - frame.keys() - failed
         absent |= still_missing
         print(f"top-up: +{got:,} proteins; {len(still_missing):,} confirmed "
               f"absent from UniProt (recorded, will not be retried)",
               file=sys.stderr)
-        if _dropped:
-            print(f"top-up: {len(_dropped)} accession(s) the endpoint would not "
-                  f"serve — these are corpus data errors, not fetch failures "
-                  f"(see issue #54): {', '.join(sorted(_dropped)[:12])}",
+        if failed:
+            print(f"top-up: {len(failed)} failed lookup(s), will retry on the next "
+                  f"top-up: {', '.join(sorted(failed)[:12])}",
                   file=sys.stderr)
 
     with_seq = sum(1 for v in frame.values() if v["seq"])
@@ -420,12 +421,17 @@ def main() -> int:
         previous = meta.get("completeness") if isinstance(meta, dict) else None
         if isinstance(previous, dict):
             stamp = {**stamp,
-                     "complete": previous.get("complete") is True,
+                     "complete": previous.get("queries_complete", previous.get("complete")) is True,
                      "queries": list(previous.get("queries") or []),
                      "incomplete_queries": list(previous.get("incomplete_queries") or []),
                      "truncated_queries": list(previous.get("truncated_queries") or [])}
         else:
             stamp = None
+    if stamp is not None and failed:
+        # A retry can resolve top-up failures, but cannot finish a truncated crawl.
+        stamp["queries_complete"] = stamp["complete"]
+        stamp["failed_accessions"] = sorted(failed)
+        stamp["complete"] = False
     outp = Path(args.out)
     outp.parent.mkdir(parents=True, exist_ok=True)
     payload = sidecar.wrap("proteins", frame, "UniProt", release, stamp)
