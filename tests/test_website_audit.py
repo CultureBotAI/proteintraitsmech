@@ -40,6 +40,51 @@ def test_projection_preserves_synonyms_graph_history_and_placeholder_identity(tm
     assert path.read_bytes() == original
 
 
+@pytest.mark.parametrize("identifier,parent,predicate", [
+    ("CDD:cd05137", "CDD:cl02569", "biolink:member_of"),
+    ("Reactome:R-HSA-1221632", "Reactome:R-HSA-1500620", "biolink:part_of"),
+    ("OMA:F0004714", "proteintraitsmech:OMA_LEVEL_root", "biolink:member_of"),
+    ("OrthoDB:1148421at2", "proteintraitsmech:ORTHODB_LEVEL_2", "biolink:member_of"),
+    ("Pfam:PF16998", "Pfam:CL0051", "biolink:member_of"),
+])
+def test_explicit_parent_edge_replaces_inference(tmp_path, monkeypatch, identifier, parent, predicate):
+    monkeypatch.setattr(BUILD, "REPO_ROOT", tmp_path)
+    path = tmp_path / "trait.yaml"
+    relation = {"object": parent, "predicate": predicate}
+    raw = {"identifier": identifier, "parent_traits": [parent], "trait_relations": [relation]}
+    path.write_text(yaml.safe_dump(raw))
+    _, detail = BUILD.split_detail([BUILD.load_record(path)])[0]
+    assert detail["pt"] == [[parent, predicate]]
+
+    raw["parent_traits"].append("other:1")
+    raw["trait_relations"].extend([relation, {"object": parent, "predicate": "biolink:subclass_of"}])
+    path.write_text(yaml.safe_dump(raw))
+    assert sorted(BUILD.load_record(path)["pt"]) == sorted([
+        [parent, predicate], [parent, "biolink:subclass_of"], ["other:1", "biolink:subclass_of"],
+    ])
+
+
+@pytest.mark.parametrize("identifier,label,prefix,description", [
+    ("ComplexPortal:CPX-19809", "-", "The -. ", "A curated stable macromolecular complex."),
+    ("OMA:F0000031", "-", "- — ", "an OMA hierarchical orthologous group at the root level."),
+    ("OrthoDB:103089at2", r"\N", "\\N — ", "an OrthoDB orthologous group at the Bacteria level."),
+    ("test:real", "A-B", "", "A-B — a real hyphenated name."),
+    ("test:other", "-", "", "A real definition with a non-name dash - here."),
+])
+def test_names_on_cards_details_and_links(tmp_path, monkeypatch, identifier, label, prefix, description):
+    monkeypatch.setattr(BUILD, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(BUILD, "OUT_DIR", tmp_path)
+    path = tmp_path / "record.yaml"
+    path.write_text(yaml.safe_dump({"identifier": identifier, "label": label,
+                                   "definition": prefix + description}))
+    record = BUILD.load_record(path)
+    expected = "A-B" if label == "A-B" else identifier
+    labels = json.loads(BUILD.write_labels([record]).read_text())
+    card, detail = BUILD.split_detail([record])[0]
+    assert card["label"] == labels[identifier] == expected
+    assert card["def"] == detail["def"] == description
+
+
 def test_lookup_is_complete_bounded_and_cleans_stale_files(tmp_path, monkeypatch):
     monkeypatch.setattr(BUILD, "OUT_DIR", tmp_path)
     records = [{"id": f"test:{i}", "axis": "SEQUENCE", "cat": "SEQ_FAMILY"} for i in range(8100)]
@@ -92,12 +137,14 @@ def test_map_coverage_compares_identities_without_changing_points(tmp_path, monk
 def test_license_policy_is_present_on_every_page_shell():
     policy = (ROOT / "LICENSE").read_text()
     assert "CC-BY-4.0" in policy and "BSD-3-Clause" in policy and "Third-party" in policy
-    for name in ["_layouts/default.html", "index.html", "browse.html", "map.html"]:
+    base = "https://github.com/CultureBotAI/proteintraitsmech/blob/main"
+    for name in ["_layouts/default.html", "index.html", "browse.html", "map.html", "slc10.html"]:
         page = (ROOT / "docs" / name).read_text()
-        assert "LICENSE-DATA" in page and "CC BY 4.0" in page
-        assert "LICENSE-CODE" in page and "BSD-3-Clause" in page
-        assert "Third-party terms and attribution apply" in page
-        assert "CC0-1.0" not in page.split("<footer", 1)[1]
+        footer = page.split("<footer", 1)[1].split("</footer>", 1)[0]
+        assert f'<a href="{base}/LICENSE-DATA">CC BY 4.0</a>' in footer, name
+        assert f'<a href="{base}/LICENSE-CODE">BSD-3-Clause</a>' in footer, name
+        assert "Third-party terms and attribution apply" in footer, name
+        assert "CC0-1.0" not in footer, name
 
 
 def test_browser_error_recovery_identity_and_navigation():

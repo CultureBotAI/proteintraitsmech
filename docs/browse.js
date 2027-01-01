@@ -29,6 +29,8 @@ const PREFIXES = {
   NCBITaxon:     "https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=",
   Pfam:          "https://www.ebi.ac.uk/interpro/entry/pfam/",
   InterPro:      "https://www.ebi.ac.uk/interpro/entry/InterPro/",
+  CDD:           "https://www.ncbi.nlm.nih.gov/Structure/cdd/cddsrv.cgi?uid=",
+  NCBIfam:       "https://www.ncbi.nlm.nih.gov/genome/annotation_prok/evidence/",
   IEDB:          "https://www.iedb.org/epitope/",
   TED:           "https://ted.cathdb.info/",
   PR:            "https://www.ebi.ac.uk/ols4/ontologies/pr/classes/http%253A%252F%252Fpurl.obolibrary.org%252Fobo%252FPR_",
@@ -98,6 +100,7 @@ const contentStates = ["present", "missing", "unassessed", "inapplicable"];
 let contentSelection = {};
 let matchContent = null;
 let QUERY = "";
+let searchTimer;
 let SORT = "id";
 let PAGE = 0;
 let FILTERED_CACHE = null;
@@ -312,7 +315,16 @@ async function route() {
       history.replaceState({...history.state, resultsHash: LAST_RESULTS_HASH}, "");
     }
     restoreBrowseControls(LAST_RESULTS_HASH);
-    const id = decodeURIComponent(h.slice("#record=".length));
+    let id;
+    try {
+      id = decodeURIComponent(h.slice("#record=".length));
+    } catch {
+      document.title = "Invalid record link — ProteinTraitsMech";
+      document.getElementById("results").innerHTML =
+        `<div class="breadcrumb">${resultsBreadcrumb()}</div>` +
+        '<div class="empty" role="alert">Invalid record link. Check the address or return to browsing.</div>';
+      return;
+    }
     let rec = ID_INDEX.get(id);
     if (!rec) {
       // A small accession bucket identifies just the necessary record shard.
@@ -359,12 +371,20 @@ function browseURL(hash) {
 // Keep the current history entry aligned with visible filters before any record link
 // adds a new entry. Both the local Back link and the browser Back restore it exactly.
 function syncResultsHash() {
+  // A control change commits the draft now, so the URL and the rows use the same query.
+  const query = document.getElementById("q").value.trim();
+  if (searchTimer !== undefined) {
+    cancelPendingSearch();
+    QUERY = query.toLowerCase();
+    FILTERED_CACHE = null;
+    PAGE = 0;
+    refreshFacetCounts();
+  }
   const params = new URLSearchParams();
   for (const [key, values] of Object.entries(SELECTED)) {
     for (const value of values) params.append(key, value);
   }
   for (const [key, value] of Object.entries(contentSelection)) params.set("content-" + key, value);
-  const query = document.getElementById("q").value.trim();
   if (query) params.set("q", query);
   if (SORT && SORT !== "id") params.set("sort", SORT);
   if (PAGE) params.set("page", String(PAGE));
@@ -565,18 +585,18 @@ function describeFacetCounts(words) {
 /* Inputs                                                             */
 /* ------------------------------------------------------------------ */
 
+function cancelPendingSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = undefined;
+}
+
 function wireInputs() {
   const q = document.getElementById("q");
-  let timer;
-  window.addEventListener("hashchange", () => clearTimeout(timer));
+  window.addEventListener("hashchange", cancelPendingSearch);
   q.addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      QUERY = q.value.trim().toLowerCase();
-      if (!QUERY && window.location.hash === "#diagrams") return;
-      FILTERED_CACHE = null;
-      PAGE = 0;
-      refreshFacetCounts();
+    cancelPendingSearch();
+    searchTimer = setTimeout(() => {
+      if (!q.value.trim() && window.location.hash === "#diagrams") return cancelPendingSearch();
       syncResultsHash();
       renderList();
     }, 120);
@@ -791,7 +811,10 @@ function renderShardLoadFailure(error) {
   if (isRecord) focusFromDiagramCatalogue("retry-shard-load");
 }
 
-window._retryShardLoad = function () { route(); };
+window._retryShardLoad = function () {
+  cancelPendingSearch(); // Retry the current URL, discarding any uncommitted input.
+  route();
+};
 
 /* ------------------------------------------------------------------ */
 /* Detail view                                                        */
@@ -1117,6 +1140,7 @@ function sourceUrl(curie) {
   if (index < 0) return null;
   const prefix = curie.slice(0, index), local = curie.slice(index + 1);
   if (prefix === "PDB" && !/^[0-9][A-Za-z0-9]{3}$/.test(local) && !/^pdb_[A-Za-z0-9]{8}$/.test(local)) return null;
+  if (prefix === "DOI") return PREFIXES.DOI + encodeURIComponent(local).replaceAll("%2F", "/");
   return PREFIXES[prefix] ? PREFIXES[prefix] + encodeURIComponent(local) : null;
 }
 function sourceEntry(id) {
@@ -1227,7 +1251,7 @@ function labelFor(curie) {
 // " — <label>" HTML suffix for an id, or "" when no label is known.
 function labelSuffix(curie) {
   const l = labelFor(curie);
-  return l ? ` <span class="curie-label">— ${escapeHTML(l)}</span>` : "";
+  return l && l !== curie ? ` <span class="curie-label">— ${escapeHTML(l)}</span>` : "";
 }
 
 const ROLE_LABEL = {
@@ -1360,6 +1384,9 @@ function renderExample(e, lazyPending) {
   const idLink = e.id ? curieLink(e.id) : "";
   const tax = e.tax ? `<div class="ex-tax">${escapeHTML(e.tax)}</div>` : "";
 
+  const citation = !e.ref ? "" : /^https?:\/\//i.test(e.ref)
+    ? `<a href="${escapeAttr(e.ref)}" target="_blank" rel="noopener">Example reference ↗</a>`
+    : `Example reference · ${curieLink(e.ref)}`;
   const sequenceHtml = e.seq
     ? renderSequenceViewer(e.seq, e.feats || [])
     : "";
@@ -1379,6 +1406,7 @@ function renderExample(e, lazyPending) {
       ${tax}
       <div class="ex-badges">${badges.join(" ")}</div>
       ${families}
+      ${citation ? `<div class="ex-reference">${citation}</div>` : ""}
       ${renderTraitCoordinates(e)}
       ${sequenceReference}
       ${sequenceHtml}
@@ -1465,7 +1493,7 @@ function renderSequenceViewer(seq, feats) {
       f.axis && AXIS_COLORS[f.axis] &&
       f.start >= 1 && f.end >= f.start && f.start <= seq.length
     )
-    .map(f => ({ ...f, end: Math.min(f.end, seq.length) }));
+    .map(f => f.type === "DISULFID" ? f : { ...f, end: Math.min(f.end, seq.length) });
 
   // Assign each unique feature a stable colour + row index. Ordering:
   // by axis (SEQUENCE, MIXED, STRUCTURE), then by start position.
@@ -1481,6 +1509,12 @@ function renderSequenceViewer(seq, feats) {
   const residueFeats = new Array(seq.length);
   for (let i = 0; i < seq.length; i++) residueFeats[i] = [];
   featObjs.forEach((f, idx) => {
+    // One bond, not an interval. Never clip a remote endpoint onto the last residue.
+    if (f.type === "DISULFID") {
+      residueFeats[f.start - 1].push(idx);
+      if (f.end !== f.start && f.end <= seq.length) residueFeats[f.end - 1].push(idx);
+      return;
+    }
     for (let p = f.start; p <= f.end; p++) residueFeats[p - 1].push(idx);
   });
 

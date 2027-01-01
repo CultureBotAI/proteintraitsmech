@@ -288,7 +288,7 @@ code, .mono {
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: .7rem;
 }
 .card {
@@ -519,6 +519,7 @@ a.pill:hover {
 .detail .ex-location-source { display: block; color: var(--muted); overflow-wrap: anywhere; }
 
 /* --- sequence viewer --- */
+.detail .ex-reference,
 .detail .ex-seq-reference {
   margin-top: .5rem;
   color: var(--muted);
@@ -634,7 +635,7 @@ a.pill:hover {
 /* Keep facets in a left column down to true-mobile widths; only stack them
    above the results on narrow phones. */
 @media (max-width: 560px) {
-  .app { grid-template-columns: 1fr; }
+  .app { grid-template-columns: minmax(0, 1fr); }
   .sidebar {
     position: static;
     max-height: none;
