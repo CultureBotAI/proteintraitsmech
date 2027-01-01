@@ -294,8 +294,7 @@ def _run_main(path, monkeypatch) -> int:
     test here is whether a stranded record survives the trip to stdout and the exit code.
     """
     monkeypatch.setattr(SNIPPETS, "check_repairs", lambda *a, **k: [])
-    monkeypatch.setattr(SNIPPETS, "_resolve_sources", lambda *a, **k: ({}, {}),
-                        raising=False)
+    monkeypatch.setattr(SNIPPETS, "_resolve_sources", lambda *a, **k: ({}, {}))
     monkeypatch.setattr(sys, "argv",
                         ["repair_misattributed_snippets.py", "--path", str(path)])
     return SNIPPETS.main()
@@ -527,3 +526,33 @@ def test_one_long_omission_is_reported_on_its_own_edge(monkeypatch, shape):
     # The same excerpt can legitimately occur in the corrected text on the same source.
     rep.update(ref_to="TEST:1", new=f"The accepted tally reads: {excerpt}")
     assert SNIPPETS.repair_record(text)[3] == {}
+
+
+@pytest.mark.parametrize("problems", [["synthetic quote missing from source"], []], ids=["refuse", "allow"])
+def test_verbatim_preflight_controls_writes(tmp_path, monkeypatch, capsys, problems):
+    from unittest.mock import Mock
+
+    rep = {"ref_from": "TEST:from", "ref_to": "TEST:to", "old": "First tally.", "new": "Final tally."}
+    record = tmp_path / "tally.yaml"
+    original = _record(rep["ref_from"], rep["old"])
+    record.write_text(original, encoding="utf-8")
+    sources = ({"TEST:from": "first"}, {"TEST:to": "last"})
+    check = Mock(return_value=problems)
+    repair = Mock(wraps=SNIPPETS.repair_record)
+    monkeypatch.setattr(SNIPPETS, "REPAIRS", [rep])
+    monkeypatch.setattr(SNIPPETS, "_resolve_sources", lambda: sources)
+    monkeypatch.setattr(SNIPPETS, "check_repairs", check)
+    monkeypatch.setattr(SNIPPETS, "repair_record", repair)
+    monkeypatch.setattr(sys, "argv", ["repair", "--apply", "--path", str(tmp_path)])
+
+    rc = SNIPPETS.main()
+    check.assert_called_once_with(*sources)
+    output = capsys.readouterr().out
+    if problems:
+        assert rc == 1 and "REFUSING" in output and problems[0] in output
+        repair.assert_not_called()
+        assert record.read_bytes() == original.encode("utf-8")
+    else:
+        assert rc == 0 and "REFUSING" not in output
+        repair.assert_called_once_with(original)
+        assert record.read_text(encoding="utf-8") == _record(rep["ref_to"], rep["new"])
