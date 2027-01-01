@@ -126,6 +126,15 @@ _DEFINITION_EDITS = {
     # CHEBI:58210 contains one phosphorus and is the conjugate base of CHEBI:17621.
     "58210": ("diphosphate hydroxy groups", "phosphate hydroxy groups"),
     "30409": ("{Mo:7Fe:9S:C]", "[Mo:7Fe:9S:C]"),
+    # Replace only the older assumed structure, as recorded in the October 2026 review.
+    "60357": (
+        "A 7Fe-V-9S-X-homocitryl cluster, the structure of which is assumed to be analogous to "
+        "the 7Fe-Mo-9S-X-homocitryl cluster. The identity of the X atom is not known, possibly "
+        "carbon or oxygen.",
+        "In the Azotobacter vinelandii structure reported by Sippel and Einsle (PMID:28692069), "
+        "the FeV cofactor contains a central carbide and eight sulfides. The authors tentatively "
+        "assigned the bridging ligand as carbonate.",
+    ),
 }
 
 
@@ -133,6 +142,8 @@ def cofactor_definition(chid, defn):
     text = defn.get(chid, "")
     if chid in _DEFINITION_EDITS:
         old, new = _DEFINITION_EDITS[chid]
+        if chid == "60357" and text != old:
+            return text  # The published structure supersedes only the complete old description.
         return text.replace(old, new, 1)
     return text
 

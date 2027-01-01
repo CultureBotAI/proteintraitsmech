@@ -44,6 +44,13 @@ from record_io import merge_on_reseed
     ("30409",
      "a {Mo:7Fe:9S:C]:homocitrate cluster",
      "a [Mo:7Fe:9S:C]:homocitrate cluster"),
+    ("60357",
+     "A 7Fe-V-9S-X-homocitryl cluster, the structure of which is assumed to be analogous to the "
+     "7Fe-Mo-9S-X-homocitryl cluster. The identity of the X atom is not known, possibly carbon "
+     "or oxygen.",
+     "In the Azotobacter vinelandii structure reported by Sippel and Einsle (PMID:28692069), the "
+     "FeV cofactor contains a central carbide and eight sulfides. The authors tentatively "
+     "assigned the bridging ligand as carbonate."),
 ])
 def test_cofactor_wording(chid, imported, corrected):
     path, = chebi.OUT_DIR.glob(f"*-chebi{chid}.yaml")
@@ -61,6 +68,9 @@ def test_cofactor_wording(chid, imported, corrected):
     assert corrected in record["definition"]
     assert yaml.safe_load(emit("1", imported))["definition"].endswith(imported)
     assert yaml.safe_load(emit(chid, "Updated source."))["definition"].endswith("Updated source.")
+    if chid == "60357":
+        revised = imported + " Updated source."
+        assert yaml.safe_load(emit(chid, revised))["definition"].endswith(revised)
     assert yaml.safe_load(merge_on_reseed(current, fresh))["definition"].endswith(corrected)
 
 
