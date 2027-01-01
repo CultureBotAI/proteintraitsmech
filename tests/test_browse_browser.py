@@ -91,3 +91,19 @@ def test_bad_record_escape_does_not_break_navigation(page):
     page.click(".breadcrumb a")
     page.goto(SITE + "browse.html#record=test%3ABeta")
     assert page.text_content("#record-title") == "Beta"
+
+
+@pytest.mark.parametrize("width", [320, 375, 390, 414])
+def test_expanding_and_selecting_long_category_fits_phone(page, width):
+    page.set_viewport_size({"width": width, "height": 800})
+    counts = {"total": 15177, "counts": {"cat": {CATEGORY: 15177}}}
+    page.route("**/facets.json", lambda route: route.fulfill(json=counts))
+    page.goto(SITE + "browse.html")
+    toggle = page.locator('[data-key="cat"] .facet-toggle')
+    toggle.wait_for()
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+    toggle.click()
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+    page.check(f'[data-facet="cat"][value="{CATEGORY}"]')
+    page.wait_for_selector(".card")
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
