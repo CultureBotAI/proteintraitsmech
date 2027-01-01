@@ -243,6 +243,13 @@ def _args(
     return args
 
 
+def test_queue_cannot_be_overridden_by_an_abbreviated_option():
+    args = ["--batch-id", "review-001", "--queue", "fixed.jsonl", "--que", "other.jsonl"]
+    with pytest.raises(SystemExit) as error:
+        selector._parser().parse_args(args)
+    assert error.value.code == 2
+
+
 def test_source_minima_all_special_classes_and_manifest_binding_are_deterministic(tmp_path):
     queue = tmp_path / "candidates.jsonl"
     paths = _paths(tmp_path)
