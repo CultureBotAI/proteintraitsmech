@@ -6583,3 +6583,15 @@ def test_transaction_rejects_physical_aliases_before_writing(tmp_path):
     with pytest.raises(ground.GroundingError, match="duplicate output paths"):
         ground._install_promotion_transaction([], {original: "first", alias: "last"})
     assert original.read_text() == alias.read_text() == "before"
+
+
+def test_native_column_is_conditional_and_mixed_review_keeps_both_rows(local_sources):
+    assert ground.main(_resolve_args(local_sources)) == 0
+    row = _jsonl_rows(local_sources["resolved"])[0]
+    ordinary = ground.render_review_tsv([row], interpro={})
+    assert "native_locations" not in ordinary.splitlines()[0].split("\t")
+    native = {**row, "candidate_id": "other", "native_locations": [[{"start": 1, "end": 2}]]}
+    mixed = ground.render_review_tsv([row, native], interpro={})
+    rows = list(csv.DictReader(mixed.splitlines(), delimiter="\t"))
+    assert [json.loads(r.pop("native_locations")) for r in rows] == [[], native["native_locations"]]
+    assert rows[0] == next(csv.DictReader(ordinary.splitlines(), delimiter="\t"))
