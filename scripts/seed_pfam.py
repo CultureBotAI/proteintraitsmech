@@ -123,7 +123,9 @@ def load_pfam2ipr() -> dict[str, str]:
 
 def build_yaml(pf, pid, desc, clan, typ, axis, category, go, ipr) -> str:
     label = desc or pid
-    definition = f"{desc or pid}. Pfam {typ.lower()} family {pid} (Pfam:{pf})."
+    if pf == "PF30666" and desc == "LRC39 N-terminal domin":
+        label = "LRC39 N-terminal domain"
+    definition = f"{label}. Pfam {typ.lower()} family {pid} (Pfam:{pf})."
     lines = [f"identifier: Pfam:{pf}", f"label: {yaml_escape(label)}"]
     f = folded(definition)
     lines.append(f"definition: {f[0]}")
