@@ -3,6 +3,7 @@
 Inputs: merged #1886 Git objects, the dated private proposal and reservation
 ledgers, original profiles, archived DAT and catalogued FASTA. No discovery.
 Run from sequence-round-20261226/interpro/work with the project Python (-B).
+Pass --profiles with the original profiles.jsonl file on every invocation.
 Default dry run saves ../.temp/plan.json. Review it before --apply, then run
 --apply again for idempotence. Only the registered route can edit the target.
 Private outputs are apply-one.json, repeat-one.json and identity.patch beside
@@ -137,9 +138,8 @@ def grounding():
     return refs, stats
 
 
-def sources(row, refs, record, catalog):
+def sources(row, refs, record, catalog, profiles):
     """Check the release bytes once per invocation, retaining only this accession."""
-    profiles = Path.home() / "Documents/VIMSS/ontology/Mechs/ProteinTraitsMech/data/profiles/profiles.jsonl"
     dat = WORK / "pfam-all-taxa-20261220/inputs/uniprot_sprot.dat.gz"
     fasta = Path(catalog["local_path"])
     check(catalog["object_sha256"] == qa.HASHES["fasta"]
@@ -196,7 +196,7 @@ def validate(record, refs):
             "examples": len(record["canonical_examples"])}
 
 
-def prepare():
+def prepare(profiles):
     workspace()
     row, counts, catalog = inputs()
     refs, ground = grounding()
@@ -206,7 +206,7 @@ def prepare():
           "control blob drift")
     record = yaml.safe_load(before)
     check(not post.strict_indices(record, PATH, refs), "no strict gap")
-    evidence, files, args = sources(row, refs, record, catalog)
+    evidence, files, args = sources(row, refs, record, catalog, profiles)
     pins = post.pins(row)
     check(qa.equal_json(pins, {k: refs[PID][k] for k in writer.PIN_FIELDS})
           and ",".join(writer.PIN_FIELDS) == row["changed_fields"], "pin drift")
@@ -255,9 +255,12 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     for option in ("--dry-run", "--apply", "--check"):
         modes.add_argument(option, action="store_true")
+    parser.add_argument("--profiles", type=Path, required=True, help="Original profiles.jsonl")
     opts = parser.parse_args()
+    if not opts.profiles.is_file():
+        parser.error(f"--profiles must name the original profiles.jsonl file: {opts.profiles}")
     os.umask(0o077)
-    plan, before, after, refs, args, item = prepare()
+    plan, before, after, refs, args, item = prepare(opts.profiles.resolve())
     live = post.work_bytes(ROOT, PATH)
     check(live in (before, after), "unexpected disk bytes")
     if not opts.apply and not opts.check:

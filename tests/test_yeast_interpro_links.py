@@ -62,9 +62,11 @@ def test_control_requires_reviewed_bytes_before_writing(tmp_path, monkeypatch, r
     monkeypatch.setattr(control, "ROOT", root)
     monkeypatch.setattr(control, "OUT", out)
     monkeypatch.setattr(control.os, "umask", lambda _mask: None)
-    monkeypatch.setattr(control, "prepare", lambda: (plan, before, after, {}, (), None))
+    monkeypatch.setattr(control, "prepare", lambda profiles: (plan, before, after, {}, (), None))
     monkeypatch.setattr(control.writer, "apply_eligible", lambda *_: pytest.fail("unexpected write"))
-    monkeypatch.setattr(sys, "argv", ["control", "--apply"])
+    profiles = root / "profiles.jsonl"
+    profiles.touch()
+    monkeypatch.setattr(sys, "argv", ["control", "--apply", "--profiles", str(profiles)])
     with pytest.raises((FileNotFoundError, ValueError), match={
         "missing plan": "plan.json", "changed plan": "receipt mismatch",
         "unrelated edit": "unexpected disk bytes", "stale receipt": "refusing to replace",
@@ -113,3 +115,24 @@ def test_batch_counts_control_once_and_records_no_repeat_writes():
     assert [r["trait_id"] for r in first["applied"]["rows"]] == [r["trait_id"] for r in rows[1:]]
     assert repeat["applied"] == {"count": 0, "rows": []}
     assert repeat["new_strict"] == 0 and repeat["retained_linked"] == 10
+
+
+def test_interpro_control_requires_the_supplied_profiles(tmp_path, monkeypatch, capsys):
+    profiles = tmp_path / "original profiles.jsonl"
+    monkeypatch.setattr(sys, "argv", ["control", "--profiles", str(profiles)])
+    monkeypatch.setattr(control.os, "umask", lambda _mask: None)
+    seen = []
+
+    def stop_at_preparation(path):
+        seen.append(path)
+        raise RuntimeError("preparation reached")
+
+    monkeypatch.setattr(control, "prepare", stop_at_preparation)
+    with pytest.raises(SystemExit) as exc:
+        control.main()
+    assert exc.value.code == 2 and "--profiles" in capsys.readouterr().err
+    assert not seen
+    profiles.touch()
+    with pytest.raises(RuntimeError, match="preparation reached"):
+        control.main()
+    assert seen == [profiles.resolve()]

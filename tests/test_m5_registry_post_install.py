@@ -16,7 +16,7 @@ def test_wrong_checkout_leaves_no_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(yeast, "OUTPUT", root / ".temp/registry-1884.json")
     monkeypatch.setattr(yeast, "git", lambda *args: b"wrong revision\n")
     with pytest.raises(ValueError, match="unexpected checkout"):
-        yeast.write_receipt()
+        yeast.write_receipt(root, root / "profiles.jsonl")
     assert not (root / ".temp").exists()
 
 
@@ -26,18 +26,18 @@ def test_yeast_receipt_preflight(tmp_path, monkeypatch):
     monkeypatch.setattr(yeast, "ROOT", root)
     monkeypatch.setattr(yeast, "OUTPUT", path)
     monkeypatch.setattr(yeast, "check_checkout", lambda: None)
-    monkeypatch.setattr(yeast, "_control", lambda: {"rows": [{}]})
-    yeast.write_receipt()
+    monkeypatch.setattr(yeast, "_control", lambda *_: {"rows": [{}]})
+    yeast.write_receipt(root, root / "profiles.jsonl")
     original = path.read_bytes()
     assert original
-    monkeypatch.setattr(yeast, "_control", lambda: pytest.fail("unexpected archive scan"))
+    monkeypatch.setattr(yeast, "_control", lambda *_: pytest.fail("unexpected archive scan"))
     with pytest.raises(ValueError, match="receipt already exists"):
-        yeast.write_receipt()
+        yeast.write_receipt(root, root / "profiles.jsonl")
     assert path.read_bytes() == original
     saved = path.parent.rename(root / "saved")
     path.parent.symlink_to(saved, target_is_directory=True)
     with pytest.raises(ValueError, match="unexpected receipt directory"):
-        yeast.write_receipt()
+        yeast.write_receipt(root, root / "profiles.jsonl")
 
 
 @pytest.mark.parametrize("dependency", ["scripts/validator.py", "pyproject.toml", "uv.lock"])
@@ -110,3 +110,20 @@ def test_patch_ignores_display_preferences_but_rejects_changed_bytes(tmp_path, m
     target.write_text(target.read_text().replace("two: 2", "two: 9"))
     with pytest.raises(ValueError, match="live patch drift"):
         audit.patch(tmp_path, rows)
+
+
+def test_registry_control_input_paths(tmp_path, monkeypatch, capsys):
+    work = tmp_path / "archive root"
+    profiles = tmp_path / "original profiles.jsonl"
+    argv = ["control", "--dry-run", "--work-root", str(work), "--profiles", str(profiles)]
+    monkeypatch.setattr(sys, "argv", argv)
+    calls = []
+    monkeypatch.setattr(yeast, "write_receipt", lambda *paths: calls.append(paths))
+    for option, create in [("--work-root", work.mkdir), ("--profiles", profiles.touch)]:
+        with pytest.raises(SystemExit) as exc:
+            yeast.main()
+        assert exc.value.code == 2 and option in capsys.readouterr().err
+        assert not calls
+        create()
+    yeast.main()
+    assert calls == [(work.resolve(), profiles.resolve())]
