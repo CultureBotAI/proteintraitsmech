@@ -1943,3 +1943,30 @@ def test_duf_recipe_rejects_a_second_queue_before_selection(tmp_path, monkeypatc
     assert selector.main([*override, "--batch", "duf-leads", "--batch-id", "review-001",
                           *outputs, "--apply"]) == 0
     assert [row["trait_id"] for row in _rows(out)] == ["Fixture:00042"]
+
+
+def test_grounding_guide_apply_reproduces_preview_on_mixed_queue(tmp_path, capsys):
+    import shlex
+
+    queue = _taxon_queue(tmp_path)
+    _jsonl(queue, [*_rows(queue), _candidate("Beta", 3),
+                   _candidate("Alpha", 4, batch="repair-only")])
+    paths = _paths(tmp_path)
+    guide = (REPO / ".claude/skills/ground-protein-example/SKILL.md").read_text()
+    steps = guide.split("### 3.", 1)[1].split("### 5.", 1)[0]
+    # Read the example arguments without executing Markdown as shell code.
+    examples = steps.replace("\\\n", " ").splitlines()
+    commands = [shlex.split(line, comments=True) for line in examples
+                if line.startswith("just select-uniprot-review-batch ")]
+    preview = next(cmd for cmd in commands if "--prefer-taxon" in cmd and "--apply" not in cmd)
+    apply = next(cmd for cmd in commands if "--apply" in cmd)
+    for command in (preview, apply):
+        flags = command[3:]
+        if "--source" in flags:
+            flags[flags.index("--source") + 1] = "Alpha"
+        assert selector.main(_args(queue, paths, "--batch", "ready-local", *flags, apply=False)) == 0
+        summary = capsys.readouterr().out
+        assert "2/2 unique trait records" in summary and "1/2 selected records led" in summary
+    assert apply == [*preview, "--apply"]
+    assert set(_selected_by_record(paths[0])) == {"fixtures/Alpha/00001.yaml", "fixtures/Alpha/00002.yaml"}
+    assert _rows(paths[0])[0]["taxon_id"] == ECOLI

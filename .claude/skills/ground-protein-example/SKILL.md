@@ -144,10 +144,11 @@ PY
 **To prefer a bacterial or archaeal exemplar, ask the selector for it** (#656).
 `--prefer-taxon` is repeatable and ranks matching alternatives first *within* each
 record; it never drops one, so a record with no candidate from a preferred
-organism keeps everything it had:
+organism keeps everything it had. Set `batch` to a new batch ID and `source`
+to the source namespace. Preview the `ready-local` queue:
 
 ```bash
-just select-uniprot-review-batch <BATCH_ID> --source <NAMESPACE> \
+just select-uniprot-review-batch "$batch" --source "$source" \
   --prefer-taxon NCBITaxon:83333 \
   --prefer-taxon NCBITaxon:224308 \
   --prefer-taxon NCBITaxon:243232   # E. coli K-12, B. subtilis 168, M. jannaschii
@@ -170,16 +171,24 @@ about when reporting:
 - not every record has one. Measure it for the target rather than assuming, and
   say so if the only alternatives are eukaryotic.
 
-### 4. Select a bounded, deterministic batch
+### 4. Stage the same selection
+
+Repeat the preview with exactly the same options and add only `--apply`.
+The batch ID does not save the source, taxon preferences, shard or exclusions.
 
 ```bash
-just select-uniprot-review-batch <BATCH_ID>            # dry-run
-just select-uniprot-review-batch <BATCH_ID> --apply    # ignored staging only
+just select-uniprot-review-batch "$batch" --source "$source" \
+  --prefer-taxon NCBITaxon:83333 \
+  --prefer-taxon NCBITaxon:224308 \
+  --prefer-taxon NCBITaxon:243232 --apply
 ```
 
-Pass the exclusion quadruples for every previously reviewed batch, or the same
-records will be re-selected. `--shard-count` / `--shard-index` narrow the draw
-deterministically. Confirm the target record is in the manifest before going on.
+For a bounded selection use `--shard-count` and `--shard-index`. Pass the four
+exclusion inputs per previous batch on both runs. Approved records are
+excluded. Fully rejected groups reopen by default. Use
+`--defer-unchanged-all-rejected` only if the source and review rules have not
+changed. Confirm the target record is in
+`reports/uniprot-grounding/review-batches/<BATCH_ID>.candidates.jsonl`.
 
 ### 5. Fetch the release-pinned registry
 
