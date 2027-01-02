@@ -303,3 +303,20 @@ def test_source_preparation_never_overwrites_a_different_existing_artifact(pipel
     source_path.write_text("another curator's source artifact")
     assert ground.main(["iedb-prepare-source", "--snapshot", str(staged), "--apply"]) != 0
     assert source_path.read_text() == "another curator's source artifact"
+
+
+def test_added_definition_layer_invalidates_the_source_fact(pipeline):
+    assert ground.main(pipeline["resolve_args"]) == 0
+    row = _rows(pipeline["resolved"])[0]
+    record = pipeline["before"]
+    record["canonical_examples"][0] = ground._authoritative_example(row)
+    refs, errors = validator.load_registry(pipeline["registry"])
+    assert not errors
+    evidence = {e["evidence_id"]: e for e in _rows(pipeline["evidence"])}
+    assert not validator.validate_record(record, refs, evidence_registry=evidence)
+    record["definitions"] = [{"kind": "STRUCTURAL", "text": "A different structural requirement."}]
+    assert not ground._strict_errors_for_text(yaml.safe_dump(record))
+    findings = validator.validate_record(record, refs, evidence_registry=evidence)
+    assert "iedb_record_source_mismatch" in {f.code for f in findings}
+    with pytest.raises(ValueError, match="record meaning"):
+        provider.resolve_occurrence(record, refs[row["protein_id"]], row["record_path"])

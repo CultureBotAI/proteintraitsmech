@@ -165,3 +165,19 @@ def test_record_meaning_projection_ignores_occurrence_enrichment_but_binds_the_p
     assert capsule.record_semantics(record) == original
     record["sequence_pattern"] = "ACDEG"
     assert capsule.record_semantics(record) != original
+
+
+def test_capture_binds_definition_layers_without_sharing_them(native_inputs):
+    record = next(iter(native_inputs[2].values()))
+    legacy = capsule.record_semantics(record)
+    assert set(legacy) == set(capsule.SEMANTIC_FIELDS)
+    record["definitions"] = [{"kind": "STRUCTURAL", "text": "Original fixture layer."}]
+    snapshot, _ = capsule.build_snapshot(*native_inputs)
+    record["definitions"][0]["text"] = "Edited layer."
+    raw = capsule.snapshot_bytes(snapshot)
+    verified = capsule.verify_snapshot(raw, hashlib.sha256(raw).hexdigest(), native_inputs[0].pins)
+    captured = next(iter(verified.facts.values()))["record_semantics"]
+    assert captured["definitions"][0]["text"] == "Original fixture layer."
+    assert capsule.record_semantics(record) != captured
+    del record["definitions"]
+    assert capsule.record_semantics(record) == legacy != captured

@@ -6,6 +6,7 @@ fixed snapshot byte checksum, independent of candidate or evidence input.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from collections import Counter
@@ -59,6 +60,9 @@ def record_semantics(record: dict) -> dict:
     result = {name: record.get(name) for name in SEMANTIC_FIELDS}
     if any(not isinstance(value, str) or not value.strip() for value in result.values()):
         raise IedbSourceError("source fact requires complete trait meaning and license fields")
+    # Keep the original nine-field projection for records without layers.
+    if "definitions" in record:
+        result["definitions"] = copy.deepcopy(record["definitions"])
     return result
 
 
@@ -91,7 +95,7 @@ def validate_fact(fact: dict, pins: ExportPins) -> PeptideLocation:
             or PurePosixPath(path).suffix not in {".yaml", ".yml"}):
         raise IedbSourceError("source-fact record path must be canonical and repo-relative")
     semantics = fact["record_semantics"]
-    if not isinstance(semantics, dict) or set(semantics) != set(SEMANTIC_FIELDS):
+    if not isinstance(semantics, dict) or set(semantics) - {"definitions"} != set(SEMANTIC_FIELDS):
         raise IedbSourceError("source fact has an incomplete trait-meaning projection")
     if record_semantics(semantics) != semantics:
         raise IedbSourceError("source fact trait meaning changed")
