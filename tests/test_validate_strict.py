@@ -194,6 +194,15 @@ def test_main_returns_one_and_writes_error_row_on_failure(tmp_path):
     assert "unexpected_field" in rows[1]
 
 
+def test_single_record_tsv_can_go_to_stdout(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "bad.yaml"
+    path.write_text(_VALID_RECORD + "bogus_field: oops\n")
+    assert main([str(path), "--out", "-", "--workers", "1"]) == 1
+    assert "bogus_field" in capsys.readouterr().out
+    assert not (tmp_path / "reports").exists()
+
+
 def test_main_fail_on_never_still_returns_zero_on_failure(tmp_path):
     p = tmp_path / "bogus.yaml"
     p.write_text(_VALID_RECORD + "bogus_field: oops\n")
@@ -253,6 +262,7 @@ def test_just_validate_delegates_to_the_closed_validator():
     command = _dry_run_just("validate", "record with spaces.yaml")
     assert "scripts/validate_strict.py" in command
     assert "--workers 1" in command
+    assert "--out - " in command
     assert "linkml-validate" not in command
     assert "'record with spaces.yaml'" in command
 

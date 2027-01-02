@@ -1,6 +1,6 @@
 ---
 name: ground-protein-example
-description: Add a release-pinned canonical protein example, with source-asserted trait coordinates, to ProteinTraitsMech trait records through the fail-closed candidate to resolve to review to promote workflow. Use when asked to add/ground/qualify a protein exemplar for a record, to prefer a bacterial or archaeal exemplar, or to get trait coordinates onto a named trait. Read-only and dry-run by default; promotion requires separate explicit human authorization.
+description: Add a release-pinned canonical protein example, with source-asserted trait coordinates, to ProteinTraitsMech trait records through the fail-closed candidate to resolve to review to promote workflow. Use when asked to add/ground/qualify a protein exemplar for a record, to prefer a bacterial or archaeal exemplar, or to get trait coordinates onto a named trait. Audit and resolution write staging files. Promotion requires separate explicit human authorization.
 allowed-tools: Bash, Read, Grep, Glob
 metadata:
   category: grounding
@@ -34,8 +34,8 @@ which durable claims are hard debt, and what is blocked.
 - **`seed_uniprot.py` is retired**, and `fetch_uniprot_examples.py` /
   `suggest_canonical_examples.py` write candidate ledgers only. A new canonical
   example enters the corpus solely through the workflow below.
-- **Dry-run by default at every stage, and the stages are not equally
-  consequential.** `--apply` on select, fetch, and finalize writes only
+- **Audit and resolve write staging files without `--apply`.**
+  `--apply` on select, fetch, and finalize writes only
   gitignored staging under `reports/uniprot-grounding/` (`.gitignore:38`) plus
   its receipt. Only `promote --apply` mutates `data/traits/` and the durable
   registries under `data/grounding/`. Promotion requires explicit human
@@ -90,27 +90,42 @@ first). Absence of `qualification_status` means `LEGACY_UNVERIFIED`.
 
 ### 2. Refresh the candidate queue
 
-Check the three provider artifacts first — all are gitignored and regenerable, so
+Check the local provider files first — all are gitignored and regenerable, so
 a fresh checkout has none of them:
 
 ```bash
 ls -l data/raw/align_cache/residue_frame.json \
       data/raw/align_cache/interpro_frame.json \
+      data/raw/align_cache/interpro_grouped_locations.json \
       data/profiles/profiles.jsonl
 ```
 
-Any that are missing must be produced before the audit can run, and *that* is the
+The grouped file is optional for the audit. Producing missing inputs is the
 network-bound part of this workflow — `fetch_interpro_frame.py`'s own docstring
 puts its crawl at 15,120 protein calls. Regenerating them is a batch: canary one
 before fanning out, and get authorization first.
+
+The compact InterPro frame needs a complete organism-panel stamp. If the
+grouped file is present, check that `_meta.release`, `target_set`, `targets`
+and `targets_sha256` agree. Without it, multiple intervals on a `LOCALIZED`
+match can trigger `UNGROUPED_INTERPRO_LOCATIONS`. That warning does not
+apply to `WHOLE_PROTEIN` matches.
+
+For an older finished crawl, run `just certify-interpro-frame` offline.
+Certification requires **both** files, the same nonempty InterPro release,
+each `_meta.count` matching its protein map, and every panel target in both.
+Do not use `--accessions` for the panel. Finish any missing coverage first.
+After a successful check, `just certify-interpro-frame --apply` stamps the
+files and changes their byte digests. Reserve
+`--allow-incomplete-interpro-frame` for diagnostics only.
 
 ```bash
 just audit-uniprot-grounding
 ```
 
-Read-only once its inputs exist. Writes
-`reports/uniprot-grounding/candidates.jsonl` (gitignored) from the three provider
-artifacts and their release stamps. Candidacy is derived from what the providers
+Check stderr for a stale panel digest even when the audit succeeds. The audit writes
+`reports/uniprot-grounding/candidates.jsonl` (gitignored) from the provider
+files and their release stamps. Candidacy is derived from what the providers
 assert about the protein, not from sequence similarity.
 
 ### 3. Find the record's alternatives, and choose the organism
@@ -135,18 +150,19 @@ PY
 **To prefer a bacterial or archaeal exemplar, ask the selector for it** (#656).
 `--prefer-taxon` is repeatable and ranks matching alternatives first *within* each
 record; it never drops one, so a record with no candidate from a preferred
-organism keeps everything it had:
+organism keeps everything it had. Set `batch` to a new batch ID and `source`
+to the source namespace. Preview the `ready-local` queue:
 
 ```bash
-just select-uniprot-review-batch <BATCH_ID> --source <NAMESPACE> \
+just select-uniprot-review-batch "$batch" --source "$source" \
   --prefer-taxon NCBITaxon:83333 \
   --prefer-taxon NCBITaxon:224308 \
   --prefer-taxon NCBITaxon:243232   # E. coli K-12, B. subtilis 168, M. jannaschii
 ```
 
-Repeats form an unordered *set*, not a priority list — every preferred organism
-shares one rank, so this cannot express "E. coli first, archaeon second". The
-manifest records `preferred_taxon_ids` and
+Repeat `--prefer-taxon` in priority order. The first occurrence of each
+organism determines its rank. In this example, E. coli K-12 comes first,
+then B. subtilis 168, then M. jannaschii. The manifest records `preferred_taxon_ids` and
 `shard_selected_records_led_by_preferred_taxon`, and the run prints the same
 count, so a preference that matched nothing is visible before you `--apply`
 rather than only to whoever opens the manifest later. Two things to be honest
@@ -161,16 +177,24 @@ about when reporting:
 - not every record has one. Measure it for the target rather than assuming, and
   say so if the only alternatives are eukaryotic.
 
-### 4. Select a bounded, deterministic batch
+### 4. Stage the same selection
+
+Repeat the preview with exactly the same options and add only `--apply`.
+The batch ID does not save the source, taxon preferences, shard or exclusions.
 
 ```bash
-just select-uniprot-review-batch <BATCH_ID>            # dry-run
-just select-uniprot-review-batch <BATCH_ID> --apply    # ignored staging only
+just select-uniprot-review-batch "$batch" --source "$source" \
+  --prefer-taxon NCBITaxon:83333 \
+  --prefer-taxon NCBITaxon:224308 \
+  --prefer-taxon NCBITaxon:243232 --apply
 ```
 
-Pass the exclusion quadruples for every previously reviewed batch, or the same
-records will be re-selected. `--shard-count` / `--shard-index` narrow the draw
-deterministically. Confirm the target record is in the manifest before going on.
+For a bounded selection use `--shard-count` and `--shard-index`. Pass the four
+exclusion inputs per previous batch on both runs. Approved records are
+excluded. Fully rejected groups reopen by default. Use
+`--defer-unchanged-all-rejected` only if the source and review rules have not
+changed. Confirm the target record is in
+`reports/uniprot-grounding/review-batches/<BATCH_ID>.candidates.jsonl`.
 
 ### 5. Fetch the release-pinned registry
 

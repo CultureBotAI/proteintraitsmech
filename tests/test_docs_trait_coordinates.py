@@ -47,6 +47,8 @@ def example(reference):
             "protein_id": "UniProtKB:P12345-2",
             "qualification_status": "QUALIFIED",
             "scope": "LOCALIZED",
+            "sequence_sha256": reference["sequence_sha256"],
+            "source_evidence_id": "ug-evidence:" + "a" * 64,
             "coordinate_frame": "UNIPROT_ISOFORM",
             "intervals": [{"start": 2, "end": 4}, {"start": 11, "end": 14}],
             "residue_positions": [3, 7, 17],
@@ -67,6 +69,18 @@ def seq_registry(tmp_path, reference):
 
 def test_build_docs_index_uses_safe_yaml_loader():
     assert BUILD.SAFE_YAML_LOADER in (yaml.SafeLoader, getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+
+def test_load_record_rejects_python_tags_at_the_read_site(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(BUILD, "REPO_ROOT", tmp_path)
+    path = tmp_path / "example.yaml"
+    path.write_text("identifier: IEDB:123\nxrefs: [example]\n", encoding="utf-8")
+    assert BUILD.load_record(path)["xr"] == ["example"]
+
+    # A tuple is inert, but only a Python-aware loader will construct one.
+    path.write_text("identifier: IEDB:123\nxrefs: !!python/tuple [example]\n", encoding="utf-8")
+    assert BUILD.load_record(path) is None
+    assert "python/tuple" in capsys.readouterr().err
 
 
 def test_projection_preserves_disjoint_locations_and_existing_feature_track(example, seq_registry):
@@ -99,6 +113,26 @@ def test_projection_does_not_present_other_or_unqualified_claims_as_trait_coordi
     example["trait_occurrences"][0].update(changes)
     projected = BUILD._project_example(example, "IEDB:123", protein_sequences=seq_registry)
     assert "occ" not in projected
+
+
+@pytest.mark.parametrize("changes", [
+    {"sequence_sha256": None},
+    {"sequence_sha256": "0" * 64},
+    {"source_evidence_id": None},
+    {"source_evidence_id": "unbound"},
+    {"coordinate_frame": "UNIPROT_CANONICAL"},
+    {"intervals": [{"start": 5, "end": 4}]},
+    {"intervals": [{"start": 1, "end": 21}]},
+    {"intervals": [{"start": 5, "end": 6}, {"start": 3, "end": 4}]},
+    {"residue_positions": [1, 21]},
+])
+def test_projection_counts_and_skips_only_invalid_locations(example, changes, seq_registry):
+    valid = example["trait_occurrences"][0]
+    example["trait_occurrences"].insert(0, {**valid, **changes})
+    projected = BUILD._project_example(example, "IEDB:123", protein_sequences=seq_registry)
+    assert len(projected["occ"]) == 1
+    assert projected["occ"][0]["ranges"] == [[2, 4], [11, 14]]
+    assert seq_registry.skipped_occurrences == 1
 
 
 def test_generic_features_or_unqualified_example_do_not_supply_trait_coordinates(example, seq_registry):
@@ -152,6 +186,19 @@ def test_browser_renders_locations_without_a_sequence_and_escapes_source_text(ex
     projected.pop("seq")
     projected["occ"][0]["source_release"] = '<img src=x onerror="bad()">'
 
+    profile = {**example, "source": "SWISSPROT_PROFILE"}
+    whole = {**profile, "trait_occurrences": [{
+        "trait_id": "IEDB:123",
+        "protein_id": profile["protein_id"],
+        "qualification_status": "QUALIFIED",
+        "scope": "WHOLE_PROTEIN",
+    }]}
+    profiles = [
+        BUILD._project_example(profile, "IEDB:123", protein_sequences=seq_registry),
+        BUILD._project_example({**profile, "qualification_status": "LEGACY_UNVERIFIED"}, "IEDB:123"),
+        BUILD._project_example(whole, "IEDB:123", protein_sequences=seq_registry),
+    ]
+
     fixture2 = {
         "id": "UniProtKB:P99999",
         "sv": 1,
@@ -173,7 +220,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(process.argv[1], 'utf8');
 assert.match(source, /\nboot\(\);\s*$/);
-const context = {window: {}, BrowseShards: {createLoader: () => ({loaded: new Set()})}};
+const context = {window: {}, document: {documentElement: {dataset: {theme: 'light'}}},
+                 BrowseShards: {createLoader: () => ({loaded: new Set()})}};
 vm.createContext(context);
 vm.runInContext(source.replace(/\nboot\(\);\s*$/, '\n'), context);
 
@@ -181,7 +229,20 @@ vm.runInContext(source.replace(/\nboot\(\);\s*$/, '\n'), context);
 context.example1 = JSON.parse(process.argv[2]);
 const html1 = vm.runInContext('renderExample(example1, false)', context);
 assert.match(html1, /Trait coordinates/);
-assert.match(html1, /Trait coordinates available/);
+assert.match(html1, /Trait coordinates · qualified/);
+assert.match(html1, /UniProt grounding/);
+
+context.profiles = JSON.parse(process.argv[4]);
+const [located, suggestion, whole] = vm.runInContext(
+  'profiles.map(e => renderExample(e, false))', context);
+assert.match(located, /Swiss-Prot profile/);
+assert.match(located, /Trait coordinates · qualified/);
+assert.doesNotMatch(located, /suggested/);
+assert.match(suggestion, /Swiss-Prot profile · suggested/);
+assert.doesNotMatch(suggestion, /qualified|1-based/);
+assert.match(whole, /Protein association · no trait coordinates/);
+assert.match(whole, /Swiss-Prot profile/);
+assert.doesNotMatch(whole, /qualified|suggested|1-based/);
 assert.equal(vm.runInContext('exampleCoordinateStatus(example1)', context), "WITH_COORDINATES");
 assert.equal(vm.runInContext('exampleCoordinateStatus({occ: [{positions: [3]}]})', context), "WITH_COORDINATES");
 assert.equal(vm.runInContext('exampleCoordinateStatus({len: 9, feats: [[1,9]]})', context), "WITHOUT_COORDINATES");
@@ -221,7 +282,19 @@ assert.doesNotMatch(html3, /·/);
 assert.doesNotMatch(html3, /ex-location-source/);
 """
     result = subprocess.run(
-        ["node", "-e", program, str(ROOT / "docs/browse.js"), json.dumps(projected), json.dumps(fixture2)],
+        ["node", "-e", program, str(ROOT / "docs/browse.js"), json.dumps(projected),
+         json.dumps(fixture2), json.dumps(profiles)],
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_cp12_example_keeps_its_own_reference_in_detail_only():
+    reference = ("https://api.github.com/repos/CultureBotAI/proteintraitsmech/git/blobs/"
+                 "d0ed16060202cad04b960c5cbaccbf07a9671bc8")
+    cited = BUILD._project_example({"protein_id": "UniProtKB:O22914", "reference": reference})
+    other = BUILD._project_example({"protein_id": "UniProtKB:P12345"})
+    lean, detail = BUILD.split_detail([{"id": "Pfam:PF02672", "ex": [other, cited]}])[0]
+    assert "ex" not in lean
+    assert "ref" not in detail["ex"][0]
+    assert detail["ex"][1]["ref"] == reference

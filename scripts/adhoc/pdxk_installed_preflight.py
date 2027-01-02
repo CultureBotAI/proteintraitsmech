@@ -271,6 +271,8 @@ def _durable_image(checkout):
 
 
 def _fixture_review(review, destination):
+    # The two fixture pins cover the historical TSV layout.
+    review = {k: v for k, v in review.items() if k not in ground._REVIEW_RESIDUE_COLUMNS}
     row = dict(
         review,
         decision="APPROVED",

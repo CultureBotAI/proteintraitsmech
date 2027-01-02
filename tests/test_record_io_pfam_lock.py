@@ -72,7 +72,8 @@ def test_competing_checked_writes_install_once(target, monkeypatch):
 def test_seeder_locks_merge_and_supports_nested_validated_write(target, monkeypatch, validate):
     target.write_text("old\n")
 
-    def merge(old, fresh):
+    def merge(old, fresh, *, owned_sources):
+        assert owned_sources is None
         assert (old, fresh) == ("old\n", "fresh\n")
         with pytest.raises(BlockingIOError):
             probe_lock(target.parent)

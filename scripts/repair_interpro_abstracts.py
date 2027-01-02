@@ -37,7 +37,10 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from trait_yaml import YAML_LOADER  # noqa: E402
 
 from interpro_text import clean_abstract  # noqa: E402
 
@@ -47,17 +50,15 @@ TRAITS = REPO_ROOT / "data" / "traits"
 DEF_CAP = 1800
 
 _IPR_IN_SOURCE = re.compile(r"(IPR\d{6})")
-_DEF = re.compile(r"^definition: >-\n  (.*)$", re.M)
-# DETECTION, broader than `_DEF` (#462). `_DEF` captures the FIRST line of a folded scalar
-# and the comparison below tests that capture against the old cleaners' output. A record
-# whose definition wraps across lines therefore compares unequal no matter what it says,
-# and is skipped as "unchanged" -- a miss that reads exactly like nothing to do, which is
-# the shape #461, #431 and #444 each produced.
-#
-# 0 of the 68,900 records this script targets wrap today, because the emitter writes folded
-# scalars on one line. That is a property of the emitter, not of YAML, and it is one
-# `width=` away from changing.
-_DEF_MULTILINE = re.compile(r"^definition: >-\n(?:[ ]{2}.*\n){2,}", re.M)
+_DEF = re.compile(r"^definition: >-\r?\n  ([^\r\n]*)\r?$", re.M)
+# The detector recognizes more block styles than the single-line rewrite.
+# Only report a wrapped definition after identifying its InterPro source,
+# finding the raw abstract and matching repairable old output. A curator's
+# revised text and definitions already correct are outside this check.
+_BLOCK_HEADER = r"^definition:[ \t]*[|>](?:[1-9][-+]?|[-+][1-9]?)?[ \t]*(?:#[^\n]*)?\r?\n"
+_CONTENT_LINE = r"(?:[ \t]*\r?\n)*[ \t]+\S.*(?:\n|$)"
+_DEF_MULTILINE = re.compile(_BLOCK_HEADER + rf"(?:{_CONTENT_LINE}){{2,}}", re.M)
+_DEF_OTHER = re.compile(_BLOCK_HEADER + _CONTENT_LINE, re.M)
 _SRC = re.compile(r"^definition_source: (.*)$", re.M)
 _IDENT = re.compile(r"^identifier: (\S+)", re.M)
 
@@ -153,11 +154,20 @@ def main() -> int:
 
     repaired = already = unchanged = skipped = 0
     restored = stranded = 0
-    for path in sorted(Path(args.path).rglob("*.yaml")):
-        text = path.read_text(encoding="utf-8")
+    paths = sorted(Path(args.path).rglob("*.yaml"))
+    limited = False
+    for index, path in enumerate(paths, 1):
+        text = path.read_bytes().decode("utf-8")
         sm, dm = _SRC.search(text), _DEF.search(text)
-        if not (sm and dm):
+        if not sm:
             continue
+        # Only the seeder's one-line layout is safe to splice. Other styles
+        # still participate in the same full-text eligibility check.
+        layout = _DEF_MULTILINE.search(text)
+        if not dm or dm[1][:1].isspace():
+            layout = layout or _DEF_OTHER.search(text)
+            if not layout:
+                continue
         src = sm.group(1)
         if "InterPro" not in src:
             continue
@@ -173,21 +183,10 @@ def main() -> int:
         raw = abstracts.get(ipr_m.group(1)) if ipr_m else None
         if raw is None:
             continue
-        # PLACED HERE, not with the other pre-filters: only a record this script actually
-        # targets can be stranded BY this script. The first draft checked before the
-        # source and abstract lookups, which would have reported every wrapped definition
-        # in the corpus -- a guard against silence that manufactures noise instead.
-        if _DEF_MULTILINE.search(text):
-            # `_DEF` read one line of several, so every comparison below is against a
-            # fragment. Reported, not skipped: "cannot read it" and "nothing to do" must
-            # never print the same thing (#462).
-            stranded += 1
-            print(f"  STRANDED {path.name}: folded definition wraps across lines; the "
-                  f"pattern reads only the first")
-            continue
-
         new = clean_abstract(raw)
-        current = dm.group(1)
+        # Compare the complete block with the seeder's output. The normalized
+        # value is for eligibility only, never for replacement in the file.
+        current = _collapse(layout[0].partition("\n")[2]) if layout else dm[1]
         # Two old cleaners produced two different strings from one abstract;
         # a record could have come from either.
         olds = (old_clean_string(raw), old_clean_element(raw))
@@ -214,16 +213,26 @@ def main() -> int:
             unchanged += 1
             continue
 
-        out = text.replace(current, capped_new)
-        if out == text:
-            skipped += 1
+        if layout:
+            stranded += 1
+            print(f"  STRANDED {path.name}: cannot safely rewrite this definition layout")
             continue
+
+        # A title, quotation or history entry can contain the same words.
+        # Check uniqueness only for files that would actually be rewritten.
+        root = yaml.compose(text, Loader=YAML_LOADER)
+        if sum(k.value == "definition" for k, _ in root.value) != 1:
+            stranded += 1
+            print(f"  STRANDED {path.name}: ambiguous definition")
+            continue
+        out = text[:dm.start(1)] + capped_new + text[dm.end(1):]
         if args.apply:
             # In-place edit, not a re-seed: merge_on_reseed would revert it (#148).
-            path.write_text(out, encoding="utf-8")
+            path.write_bytes(out.encode("utf-8"))
         repaired += 1
         restored += len(re.findall(r'<db_xref\s', raw))
-        if args.limit and repaired >= args.limit:
+        if args.limit and repaired >= args.limit and index < len(paths):
+            limited = True
             break
 
     verb = "repaired" if args.apply else "would repair"
@@ -233,13 +242,15 @@ def main() -> int:
         print(f"  no change once re-cleaned       : {unchanged:,}")
     if skipped:
         print(f"  skipped (curated or unmatched)  : {skipped:,}")
-    if args.limit and repaired >= args.limit:
-        print(f"  PARTIAL: stopped at --limit {args.limit}")
+    if limited:
+        print(f"  PARTIAL: stopped at --limit {args.limit}. The remaining files are unscanned."
+              " Re-run without --limit for a complete stranded-record check.")
     if stranded:
-        print(f"FAIL: {stranded:,} record(s) have a wrapped definition this cannot read. "
-              f"They are unexamined, not clean.")
+        print(f"FAIL: {stranded:,} eligible definition(s) require manual repair.")
     if not args.apply:
         print("dry run -- pass --apply to write")
+    if limited:
+        return 2
     return 1 if stranded else 0
 
 

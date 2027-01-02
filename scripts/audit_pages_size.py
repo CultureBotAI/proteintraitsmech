@@ -29,7 +29,11 @@ def measure(site: Path) -> dict[str, int]:
     data = site / "data"
     site_files = [path for path in site.rglob("*") if path.is_file()]
     browse = [path for path in data.glob("records.*.json") if path.is_file()]
-    detail = [path for path in (data / "detail").glob("*.json") if path.is_file()]
+    detail = [
+        path
+        for path in site_files
+        if path.parent == data / "detail" and path.name.endswith((".json", ".json.gz"))
+    ]
     sizes = {path: path.stat().st_size for path in site_files}
     return {
         "site_total_bytes": sum(sizes.values()),
@@ -50,6 +54,11 @@ def audit(site: Path, budgets: dict[str, int]) -> tuple[dict[str, int], list[str
         failures.append("no browse record shards found")
     if metrics["detail_buckets"] == 0:
         failures.append("no detail buckets found")
+    detail = site / "data" / "detail"
+    if any(p.is_file() for p in detail.glob("*.json")) and any(
+        p.is_file() for p in detail.glob("*.json.gz")
+    ):
+        failures.append("plain detail buckets remain alongside compressed detail buckets")
     for name, limit in budgets.items():
         actual = metrics.get(name)
         if actual is None:

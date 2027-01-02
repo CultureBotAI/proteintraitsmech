@@ -105,6 +105,21 @@ def test_extra_nodes_and_edges_are_emitted():
     assert "reference: PMID:2" in out
 
 
+def test_skipping_all_binding_edges_removes_only_their_orphaned_nodes():
+    for cfg in promote.family_configs("ARO:3005082"):
+        def graph(drug):
+            return promote.promoted_graph_dict(
+                "ARO:9999999", "test member", list(cfg["mech"]), [drug], {}, cfg
+            )
+
+        matched = graph("ARO:3000670")
+        other = graph("ARO:0000001")
+        before = {n["node_id"] for n in matched["nodes"]}
+        after = {n["node_id"] for n in other["nodes"]}
+        assert before - after == {"drug_binding", "peptide_bond"}
+        assert after == {e[role] for e in other["edges"] for role in ("subject", "object")}
+
+
 def test_an_extra_edge_with_a_missing_endpoint_is_skipped_not_dangled():
     """A member without the drug node must not get an edge pointing at `drug0`.
 
@@ -903,6 +918,16 @@ def test_target_protection_config_takes_only_the_tetracycline_records():
     pre = promote.family_configs("ARO:3000185")[0]["precondition"]
     assert pre("ARO:X", "TetM", "  grounding: ARO:3000050\n") is None
     assert pre("ARO:X", "FusB", "  grounding: ARO:3000034\n") is not None
+
+
+def test_tet_m_family_matches_its_drug_class_without_a_drug_node():
+    text = (promote.E.ARO_DIR / "tet-m-aro3000186.yaml").read_text(encoding="utf-8")
+    args = ("ARO:3000185", "ARO:3000186", "tet(M)")
+    specific = promote.family_configs(args[0])[0]
+    assert promote.config_for(*args, text) is specific
+    # The definition and a bare object ID do not constitute a drug-class relation.
+    unrelated = text.replace("confers_resistance_to_drug_class", "unrelated")
+    assert promote.config_for(*args, unrelated) is not specific
 
 
 def test_target_protection_records_the_superseded_model_too():
@@ -3438,68 +3463,56 @@ def test_nat_mech_snippet_travels_with_its_own_reference():
                 assert item["snippet"] == promote._MECH_MUTATION
 
 
-@needs_obo
-def test_every_nat_evidence_reference_actually_contains_its_snippet():
-    """#402: no test in the suite pinned an evidence `reference` -- the blind spot #348,
-    #382 and #400 all slipped through.
-
-    The FIRST version of this test indexed only `Pfam:`/`GO:` identifiers, so every `ARO:`
-    reference fell through its `continue` -- it checked 5 of 19 items and **none of the
-    class it was written for**. Reproducing #400 against it left it green. Fourth
-    consecutive round in which a fix left the shape it was aimed at.
-
-    It now resolves references it actually sees: ARO ids from `aro.obo`, KB CURIEs from
-    their record. Collect-then-look-up, not index-everything -- the naive fix would read
-    429,271 files.
-    """
-    import yaml as _yaml
-    records, cited = {}, set()
-    for pth in promote.ARO_DIR.glob("*.yaml"):
-        text = pth.read_text(encoding="utf-8")
-        if not re.search(r'^identifier:\s*"?(ARO:3004910|ARO:3004930)"?\s*$', text, re.M):
+@pytest.fixture(scope="module")
+def nat_evidence():
+    """Collect both committed graphs even when the optional ontology is absent (#471)."""
+    expected = {"ARO:3004910", "ARO:3004930"}
+    records = {}
+    for path in promote.ARO_DIR.glob("*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        match = re.search(r'^identifier:\s*"?(ARO:\d+)"?\s*$', text, re.M)
+        if not match or match[1] not in expected:
             continue
-        graph = [g for g in _yaml.safe_load(text)["causal_graphs"]
-                 if g["graph_id"] == "resistance"][0]
-        records[pth.name] = graph
-        cited |= {ev["reference"] for e in graph["edges"] for ev in e["evidence"]}
-    assert records, "the two nat records were not found"
+        graph, = [g for g in yaml.safe_load(text)["causal_graphs"] if g["graph_id"] == "resistance"]
+        records[match[1]] = [ev for edge in graph["edges"] for ev in edge["evidence"]]
+    assert set(records) == expected, f"missing nat records: {expected - set(records)}"
+    return [ev for items in records.values() for ev in items]
 
+
+def _check_nat_snippets(items, bodies, expected):
+    # Exact counts catch a dropped item even if another still cites the same source (#404).
+    assert len(items) == expected
+    assert set(bodies) == {ev["reference"] for ev in items}
+    for ev in items:
+        ref = ev["reference"]
+        assert " ".join(ev["snippet"].split()) in bodies[ref], f"{ref} does not contain its snippet"
+
+
+def test_nat_snippets_in_committed_records(nat_evidence):
+    # Primary literature is external. Resolve the cited KB records only.
+    prefixes = ("Pfam:", "GO:", "CATH:", "PROSITE:", "NCBIfam:", "InterPro:")
+    items = [ev for ev in nat_evidence if ev["reference"].startswith(prefixes)]
     bodies = {}
-    obo = promote.E.OBO.read_text(encoding="utf-8")
-    for ref in cited:
-        if ref.startswith("ARO:"):
-            m = re.search(rf'^id: {re.escape(ref)}$(.*?)(?=^\[|\Z)', obo, re.M | re.S)
-            if m:
-                bodies[ref] = " ".join(m.group(1).split())
-        else:
-            hit = [q for q in promote.TRAITS_ROOT.rglob("*.yaml")
-                   if q.stem.endswith(ref.split(":")[1].lower())]
-            for q in hit:
-                head = q.read_text(encoding="utf-8")[:6000]
-                if re.search(rf'^identifier:\s*"?{re.escape(ref)}"?\s*$', head, re.M):
-                    bodies[ref] = " ".join(head.split())
-                    break
-    # Every reference OF A RESOLVABLE TYPE must resolve -- an unresolved one silently
-    # skipped is how the first version passed while checking a quarter of the items.
-    # PMIDs and DOIs are valid and not on disk; requiring them to resolve would false-fail
-    # the moment these records cite primary literature, which 7,119 of 7,211 promoted ARO
-    # records already do (#404).
-    on_disk = {r for r in cited if r.split(":")[0] in ("ARO", "Pfam", "GO", "CATH",
-                                                       "PROSITE", "NCBIfam", "InterPro")}
-    assert set(bodies) == on_disk, f"unresolved references: {on_disk - set(bodies)}"
+    for ref in {ev["reference"] for ev in items}:
+        suffix = ref.split(":")[1].lower()
+        for path in promote.TRAITS_ROOT.rglob(f"*{suffix}.yaml"):
+            head = path.read_text(encoding="utf-8")[:6000]
+            if re.search(rf'^identifier:\s*"?{re.escape(ref)}"?\s*$', head, re.M):
+                bodies[ref] = " ".join(head.split())
+                break
+    _check_nat_snippets(items, bodies, 5)
 
-    checked = 0
-    for name, graph in records.items():
-        for e in graph["edges"]:
-            for ev in e["evidence"]:
-                if ev["reference"] not in bodies:
-                    continue
-                checked += 1
-                assert " ".join(ev["snippet"].split()) in bodies[ev["reference"]], (
-                    f"{ev['reference']} does not contain its snippet on {name}")
-    # EXACT, not a floor: `>= 18` against 19 real items let one evidence item vanish
-    # silently, which is the #382/#387 class this test exists to catch (#404).
-    assert checked == 19, f"{checked} on-disk evidence items, expected 19"
+
+@needs_obo
+def test_nat_snippets_in_aro_release(nat_evidence):
+    items = [ev for ev in nat_evidence if ev["reference"].startswith("ARO:")]
+    obo = promote.E.OBO.read_text(encoding="utf-8")
+    bodies = {}
+    for ref in {ev["reference"] for ev in items}:
+        match = re.search(rf'^id: {re.escape(ref)}$(.*?)(?=^\[|\Z)', obo, re.M | re.S)
+        if match:
+            bodies[ref] = " ".join(match[1].split())
+    _check_nat_snippets(items, bodies, 14)
 
 
 def test_the_two_nat_configs_are_disjoint_so_list_order_is_not_load_bearing():
@@ -3754,7 +3767,7 @@ def test_the_committed_baseline_matches_the_key_shape_the_audit_writes():
         audit.archetype_key("r", "g", "d", "m0", "ARO:1", "a b")
 
     for k in known:
-        parts = k.split("|")
+        parts = k.split("|", 4)
         assert len(parts) == 5, f"archetype key shape changed: {k[:80]}"
         assert parts[0].startswith("data/traits/"), parts[0]
         assert "->" in parts[2], parts[2]
@@ -3862,7 +3875,7 @@ def test_audit_snippets_exit_code_is_actually_1_on_a_new_mismatch():
             encoding="utf-8")
         out = _run_audit(root, obo, "--baseline", str(base))
         assert out.returncode == 1, f"identity gate did not fail on a NEW mismatch:\n{out.stdout}"
-        assert "1 NEW" in out.stdout
+        assert re.search(r"\b1 NEW\b", out.stdout)
 
     # and --max is enforced independently of the baseline
     with tempfile.TemporaryDirectory() as d:
@@ -3962,16 +3975,7 @@ def test_no_new_config_literal_cites_a_source_that_does_not_contain_it():
     if not (pathlib.Path(promote.__file__).resolve().parent.parent
             / "data" / "raw" / "aro" / "aro.obo").exists():
         pytest.skip("data/raw/aro/aro.obo absent (gitignored); run `just fetch-aro`")
-    sys.path.insert(0, str(pathlib.Path(promote.__file__).resolve().parent))
-    import audit_snippets as audit
-
-    items = list(audit.iter_config_snippets())
-    assert len(items) > 1000, f"only walked {len(items)} literals; the sweep is not covering"
-    # every field kind must be reached, or a whole class of literal is unchecked
-    fields = {f for _fam, f, _r, _s in items}
-    assert {"mech", "mech_res", "det_res", "res_drug", "extra_edges"} <= fields, fields
-    assert any(f.startswith("protein_traits[") for f in fields), fields
-
+    # Per-field coverage runs without the OBO in test_audit_snippets.py.
     # TWO subprocess calls, not four: each walks the corpus and the first version took
     # 4 minutes for one test. Call one with an IMPOSSIBLE ceiling -- it must FAIL and it
     # reports the real count; call two with that count -- it must PASS. Together they pin
@@ -4149,39 +4153,41 @@ def test_the_committed_archetype_baseline_blesses_no_caro_and_no_iron_clause():
         assert not any(g in rec for g in kinases), (
             f"basR's definition is still on a sensor kinase: {rec}")
     # and the snippet really is in the key, or all three checks above are vacuous
-    assert all(len(k.split("|")) == 5 and k.split("|")[4] for k in known)
+    assert all(len(k.split("|", 4)) == 5 and k.split("|", 4)[4] for k in known)
 
 
-def test_only_refuses_an_id_outside_the_family():
-    """--only is a blast-radius control, so a typo in it must not read as "nothing to do".
+def test_only_refuses_an_id_outside_the_family(tmp_path, monkeypatch, capsys):
+    """Exercise both refusals and an owned record without depending on live curation."""
+    family, outside, excluded, owned = (f"ARO:999900{i}" for i in range(4))
+    obo = tmp_path / "terms.obo"
+    obo.write_text(
+        f"[Term]\nid: {family}\n\n[Term]\nid: {outside}\n\n"
+        f"[Term]\nid: {excluded}\nis_a: {family}\n\n[Term]\nid: {owned}\nis_a: {family}\n"
+    )
+    monkeypatch.setattr(promote.E, "OBO", obo)
+    monkeypatch.setattr(promote.D, "OBO", obo)
+    monkeypatch.setattr(promote, "ARO_DIR", tmp_path)
+    config = {
+        "reference": family, "det_res": "Fixture description.",
+        "precondition": lambda ident, label, text: "excluded" if ident == excluded else None,
+    }
+    monkeypatch.setitem(promote.FAMILY_SNIPPETS, family, config)
+    graph = {"graph_id": "resistance", "title": "Fixture"}
+    for ident in (outside, excluded, owned):
+        record = {"identifier": ident, "label": "Fixture", "mapping_status": "REVIEWED",
+                  "causal_graphs": [graph], "curation_history": [promote.curation_entry(config, graph, family)]}
+        (tmp_path / f"{ident[4:]}.yaml").write_text(yaml.safe_dump(record, sort_keys=False))
 
-    Both refusals are asserted because they are different mistakes with the same symptom:
-    an id that is not under the family at all, and one that is but which no config accepts.
-    Neither writes anything, and before this both would have printed "0 records written"
-    and exited 0.
-    """
-    import subprocess
-    root = pathlib.Path(promote.__file__).resolve().parent.parent
-    if not (root / "data" / "raw" / "aro" / "aro.obo").exists():
-        pytest.skip("data/raw/aro/aro.obo absent (gitignored); run `just fetch-aro`")
+    def run(only, expected):
+        monkeypatch.setattr(sys, "argv", ["promote", "--family", family, "--repromote", "--only", only])
+        result = promote.main()
+        output = capsys.readouterr().out
+        assert result == expected, output
+        return output
 
-    def _run(only):
-        return subprocess.run(
-            [sys.executable, str(root / "scripts" / "promote_family_drafts.py"),
-             "--family", "ARO:3000451", "--repromote", "--only", only],
-            capture_output=True, text=True, cwd=root)
-
-    outside = _run("ARO:3000187")            # a mechanism term, not under this family
-    assert outside.returncode == 1, outside.stdout[-600:]
-    assert "not under ARO:3000451" in outside.stdout
-
-    unreached = _run("ARO:3003066")          # under the family; no config accepts it
-    assert unreached.returncode == 1, unreached.stdout[-600:]
-    assert "were not written" in unreached.stdout
-
-    ok = _run("ARO:3003583")                 # basS: under the family and accepted
-    assert ok.returncode == 0, ok.stdout[-600:]
-    assert "1 records written" in ok.stdout
+    assert f"not under {family}" in run(outside, 1)
+    assert "were not written" in run(excluded, 1)
+    assert "1 records written" in run(owned, 0)
 
 
 def test_the_archetype_gate_and_the_config_baseline_really_exit_1(tmp_path):
@@ -4244,7 +4250,7 @@ def test_the_archetype_gate_and_the_config_baseline_really_exit_1(tmp_path):
     empty.write_text("{}", encoding="utf-8")
     swap = _run("--max-archetypes", "99", "--archetype-baseline", str(empty))
     assert swap.returncode == 1, f"identity gate missed a new item:\n{swap.stdout[-800:]}"
-    assert "1 NEW" in swap.stdout
+    assert re.search(r"\b1 NEW\b", swap.stdout)
 
     # 4. and it exits 0 once that item is blessed
     blessed = tmp_path / "ab2.json"
@@ -4290,6 +4296,50 @@ def test_the_archetype_gate_turns_itself_off_rather_than_zeroing_its_baseline(tm
     assert real.read_text(encoding="utf-8") == before, "THE BASELINE WAS OVERWRITTEN"
     # the ceiling of 0 must not fire either -- 0 items is not 0 findings here
     assert out.returncode == 0, out.stdout[-800:]
+
+
+def test_snippet_repair_recipe_forwards_the_canary_without_applying():
+    import shutil
+    import subprocess
+
+    if not shutil.which("just"):
+        pytest.skip("just is not installed")
+    result = subprocess.run(
+        ["just", "--no-dotenv", "--dry-run", "repair-misattributed-snippets", "--limit", "1"],
+        cwd=pathlib.Path(__file__).resolve().parents[1], capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.strip().endswith("scripts/repair_misattributed_snippets.py --limit 1")
+
+
+def test_snippet_repairs_match_the_promoters_actual_evidence():
+    from repair_misattributed_snippets import REPAIRS
+
+    families = promote.FAMILY_SNIPPETS
+    hydrolysis, = (cfg for cfg in families["ARO:3000557"] if cfg["reference"] == "ARO:3000187")
+    domain = families["ARO:3000210"]["protein_traits"]["domain"]
+    caro = families["ARO:3000270"]
+    influx, = (edge for edge in caro["extra_edges"]
+               if (edge["subject"], edge["object"]) == ("determinant", "influx"))
+    targets = {
+        ("ARO:3000187", None): hydrolysis["det_res"][0],
+        ("Pfam:PF04563", None): {"reference": domain[0], "snippet": domain[3]},
+        ("ARO:3000270", ("determinant", "resistance")): caro["det_res"][1],
+        ("ARO:3000244", ("determinant", "influx")): influx["evidence"][0],
+    }
+    for repair in REPAIRS:
+        item = targets.pop((repair["ref_to"], repair.get("on_edge")))
+        assert item["reference"] == repair["ref_to"]
+        assert item["snippet"] == repair["new"]
+        if "notes" in repair:
+            assert item["notes"] == repair["notes"]
+    assert not targets
+    expected = hydrolysis["det_res"][0]["snippet"]
+    assert hydrolysis["mech"]["ARO:3000187"] == hydrolysis["mech_res"] == expected
+    assert hydrolysis["res_drug"] == expected
+    for edge in hydrolysis["extra_edges"][:2]:
+        assert edge["evidence"][0]["reference"] == hydrolysis["reference"]
+        assert edge["evidence"][0]["snippet"] == expected
 
 
 def test_the_repair_scripts_two_refusals_actually_refuse(tmp_path):

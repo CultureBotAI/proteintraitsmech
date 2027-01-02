@@ -131,7 +131,8 @@ def test_normal_ncbifam_reseed_holds_directory_lock_while_merging(tmp_path, monk
     target = directory / "example.yaml"
     target.write_text("old\n")
 
-    def check_lock(old, fresh):
+    def check_lock(old, fresh, *, owned_sources):
+        assert owned_sources is None
         descriptor = os.open(directory, os.O_RDONLY)
         try:
             with pytest.raises(BlockingIOError):

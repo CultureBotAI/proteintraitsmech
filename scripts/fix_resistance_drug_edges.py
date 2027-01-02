@@ -50,6 +50,8 @@ from pathlib import Path
 
 import yaml
 
+from aro_assertion import assertion_note
+
 REPO = Path(__file__).resolve().parent.parent
 OBO = REPO / "data" / "raw" / "aro" / "aro.obo"
 ROOT = REPO / "data" / "traits" / "function" / "resistance"
@@ -166,14 +168,10 @@ def main() -> int:
                 e["predicate"] = label
                 e["predicate_id"] = pid
                 drug = names.get(gr, gr)
+                note = assertion_note(aro, src, names.get(src))
                 if src == aro:
-                    note = (f"Asserted directly on {src} ({names.get(src, '')}) in the "
-                            f"CARD/ARO release in data/raw/aro/aro.obo.")
                     stat["re-based (direct assertion)"] += 1
                 else:
-                    note = (f"Asserted on {src} ({names.get(src, '')}), an is_a ancestor "
-                            f"of this record's {aro}; inherited by this variant. "
-                            f"CARD/ARO release in data/raw/aro/aro.obo.")
                     stat["re-based (inherited from family term)"] += 1
                 e["description"] = (f"CARD asserts that this determinant confers "
                                     f"resistance to {drug}.")

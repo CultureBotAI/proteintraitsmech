@@ -2585,7 +2585,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--queue", type=Path, required=True, help="candidate JSONL ledger")
     parser.add_argument("--batch", default="ready-local", help="exact input batch label")
     parser.add_argument("--batch-id", required=True, help="explicit output review-batch label")

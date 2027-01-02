@@ -44,6 +44,31 @@ canonical example:
   step of an `inheritance_path` must be a row here or a `parent_traits` edge;
   `just check-go-true-path` replays the rows against the local GO release;
   `just update-go-true-path` updates edges if GO changes an inheriting relation (#1046).
+- `iedb_peptide_source_snapshot.json`, when present, contains native IEDB rows, the exact export
+  and fetch-receipt checksums, complete ProteinReferences, and the meaning of each
+  corresponding peptide trait. The provider checks a file checksum fixed in code. It qualifies a `PATTERN_MATCH` only for an unmodified
+  peptide with one literal match on its exact existing parent protein. Overlapping
+  repeats, changed parents, and conflicting native coordinates are rejected. The
+  claim is limited to peptide identity and position on that sequence. Source and
+  license metadata remain in the snapshot and trait records.
+- `interpro_native/<sha256>.json`, when present, retains complete native InterPro response bodies,
+  header receipts, acquisition plans, protein references and corresponding record
+  meanings. The full snapshot and each acquisition have independently registered
+  checksums. Each native location produces one occurrence and evidence row; a
+  discontinuous location retains all its fragments in that occurrence. Validation
+  requires the entire location set and rejects omitted or duplicate members.
+- `mcsa_native_source_snapshot.json`, when present, retains the complete captured M-CSA entry
+  set, acquisition manifest, complete ProteinReferences, and every non-example
+  field of each corresponding trait record. Its file checksum is fixed in the provider.
+  For M-CSA, `SOURCE_NATIVE_COORDINATES` requires the
+  complete catalytic residue set from native `residue_sequences` rows marked
+  `is_reference`, mapped to the exact existing UniProt accession. Every residue
+  identity and position must agree with that release-pinned sequence, including
+  selenocysteine. Discontinuous positions stay explicit. PDB chain numbering,
+  offsets, homologues, and partial sites cannot satisfy this contract. The native
+  source is attributed to [M-CSA, Thornton group, EMBL-EBI](https://www.ebi.ac.uk/thornton-srv/m-csa/)
+  under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); source and
+  license metadata remain in the snapshot and trait records.
 - `elife109154_source_assertions.jsonl` records reviewed seed-alignment membership or
   explicit reference-BGC profile annotations from the pinned Zenodo 18866949 deposit.
   `elife109154_acquisition_receipt.json` binds those assertions to source archive and
@@ -152,6 +177,78 @@ prints these commands.
 biophysical pilot pin are never hand-merged. When a branch conflicts under
 `data/grounding/`, take `origin/main`'s `data/grounding/` unchanged and replay the
 branch's promotions with the promoter from their retained staging ledgers.
+
+## Optional grounding providers
+
+**These three providers ship without their snapshots.** Preparation and
+publication of native data remain on hold for source-specific decisions under
+#517 and #795. The steps below describe how to use a future cleared snapshot.
+Preparing a source installs files under `data/grounding/`. It does not approve
+the data or add examples to records. The IEDB and M-CSA checksums identify
+machine-checked captures. They do not establish human review or permission
+to publish.
+
+No end-to-end capture, snapshot builder and candidate staging workflow ships
+for these providers (#823). InterPro has a capture command, but registration
+requires a code change to the empty `SOURCES` table in
+`scripts/interpro_native_sources.py`. The bounded `resolve-uniprot-review-batch`
+recipe fixes the provider list and cannot select these providers. The provider
+options below refer to `scripts/ground_uniprot_examples.py resolve`.
+
+Native InterPro acquisition uses `just fetch-interpro-native` with `--registry`,
+`--protein UniProtKB:<accession>`, `--expect-release`, `--expect-minor` and an
+`--out data/raw/interpro_native/<run>/<accession>` directory. Save the dry-run JSON
+plan and repeat with `--request-plan <plan.json> --apply` to capture that exact
+reference. The route saves complete pagination and each response's body and
+release headers, then replays the saved files before publishing `bundle.json`.
+It preserves independent match locations and the fragments within each location.
+Failed runs retain partial files with `failure.json`; use a new output directory
+for a retry. These bundles do not qualify coordinates.
+
+Prepare an independently registered portable snapshot with
+`just prepare-interpro-native-source <snapshot.json>`, inspect the dry run, then
+add `--apply`. Preparation installs only immutable source input. Resolve with
+`--providers protein-registry,interpro-native`; each candidate identifies its
+`native_source`, `native_location_set_sha256` and complete `native_locations`.
+The resolver regenerates every occurrence and evidence row from the source.
+Review all locations as one protein alternative, then use the central promoter.
+The review table shows the grouped locations; separate evidence and record bindings
+are written for every occurrence. Repeated promotion is idempotent, and incomplete
+or conflicting sets fail before a record or registry write. Legacy flattened
+InterPro locations retain their original restrictions.
+
+Source registration does not approve a trait definition, biological scope or
+publication license. Preserve member-database provenance and missing license
+fields, complete source-specific review, and resolve release blockers before
+publication.
+
+Promotion accepts several approved proteins on one trait. Use
+`--enrich-existing-examples` to restrict it to proteins already listed exactly
+once. Approve at most one alternative per trait/protein pair in this mode.
+Enrichment preserves order and generic features but updates protein and taxon
+labels to the UniProt values. The 1,000-approval limit and validation checks apply.
+
+Decide every alternative on each promoted record. The finalizer and selector
+accept multiple approvals in one decision set. For the finalizer, set
+`primary_review_candidate_id` on every row in the group to the first approved
+candidate ID in lexical order. The default audit skips already qualified records
+when looking for candidates. Use `--include-taxon` for taxon completion.
+
+Prepare the pinned IEDB input with
+`just prepare-iedb-peptide-source <snapshot.json>`; add `--apply` after inspecting the
+dry run. Preparation creates no qualified evidence or coordinates. Resolve candidates
+with `--providers protein-registry,iedb-peptide`, then review the candidates
+before using the central promoter. Repeated preparation accepts only
+identical bytes; a different native release requires review of its new fixed checksum.
+
+Prepare the pinned M-CSA input with
+`just prepare-mcsa-native-source <snapshot.json>` and inspect the dry run before
+adding `--apply`. Preparation installs only the immutable source input. Resolve
+with `--providers protein-registry,mcsa-native`, review the complete native residue
+set for each existing example, and use the central promoter. Promotion replays the
+current full record and reference, rechecks the source bytes, and updates the
+evidence and record bindings transactionally. Other M-CSA assertions retain their
+existing provider requirements.
 
 The durable protein registry can contain proteins pinned to different UniProt releases.
 Execution contracts that require one release, including SFLD HMMER receipts, must receive

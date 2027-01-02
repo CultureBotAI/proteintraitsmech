@@ -24,13 +24,10 @@ from typing import Any
 
 import yaml
 
+from trait_yaml import YAML_LOADER as Loader
+
 import audit_causal_graphs as graph_audit
 from record_io import extract_block
-
-try:
-    from yaml import CSafeLoader as Loader
-except ImportError:
-    from yaml import SafeLoader as Loader
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent

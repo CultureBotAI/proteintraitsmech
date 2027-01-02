@@ -379,6 +379,23 @@ def test_unexpected_entries_are_refused(registry: Path, name, make, fragment: st
         layout.plan_sharded_write(registry, BASE_TEXT)
 
 
+@pytest.mark.parametrize("kind", ["symlink", "subdirectory"])
+def test_manifest_must_be_a_regular_file(registry: Path, tmp_path: Path, kind: str) -> None:
+    manifest = registry / layout.MANIFEST_NAME
+    original = manifest.rename(tmp_path / "valid.json")
+    if kind == "symlink":
+        manifest.symlink_to(original)  # Following the link would yield a valid manifest.
+    else:
+        manifest.mkdir()
+
+    image = layout.read_registry(registry)
+    assert codes(image) == ["registry_shard_unexpected", "registry_manifest_missing"]
+    assert image.issues[0].file == manifest and kind in image.issues[0].message
+    assert image.manifest is None
+    with pytest.raises(RegistryLayoutError, match=kind):
+        layout.plan_sharded_write(registry, BASE_TEXT)
+
+
 def test_missing_manifest_still_yields_lines(registry: Path) -> None:
     (registry / "manifest.json").unlink()
     image = layout.read_registry(registry)
@@ -614,6 +631,25 @@ except layout.RegistryLayoutError as error:
 """
 
 
+def test_read_only_validator_imports_without_fcntl(tmp_path: Path) -> None:
+    code = """
+import sys
+sys.modules["fcntl"] = None
+import validate_uniprot_grounding as validator
+assert not validator.layout.registry_exists("missing.jsonl")
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=tmp_path,
+                   env={**os.environ, "PYTHONPATH": str(SCRIPTS)})
+
+
+def test_missing_fcntl_refuses_writes_before_creating_a_lock(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    with pytest.raises(RegistryLayoutError, match="registry_lock_unavailable"):
+        with layout.registry_lock(tmp_path):
+            pytest.fail("unlocked writer")
+    assert not (tmp_path / layout.LOCK_NAME).exists()
+
+
 def test_registry_lock_second_holder_in_a_subprocess_fails_fast(tmp_path: Path) -> None:
     with layout.registry_lock(tmp_path) as lock_path:
         assert lock_path == tmp_path / layout.LOCK_NAME
@@ -747,10 +783,12 @@ def test_registry_lock_refuses_an_unusable_lock_file_cleanly(tmp_path: Path, kin
 
 
 def test_registry_lock_reports_a_filesystem_without_flock(tmp_path: Path, monkeypatch) -> None:
+    import fcntl
+
     def no_locks(descriptor: int, operation: int) -> None:
         raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
 
-    monkeypatch.setattr(layout.fcntl, "flock", no_locks)
+    monkeypatch.setattr(fcntl, "flock", no_locks)
     with pytest.raises(RegistryLayoutError) as caught:
         with layout.registry_lock(tmp_path):
             pytest.fail("the lock must not be granted")

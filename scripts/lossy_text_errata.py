@@ -69,11 +69,9 @@ SURNAMES = {
     "_ Cu_v": "Ó Cuív",
 }
 
-# Damaged forms whose restoration is NOT confident enough to write into a record.
-# Left as U+FFFD deliberately; `just audit-text` keeps counting them. Empty since #146 —
-# the three names that lived here were resolved from their citations. Kept, rather than
-# deleted with its test, because it is where the next unresolvable name goes.
-UNRESOLVED: set[str] = set()
+# Keep bare Cu�v visible to audit-text (#186). Only the compound damage above was
+# observed and verified. An isolated token needs its own context before substitution.
+UNRESOLVED: set[str] = {"Cu_v"}
 
 # Specific strings whose restoration is unambiguous but which no general rule catches.
 LITERALS = {

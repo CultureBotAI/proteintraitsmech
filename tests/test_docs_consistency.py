@@ -7,8 +7,10 @@ there shape work before an agent reads code. Mutable metrics live behind
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
+import runpy
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CLAUDE_MD = ROOT / "CLAUDE.md"
@@ -50,6 +52,13 @@ def test_prompt_catalog_lists_no_prompt_that_is_gone():
     assert not dangling, (
         "prompts/README.md points at prompts that do not exist: "
         + ", ".join(sorted(dangling)))
+
+
+def test_grounding_guide_covers_panel_certification_before_audit():
+    guide = (ROOT / ".claude/skills/ground-protein-example/SKILL.md").read_text()
+    instructions, audit, _ = guide.partition("just audit-uniprot-grounding")
+    assert audit and "interpro_grouped_locations.json" in instructions
+    assert "just certify-interpro-frame --apply" in instructions
 
 
 def test_no_prompt_is_wrapped_as_a_skill():
@@ -192,3 +201,49 @@ def test_browser_guidance_matches_filter_aware_shards_and_detail_loading():
     assert "fetches lean record shards lazily" in builder
     assert "function neededShards()" in browser
     assert "function loadDetail" in browser
+
+
+def test_pfam_seed_table_matches_the_seeder_routes():
+    routes = runpy.run_path(str(ROOT / "scripts/seed_pfam.py"))["TYPE_MAP"]
+    clans = runpy.run_path(str(ROOT / "scripts/seed_pfam_clans.py"))["OUT_DIR"]
+    expected = {route[2] for route in routes.values()} | {clans.relative_to(ROOT / "data/traits").as_posix()}
+    row = next(line for line in (ROOT / "README.md").read_text().splitlines()
+               if line.startswith("| [Pfam-A]"))
+    paths = re.search(r"data/traits/\{([^}]+)\}/pfam/", row)
+    assert paths
+    assert {f"{folder}/pfam" for folder in paths[1].split(",")} == expected
+    assert f"Coiled-coil→{routes['Coiled-coil'][1]}" in row
+
+
+def test_browser_budgets_cover_each_lazy_request():
+    guide = (ROOT / ".claude/skills/scalability-check/SKILL.md").read_text()
+    budgets = json.loads((ROOT / "conf/pages_budgets.json").read_text())
+    warn = runpy.run_path(str(ROOT / "scripts/audit_pages_size.py"))["DEFAULT_WARN_FRACTION"]
+    for metric in ("largest_browse_shard_bytes", "largest_detail_bucket_bytes"):
+        limit = budgets[metric] / 1_000_000
+        row = next((line for line in guide.splitlines() if line.startswith("|") and metric in line), "")
+        assert f"< {limit * warn:g} MB" in row, metric
+        assert f"> {limit:g} MB" in row, metric
+    assert "Σ shards" not in guide and "records loaded in-memory" not in guide
+
+
+def test_startup_commands_and_script_paths_resolve():
+    guidance = CLAUDE_MD.read_text(encoding="utf-8")
+    recipes = set(re.findall(r"^([\w-]+)(?: [^:\n]*)?:", (ROOT / "justfile").read_text(), re.M))
+    commands = set(re.findall(r"(?:^|`)just ([a-z][\w-]*)", guidance, re.M))
+    assert commands and not commands - recipes, sorted(commands - recipes)
+    for script in re.findall(r"\bscripts/[\w./-]+\.py\b", guidance):
+        assert (ROOT / script).is_file(), script
+
+
+def test_guidance_does_not_freeze_catalog_sizes():
+    # Historical examples and batch limits in the two skills below are intentional.
+    exceptions = {
+        "review-open-issues": {"6,174", "3,425", "22,902", "~23k"},
+        "ground-protein-example": {"1,000", "15,120"},
+    }
+    for path in [CLAUDE_MD, *(ROOT / ".claude/skills").glob("*/SKILL.md")]:
+        text = path.read_text(encoding="utf-8")
+        counts = set(re.findall(r"\b\d{1,3}(?:,\d{3})+\b|~\d+(?:\.\d+)?k\b", text))
+        assert counts <= exceptions.get(path.parent.name, set()), (path, counts)
+    assert not re.search(r"\b[A-Z_]+ axis is empty\b", CLAUDE_MD.read_text())

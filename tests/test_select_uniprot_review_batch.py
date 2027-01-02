@@ -7,6 +7,8 @@ import hashlib
 import importlib
 import json
 import pathlib
+import shutil
+import subprocess
 import sys
 from collections import Counter
 
@@ -241,6 +243,13 @@ def _args(
     if apply:
         args.append("--apply")
     return args
+
+
+def test_queue_cannot_be_overridden_by_an_abbreviated_option():
+    args = ["--batch-id", "review-001", "--queue", "fixed.jsonl", "--que", "other.jsonl"]
+    with pytest.raises(SystemExit) as error:
+        selector._parser().parse_args(args)
+    assert error.value.code == 2
 
 
 def test_source_minima_all_special_classes_and_manifest_binding_are_deterministic(tmp_path):
@@ -1796,6 +1805,13 @@ def test_the_manifest_records_the_preference_deduplicated_in_priority_order(tmp_
     assert manifest["candidate_jsonl_sha256"] == hashlib.sha256(paths[0].read_bytes()).hexdigest()
 
 
+def test_prefer_taxon_help_and_skill_describe_priority_order():
+    skill = REPO / ".claude/skills/ground-protein-example/SKILL.md"
+    for text in (selector._parser().format_help(), skill.read_text(encoding="utf-8")):
+        assert "priority order" in " ".join(text.split())
+        assert "unordered" not in text
+
+
 def test_prefer_taxon_order_ranks_preferred_organisms(tmp_path):
     """Earlier --prefer-taxon values lead later preferred alternatives."""
     queue = _taxon_queue(tmp_path)
@@ -1902,3 +1918,55 @@ def test_hub_preference_is_opt_in_retains_alternatives_and_respects_taxon():
     taxon = selector._trait_records(rows, preferred_taxon_ids=('NCBITaxon:9606',), prefer_hub_proteins=True)
     assert taxon[0].candidates[0]['protein_id'] == 'UniProtKB:A00001'
     assert selector._trait_records(list(reversed(rows)), preferred_taxon_ids=(), prefer_hub_proteins=True) == preferred
+
+
+@pytest.mark.parametrize("joined", [False, True], ids=["separate", "equals"])
+def test_duf_recipe_rejects_a_second_queue_before_selection(tmp_path, monkeypatch, joined):
+    if shutil.which("just") is None:
+        pytest.skip("just is not installed")
+    queue = tmp_path / "other queue.jsonl"
+    _jsonl(queue, [_candidate("Fixture", 42, batch="duf-leads")])
+    override = [f"--queue={queue}"] if joined else ["--queue", str(queue)]
+    out, tsv, manifest = _paths(tmp_path)
+    outputs = ["--out", str(out), "--manifest-tsv", str(tsv), "--manifest-json", str(manifest)]
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_NO_SYNC", "1")
+    result = subprocess.run(
+        ["just", "select-duf-review-batch", "review-001", *outputs, *override, "--apply"],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    assert result.returncode == 2
+    assert "is fixed by the recipe" in result.stderr
+    assert not any(path.exists() for path in (out, tsv, manifest))
+
+    # The queue belongs to the recipe. The selector still accepts an explicit ledger.
+    assert selector.main([*override, "--batch", "duf-leads", "--batch-id", "review-001",
+                          *outputs, "--apply"]) == 0
+    assert [row["trait_id"] for row in _rows(out)] == ["Fixture:00042"]
+
+
+def test_grounding_guide_apply_reproduces_preview_on_mixed_queue(tmp_path, capsys):
+    import shlex
+
+    queue = _taxon_queue(tmp_path)
+    _jsonl(queue, [*_rows(queue), _candidate("Beta", 3),
+                   _candidate("Alpha", 4, batch="repair-only")])
+    paths = _paths(tmp_path)
+    guide = (REPO / ".claude/skills/ground-protein-example/SKILL.md").read_text()
+    steps = guide.split("### 3.", 1)[1].split("### 5.", 1)[0]
+    # Read the example arguments without executing Markdown as shell code.
+    examples = steps.replace("\\\n", " ").splitlines()
+    commands = [shlex.split(line, comments=True) for line in examples
+                if line.startswith("just select-uniprot-review-batch ")]
+    preview = next(cmd for cmd in commands if "--prefer-taxon" in cmd and "--apply" not in cmd)
+    apply = next(cmd for cmd in commands if "--apply" in cmd)
+    for command in (preview, apply):
+        flags = command[3:]
+        if "--source" in flags:
+            flags[flags.index("--source") + 1] = "Alpha"
+        assert selector.main(_args(queue, paths, "--batch", "ready-local", *flags, apply=False)) == 0
+        summary = capsys.readouterr().out
+        assert "2/2 unique trait records" in summary and "1/2 selected records led" in summary
+    assert apply == [*preview, "--apply"]
+    assert set(_selected_by_record(paths[0])) == {"fixtures/Alpha/00001.yaml", "fixtures/Alpha/00002.yaml"}
+    assert _rows(paths[0])[0]["taxon_id"] == ECOLI

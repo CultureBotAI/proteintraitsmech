@@ -50,7 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from interpro_text import clean_abstract_element  # noqa: E402
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -141,6 +141,9 @@ def clean_abstract(el) -> str:
 
 def build_yaml(ipr: str, name: str, definition: str, axis: str, category: str,
                parent: str | None, go_xrefs: list[str]) -> str:
+    # InterPro 111.0 corrected the spelling present in release 109.0.
+    if ipr == "IPR061984" and name == "LRC39, N-terminal domin":
+        name = "LRC39, N-terminal domain"
     lines = [f"identifier: InterPro:{ipr}", f"label: {yaml_escape(name)}"]
     f = folded(definition or name)
     lines.append(f"definition: {f[0]}")
@@ -179,7 +182,7 @@ def read_release() -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true", help="write YAMLs (default: dry-run)")
-    ap.add_argument("--force", action="store_true", help="overwrite existing files")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     ap.add_argument("--include-families", action="store_true",
                     help="also emit Family entries as SEQ_FAMILY (not recommended)")
     ap.add_argument("--limit", type=int, default=0, help="cap records (0 = all)")
@@ -219,7 +222,9 @@ def main() -> int:
             if go_xrefs:
                 stats["with_go"] += 1
 
-            path = TRAITS_DIR / subdir / f"{slugify(name)}-{ipr.lower()}.yaml"
+            # Both versions of the name must reach the published record.
+            slug = "lrc39-n-terminal-domin" if ipr == "IPR061984" else slugify(name)
+            path = TRAITS_DIR / subdir / f"{slug}-{ipr.lower()}.yaml"
             stats["by_cat"][category] = stats["by_cat"].get(category, 0) + 1
             processed += 1
             el.clear()
@@ -227,9 +232,9 @@ def main() -> int:
                 stats["skipped"] += 1
                 continue
             stats["planned"] += 1
+            write_record(path, lambda: build_yaml(ipr, name, definition, axis, category, parent, go_xrefs),
+                         dry_run=not args.apply)
             if args.apply:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                write_record(path, build_yaml(ipr, name, definition, axis, category, parent, go_xrefs))
                 stats["written"] += 1
 
     print("Per-category totals (all in-scope entries):")

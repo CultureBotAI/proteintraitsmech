@@ -90,6 +90,11 @@ can have different validation rules. Keep the installed files in the
 integration directory. From the reviewed revision, use a fresh path under
 the private `OUT` directory and the original M5 input layout.
 
+Set `PTM_WORK_ROOT` to the absolute path of the directory containing
+`registry-stack-20261223`, `pfam-all-taxa-20261220` and
+`registry-continuation-20261213`. Use the same `PTM_PROFILES` file as
+in the ledger preview above.
+
 ```bash
 set -euo pipefail
 umask 077
@@ -104,7 +109,8 @@ git archive HEAD -- scripts/adhoc/m5_registry_1884_control.py \
 test "$(git -C "$qa" rev-parse HEAD)" = "$base"
 git -C "$qa" --no-replace-objects diff --exit-code --no-ext-diff --no-textconv "$base" \
   -- scripts src schema pyproject.toml uv.lock
-uv --directory "$qa" run --frozen python scripts/adhoc/m5_registry_1884_control.py --dry-run
+uv --directory "$qa" run --frozen python scripts/adhoc/m5_registry_1884_control.py --dry-run \
+  --work-root "$PTM_WORK_ROOT" --profiles "$PTM_PROFILES"
 ```
 
 The control creates `$qa/.temp/registry-1884.json` and refuses to replace it.

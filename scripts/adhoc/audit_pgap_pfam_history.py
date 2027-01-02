@@ -23,6 +23,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+from docs_detail import detail_files, read_detail  # noqa: E402
 from seed_ncbifam import member_terms  # noqa: E402
 
 IMPORT = "f13d82c30479c85a99704384435759fbf6a21377"
@@ -191,8 +192,8 @@ def published_surfaces(folder, records):
     digests = {}
     licenses = Counter()
     with_attribution = 0
-    for bucket in folder.glob("*.json"):
-        for key, item in json.loads(bucket.read_bytes()).items():
+    for bucket in detail_files(folder):
+        for key, item in read_detail(bucket).items():
             if key not in records:
                 continue
             if key in digests:
@@ -320,7 +321,7 @@ def verify_browser_canary(record_path, output, cohort):
     pairs = browser.split_detail([loaded])
     browser.write_detail(pairs)
     bucket = output / loaded["df"]
-    published = json.loads(bucket.read_bytes())[key]
+    published = read_detail(bucket)[key]
     if published["path"] != str(path.relative_to(ROOT)) or any(
         published.get(k) != after[k] for k in RIGHTS
     ):

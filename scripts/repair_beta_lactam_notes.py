@@ -71,6 +71,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from promote_family_drafts import SERINE_HYDROLYSIS_NOTE  # noqa: E402
+from trait_yaml import load_trait_yaml  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 ARO_DIR = ROOT / "data" / "traits" / "function" / "resistance" / "aro"
@@ -141,7 +142,7 @@ def find_notes(text: str) -> int:
     genuinely a superset of a whole-file regex.
     """
     try:
-        doc = yaml.safe_load(text) or {}
+        doc = load_trait_yaml(text) or {}
     except yaml.YAMLError:
         return -1                       # unreadable; the caller strands it
     except Exception:                   # pragma: no cover - not reachable on this corpus

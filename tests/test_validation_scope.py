@@ -76,6 +76,21 @@ def test_mech_shared_alone_forces_full_validation():
     assert SCOPE.choose_scope(["src/proteintraitsmech/schema/mech_shared.yaml"]) == ("full", [])
 
 
+@pytest.mark.parametrize("module", [
+    "iedb_peptide_grounding", "iedb_peptide_snapshot",
+    "iedb_peptide_source", "mcsa_native_grounding",
+    "mcsa_native_snapshot", "mcsa_native_source",
+    "interpro_native_grounding", "interpro_native_snapshot",
+    "interpro_native_sources", "interpro_native_capture",
+    "interpro_native_groups", "fetch_interpro_native",
+    "grounding_fetch_receipt",
+])
+def test_native_provider_alone_forces_full_validation(module):
+    path = f"scripts/{module}.py"
+    assert SCOPE.choose_scope([path]) == ("full", [])
+    assert path in _triggers()["push"]
+
+
 def test_record_only_changes_are_sorted_and_scoped():
     mode, paths = SCOPE.choose_scope(
         ["data/traits/structure/fold/z.yaml", "README.md", "data/traits/sequence/a.yml"]
@@ -285,3 +300,4 @@ def test_both_dependency_declarations_are_in_scope():
     them together keeps the pair visible, so removing one is a deliberate act.
     """
     assert {"pyproject.toml", "uv.lock"} <= set(SCOPE.FULL_VALIDATION_PATHS)
+    assert SCOPE.choose_scope(["scripts/trait_yaml.py"]) == ("full", [])

@@ -12,8 +12,7 @@ SS-element topology string) — the comparable 2D representation.
 
 Grounding: DSSP 8-state codes (H,G,I,E,B,T,S,P,C) live in the representation;
 SO / LocalStructuralFeature xrefs ground the motif classes where available.
-Idempotent (writes by path); dry-run by default, `--apply` to write, `--force`
-to overwrite existing seeded records (e.g. to enrich the original 8).
+Dry-run by default. Use --apply to write and --force to merge existing records.
 Stdlib-only.
 """
 
@@ -24,7 +23,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from structural_trait_curations import curate_seed  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -174,30 +173,28 @@ def build_records() -> list[dict]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--force", action="store_true", help="overwrite existing seeded records")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     args = ap.parse_args()
 
     recs = build_records()
-    created = enriched = skipped = 0
+    created = merged = skipped = 0
     for rec in recs:
         path = rec["path"]
         exists = path.exists()
         if exists and not args.force:
             skipped += 1
             continue
-        if args.apply:
-            OUT_DIR.mkdir(parents=True, exist_ok=True)
-            write_record(path, emit(rec), validate=True)
+        write_record(path, lambda: emit(rec), validate=True, dry_run=not args.apply)
         if exists:
-            enriched += 1
+            merged += 1
         else:
             created += 1
-        print(f"  {'ENRICH' if exists else 'CREATE'} {path.relative_to(REPO_ROOT)}")
+        print(f"  {'MERGE' if exists else 'CREATE'} {path.relative_to(REPO_ROOT)}")
 
     verb = "wrote" if args.apply else "would write"
-    print(f"\n{verb} {created} new + {enriched} enriched, {skipped} skipped "
+    print(f"\n{verb} {created} new + {merged} merged, {skipped} skipped "
           f"({len(recs)} taxonomy records). "
-          + ("" if args.apply else "Dry-run — pass --apply (and --force to enrich the 8)."))
+          + ("" if args.apply else "Dry-run — use --apply to write and --force to merge existing records."))
     return 0
 
 

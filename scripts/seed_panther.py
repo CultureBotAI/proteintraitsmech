@@ -63,8 +63,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from interpro_text import clean_abstract as _clean  # noqa: E402
-from record_io import write_record  # noqa: E402
+from interpro_text import clean_abstract as _clean, member_sources  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -73,6 +73,8 @@ INTERPRO = REPO_ROOT / "data" / "raw" / "interpro" / "interpro.xml.gz"
 OUT_DIR = REPO_ROOT / "data" / "traits" / "sequence" / "family" / "panther"
 LICENSE = "CC-BY 4.0"
 RELEASE = "PANTHER 19.0"
+COMPOSED_SOURCE = (f"{RELEASE} (composed from the family name and its GO / "
+                   "protein-class annotations)")
 DEF_CAP = 1800
 # Minimum annotated subfamilies before their consensus may speak for the family (#150).
 MIN_SUBFAMILIES = 2
@@ -298,6 +300,10 @@ def compose_definition(pid: str, label: str, ann: dict, ranker=None) -> str:
     return " ".join(bits)
 
 
+def definition_sources(pid: str) -> re.Pattern[str]:
+    return member_sources("PANTHER", pid, COMPOSED_SOURCE)
+
+
 def build_yaml(pid: str, label: str, ann: dict, ipr: dict | None,
                ranker=None) -> str:
     curated = bool(ipr and ipr["abstract"] and (not ipr["llm"] or ipr["reviewed"]))
@@ -306,8 +312,7 @@ def build_yaml(pid: str, label: str, ann: dict, ipr: dict | None,
         source = f"InterPro:{ipr['ipr']} abstract (PANTHER {pid} is a member signature)"
     else:
         definition = compose_definition(pid, label, ann, ranker)
-        source = (f"{RELEASE} (composed from the family name and its GO / "
-                  f"protein-class annotations)")
+        source = COMPOSED_SOURCE
 
     lines = [f"identifier: PANTHER:{pid}", f"label: {yaml_escape(label)}"]
     f = folded(definition)
@@ -359,7 +364,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true", help="write files")
-    ap.add_argument("--force", action="store_true", help="overwrite existing")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--subfamilies", action="store_true",
                     help="also emit the 128,012 subfamilies (see the scale note "
@@ -429,12 +434,6 @@ def main() -> int:
                 continue
 
         ann = parse_annotations(parts)
-        path = OUT_DIR / f"{slugify(label)}-{pid.lower()}.yaml"
-        # Skip on the IDENTIFIER, not the filename. The filename embeds the slugified
-        # label, so if a release renames a family the old path no longer exists and a
-        # second file would be written carrying the same `identifier: PANTHER:…`.
-        # The 229 families whose label comes from InterPro are the most exposed,
-        # since they track a second, independently-versioned source.
         existing = by_identifier.get(f"PANTHER:{pid}")
         if existing is not None and not args.force:
             bump("skipped: already present")
@@ -447,16 +446,10 @@ def main() -> int:
         if ipr and ipr["abstract"] and not curated:
             bump("  ...LLM abstract kept in definitions[] but not promoted")
         bump("written")
-        if args.apply:
-            OUT_DIR.mkdir(parents=True, exist_ok=True)
-            write_record(path, text)
-            # A rename leaves the record at a stale path; remove it so the
-            # identifier stays unique in the corpus.
-            if existing is not None and existing != path:
-                existing.unlink()
-                bump("renamed: removed the stale file at the old label's path")
-        elif written == 0:
-            print(text)
+        path = existing or OUT_DIR / f"{slugify(label)}-{pid.lower()}.yaml"
+        preview = write_record(path, text, dry_run=not args.apply, owned_sources=definition_sources(pid))
+        if not args.apply and written == 0:
+            print(preview, end="")
         written += 1
         if args.limit and written >= args.limit:
             break

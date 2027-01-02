@@ -45,6 +45,7 @@ import yaml
 import ripgrep_prefilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from trait_yaml import YAML_ERRORS, YAML_LOADER as _BaseSafeLoader  # noqa: E402
 import seed_complexportal as complexportal_seeder  # noqa: E402
 import validate_uniprot_grounding as grounding  # noqa: E402
 
@@ -511,9 +512,6 @@ def canonical_source_projection(columns: Sequence[str]) -> dict[str, str]:
     return dict(zip(PROJECTION_FIELDS, columns, strict=True))
 
 
-_BaseSafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
 class _UniqueKeyLoader(_BaseSafeLoader):  # type: ignore[misc,valid-type]
     pass
 
@@ -571,7 +569,7 @@ def _require_json_shape(value: Any, *, source: str, active: set[int] | None = No
 def _load_yaml_mapping(raw: bytes, *, path: Path) -> Mapping[str, Any]:
     try:
         value = yaml.load(raw.decode("utf-8"), Loader=_UniqueKeyLoader)
-    except (UnicodeDecodeError, yaml.YAMLError, ComplexPortalStageError) as error:
+    except (UnicodeDecodeError, *YAML_ERRORS, ComplexPortalStageError) as error:
         raise ComplexPortalStageError(f"cannot parse trait record {path}: {error}") from error
     if not isinstance(value, Mapping):
         raise ComplexPortalStageError(f"trait record is not a mapping: {path}")

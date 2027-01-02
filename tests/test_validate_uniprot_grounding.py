@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import sys
@@ -1974,7 +1975,17 @@ def test_uniprot_feature_provider_release_must_equal_source_release():
     assert "uniprot_release_mismatch" in observed
 
 
-def test_hierarchy_index_is_built_from_exact_parent_edges(tmp_path):
+def test_hierarchy_index_is_built_from_exact_parent_edges(tmp_path, monkeypatch):
+    import trait_yaml
+
+    loads = []
+    load = yaml.load
+
+    def observe(text, Loader):
+        loads.append(Loader)
+        return load(text, Loader=Loader)
+
+    monkeypatch.setattr(yaml, "load", observe)
     child = tmp_path / "child.yaml"
     child.write_text(
         yaml.safe_dump(
@@ -1995,7 +2006,10 @@ def test_hierarchy_index_is_built_from_exact_parent_edges(tmp_path):
         ),
         encoding="utf-8",
     )
+    value, error = V._load_yaml_value(child)
+    assert error is None and value["identifier"] == "PROSITE:PS_CHILD"
     hierarchy, findings = V.build_hierarchy_index([tmp_path])
+    assert loads == [trait_yaml.YAML_LOADER] * 3
     assert findings == []
     assert hierarchy["PROSITE:PS_CHILD"] == frozenset({"PROSITE:PS00001"})
 
@@ -2430,6 +2444,79 @@ def test_pdb_derived_occurrence_cannot_bypass_sifts():
     )
 
 
+@pytest.mark.parametrize("bad_id", [["not-a-string"], {"id": "not-a-string"}])
+def test_elife_bad_evidence_id_reports_findings_and_continues(tmp_path, bad_id):
+    bad = record(identifier="proteintraitsmech:ELIFE109154_TEST")
+    hit = bad["canonical_examples"][0]["trait_occurrences"][0]
+    evidence = EVIDENCE_REGISTRY[hit["source_evidence_id"]]
+    hit["source_evidence_id"] = bad_id
+    ref = reference()
+    findings = V.validate_record(bad, {ref["protein_id"]: ref}, evidence_registry={})
+    assert "qualified_occurrence_without_evidence" in codes(findings)
+
+    registry = tmp_path / "registry.jsonl"
+    registry.write_text(json.dumps(ref) + "\n")
+    registry_evidence = tmp_path / "evidence.jsonl"
+    registry_evidence.write_text(json.dumps(evidence) + "\n")
+    (tmp_path / "a.yaml").write_text(yaml.safe_dump(bad))
+    other = record(canonical_examples=[example(taxon_label="Wrong organism")])
+    (tmp_path / "b.yaml").write_text(yaml.safe_dump(other))
+    report = tmp_path / "validation.tsv"
+    assert V.main([str(tmp_path), "--registry", str(registry),
+                   "--evidence-registry", str(registry_evidence), "--out", str(report),
+                   "--quiet"]) == 1
+    rows = report.read_text().splitlines()
+    assert any("a.yaml" in row and "qualified_occurrence_without_evidence" in row for row in rows)
+    assert any("b.yaml" in row and "taxon_label_mismatch" in row for row in rows)
+
+
+@pytest.mark.parametrize("bad_id", [["bad"], {"id": "bad"}])
+@pytest.mark.parametrize("trait_id", ["Pfam:PF00001", "MCSA:1", "IEDB:1", "proteintraitsmech:ELIFE109154_1"])
+def test_malformed_occurrence_id_is_a_finding(bad_id, trait_id):
+    claim = occurrence(trait_id=trait_id, source_trait_id=trait_id)
+    if trait_id == "MCSA:1":
+        claim["mapping_method"] = "SOURCE_NATIVE_COORDINATES"
+    claim["source_evidence_id"] = bad_id
+    doc = record(identifier=trait_id, canonical_examples=[example(trait_occurrences=[claim])])
+    findings = V.validate_record(doc, {"UniProtKB:P12345": reference()}, evidence_registry={})
+    assert "qualified_occurrence_without_evidence" in codes(findings)
+
+
+def test_non_mapping_evidence_is_reported_as_unknown():
+    doc = record()
+    key = doc["canonical_examples"][0]["trait_occurrences"][0]["source_evidence_id"]
+    findings = V.validate_record(doc, {"UniProtKB:P12345": reference()}, evidence_registry={key: []})
+    assert "unknown_source_evidence" in codes(findings)
+
+
+@pytest.mark.parametrize("bad_id", [["bad"], {"id": "bad"}])
+def test_cli_keeps_later_findings_after_malformed_occurrence_id(tmp_path, bad_id):
+    claim = occurrence(trait_id="Pfam:PF00001", source_trait_id="Pfam:PF00001")
+    claim["source_evidence_id"] = bad_id
+    first = record(
+        identifier="Pfam:PF00001", trait_category="SEQ_DOMAIN",
+        canonical_examples=[example(trait_occurrences=[claim])],
+    )
+    second = record(canonical_examples=[example(taxon_label="Wrong organism")])
+    key = second["canonical_examples"][0]["trait_occurrences"][0]["source_evidence_id"]
+    registry = tmp_path / "proteins.jsonl"
+    evidence = tmp_path / "evidence.jsonl"
+    registry.write_text(json.dumps(reference()) + "\n", encoding="utf-8")
+    evidence.write_text(json.dumps(EVIDENCE_REGISTRY[key]) + "\n", encoding="utf-8")
+    for name, doc in (("a.yaml", first), ("b.yaml", second)):
+        (tmp_path / name).write_text(yaml.safe_dump(doc), encoding="utf-8")
+    report = tmp_path / "findings.tsv"
+    status = V.main([
+        str(tmp_path), "--registry", str(registry), "--evidence-registry", str(evidence),
+        "--out", str(report), "--quiet",
+    ])
+    assert status == 1
+    with report.open(encoding="utf-8", newline="") as stream:
+        findings = {(Path(row["file"]).name, row["code"]) for row in csv.DictReader(stream, delimiter="\t")}
+    assert ("a.yaml", "qualified_occurrence_without_evidence") in findings
+    assert ("b.yaml", "taxon_label_mismatch") in findings
+
+
 def test_cli_writes_deterministic_tsv_and_fails_false_qualified_claim(tmp_path):
     registry_path = tmp_path / "registry.jsonl"
     registry_path.write_text(json.dumps(reference()) + "\n", encoding="utf-8")
@@ -2732,6 +2819,29 @@ def _sharded_cli_defaults(tmp_path: Path, monkeypatch) -> tuple[Path, Path, Path
         grounding / "qualified_record_bindings.jsonl.d",
         legacy,
     )
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_validation_summary_is_portable_across_checkouts(
+    tmp_path, monkeypatch, capsys, external
+):
+    relative = Path("reports/uniprot-grounding/validation.tsv")
+    captures = []
+    for root in (tmp_path / "first", tmp_path / "second"):
+        evidence, bindings, legacy = _sharded_cli_defaults(root, monkeypatch)
+        _write_sharded_registry(evidence, [])
+        _write_sharded_registry(bindings, [])
+        monkeypatch.setattr(V, "ROOT", root)
+        monkeypatch.setattr(V, "DEFAULT_REPORT", root / relative)
+        output = tmp_path / f"{root.name}-output" / "custom.tsv" if external else root / relative
+        args = ["--out", str(output)] if external else []
+        assert V.main([str(legacy), *args]) == 0
+        captures.append((capsys.readouterr().err, output.read_bytes()))
+
+    assert captures[0] == captures[1]
+    expected = "custom.tsv (external output)" if external else relative
+    assert f"TSV: {expected}\n" in captures[0][0]
+    assert "semantic findings: 0\n" in captures[0][0]
 
 
 def _finding_codes(output: Path) -> set[str]:

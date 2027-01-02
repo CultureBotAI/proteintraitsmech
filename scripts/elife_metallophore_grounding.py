@@ -207,7 +207,7 @@ def record_errors(record: dict, reference: dict, evidence: dict) -> list[tuple[s
 
 
 def resolve_response(fact: dict, response: dict, record: dict) -> dict:
-    from fetch_uniprot_registry import Target, _entry_reference
+    from fetch_uniprot_registry import Target, _entry_reference, entry_fragment_status
     from validate_uniprot_grounding import build_grounding_evidence
 
     body = response["body"]
@@ -216,6 +216,11 @@ def resolve_response(fact: dict, response: dict, record: dict) -> dict:
     if response["headers"].get("x-uniprot-release") != UNIPROT_RELEASE:
         raise ValueError("acquired response release mismatch")
     entry = json.loads(body)
+    fragment, failure = entry_fragment_status(entry)
+    if failure:
+        raise ValueError(failure)
+    if fragment:
+        raise ValueError("a UniProt fragment cannot support a whole-protein example")
     accession = entry["primaryAccession"]
     sequence = fact.get("full_sequence", fact["source_sequence"])
     target = Target("UniProtKB:" + accession, accession, (), len(sequence),

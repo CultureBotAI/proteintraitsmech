@@ -8,6 +8,7 @@ import importlib
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -2073,66 +2074,49 @@ def test_relocated_v2_batch_with_changed_candidate_ledger_fails_closed(tmp_path,
         )
 
 
-def _downgrade_to_v1(prepared: dict[str, Any], root: pathlib.Path) -> None:
-    """Rewrite a v2 generation as the v1 shape: absolute paths and parent inodes."""
-
-    plan_path, receipt_path = prepared["plan"], prepared["receipt"]
-    v2 = json.loads(plan_path.read_text(encoding="utf-8"))
-    namespace = registry._request_plan_args(v2)
-    plan = registry._derive_request_plan(namespace, schema_version=1).plan
-    plan.pop("request_plan_id")
-    for key in ("candidate_artifact", "selector_manifest_artifact", "offline_fixture_artifact"):
-        plan[key]["path"] = str(root / plan[key]["path"])
-    plan["output_paths"] = {role: str(root / path) for role, path in plan["output_paths"].items()}
-    plan["output_parent_bindings"] = {
-        role: {"parent_device": 1, "parent_inode": 2, "parent_path": str(root / _BATCH)}
-        for role in plan["output_paths"]
-    }
-    plan["request_plan_id"] = registry.PLAN_ID_PREFIX + registry._value_sha256(plan)
-    plan_raw = registry.render_request_plan(plan).encode("utf-8")
-    plan_path.write_bytes(plan_raw)
-
-    def mutate(value):
-        value["schema_version"] = 1
-        value["request_plan_id"] = plan["request_plan_id"]
-        value["request_plan_artifact"] = {
-            "path": str(plan_path),
-            "sha256": hashlib.sha256(plan_raw).hexdigest(),
-            "size_bytes": len(plan_raw),
-        }
-        for response, request in zip(value["response_rows"], plan["requests"], strict=True):
-            response["request_id"] = request["request_id"]
-            response["request_url"] = request["request_url"]
-        value["response_rows_sha256"] = registry._value_sha256(value["response_rows"])
-        value["offline_fixture_artifact"] = plan["offline_fixture_artifact"]
-        for role, output in value["outputs"].items():
-            output["path"] = plan["output_paths"][role]
-
-    _rewrite_receipt(receipt_path, mutate)
+def _legacy_batch(root, monkeypatch):
+    """Unmodified offline batch from 70edd6f8458, before the v2 writer (#1090)."""
+    _use_checkout(monkeypatch, root)
+    batch = root / _BATCH
+    shutil.copytree(REPO / "tests/fixtures/uniprot_fetch_v1", batch)
+    return batch / "fetch-plan.json", batch / "fetch-receipt.json"
 
 
 def test_legacy_v1_batch_verifies_in_place_and_after_relocation(tmp_path, monkeypatch, capsys):
     old, new = tmp_path / "worktree-a", tmp_path / "worktree-b"
-    prepared = _checkout_batch(old, monkeypatch)
-    _downgrade_to_v1(prepared, old)
-    plan = json.loads(prepared["plan"].read_text(encoding="utf-8"))
-    assert plan["schema_version"] == 1 and "output_parent_bindings" in plan
-    assert json.loads(prepared["receipt"].read_text(encoding="utf-8"))["schema_version"] == 1
+    plan_path, receipt = _legacy_batch(old, monkeypatch)
+    original = registry.verify_fetch_receipt(receipt_path=receipt, request_plan_path=plan_path)
+    plan = original.request_plan
+    assert plan["schema_version"] == original.receipt["schema_version"] == 1
+    assert "output_parent_bindings" in plan
     assert "fragment" not in plan["request_policy"]["return_fields"]
-    registry.verify_fetch_receipt(
-        receipt_path=prepared["receipt"], request_plan_path=prepared["plan"]
+    # The v1 artifacts are read-only, even with a valid offline response.
+    batch = old / _BATCH
+    args = _dry_args(
+        batch / "B.candidates.jsonl", batch / "selector-manifest.json",
+        batch / "B.registry.jsonl", batch / "B.blocked.tsv",
+        membership=batch / "memberships.jsonl", receipt=receipt,
+        extra=("--offline-responses", str(batch / "B.responses.json")),
     )
-    # A v1 plan stays verifiable but can no longer be applied.
-    assert registry.main(prepared["args"]) == 2
+    assert registry.main([*args, "--request-plan", str(plan_path), "--apply"]) == 2
     assert "can be verified but not applied" in capsys.readouterr().err
 
     old.rename(new)
     _use_checkout(monkeypatch, new)
-    receipt = _relocated(prepared["receipt"], old, new)
-    plan_path = _relocated(prepared["plan"], old, new)
+    receipt = _relocated(receipt, old, new)
+    plan_path = _relocated(plan_path, old, new)
     verified = registry.verify_fetch_receipt(receipt_path=receipt, request_plan_path=plan_path)
     assert verified.artifact_paths["protein_registry"] == new / _BATCH / "B.registry.jsonl"
-    assert verified.request_plan["output_paths"]["fetch_receipt"].startswith(str(old))
+    assert verified.request_plan == plan
+    assert verified.receipt_sha256 == original.receipt_sha256
+
+    output = verified.artifact_paths["protein_registry"]
+    before = output.read_bytes()
+    assert before.count(b"Fixture") == 1
+    output.write_bytes(before.replace(b"Fixture", b"Fixturf"))
+    with pytest.raises(registry.RegistryBuildError, match="bytes do not match receipt"):
+        registry.verify_fetch_receipt(receipt_path=receipt, request_plan_path=plan_path)
+    output.write_bytes(before)
 
     selector = new / _BATCH / "selector-manifest.json"
     selector.write_text(selector.read_text(encoding="utf-8") + " ", encoding="utf-8")
@@ -2142,8 +2126,7 @@ def test_legacy_v1_batch_verifies_in_place_and_after_relocation(tmp_path, monkey
 
 def test_legacy_v1_batch_must_keep_its_repository_relative_location(tmp_path, monkeypatch):
     old, new = tmp_path / "worktree-a", tmp_path / "worktree-b"
-    prepared = _checkout_batch(old, monkeypatch)
-    _downgrade_to_v1(prepared, old)
+    _legacy_batch(old, monkeypatch)
     elsewhere = new / "reports" / "uniprot-grounding" / "moved"
     elsewhere.parent.mkdir(parents=True)
     (old / _BATCH).rename(elsewhere)

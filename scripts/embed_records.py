@@ -35,6 +35,11 @@ import json
 import sys
 from pathlib import Path
 
+if __package__:
+    from .docs_detail import detail_files, read_detail
+else:
+    from docs_detail import detail_files, read_detail
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHARDS = REPO_ROOT / "docs" / "data"
 DETAIL = SHARDS / "detail"
@@ -66,8 +71,8 @@ def load_corpus(mode: str = "full") -> tuple[list[str], list[str]]:
         sys.exit(2)
     # full definition + xrefs live in the per-bucket detail sidecars
     detail: dict = {}
-    for f in glob.glob(str(DETAIL / "*.json")):
-        detail.update(json.load(open(f)))
+    for path in detail_files(DETAIL):
+        detail.update(read_detail(path))
 
     ids, docs = [], []
     n_fallback = 0

@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import folded, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -88,7 +88,7 @@ def one_letter(three): return AA3.get(three, None)
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     ap.add_argument("--min-cleavages", type=int, default=3)
     args = ap.parse_args()
     if not RAW.exists():
@@ -158,9 +158,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: "\n".join(lines) + "\n", dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, "\n".join(lines) + "\n")
             written += 1
 
     total = sum(1 for d in pep.values() if d["n"] >= args.min_cleavages)

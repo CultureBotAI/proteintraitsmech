@@ -41,6 +41,8 @@ from pathlib import Path
 
 import yaml
 
+from trait_yaml import load_trait_yaml
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAITS = REPO_ROOT / "data" / "traits"
 SCHEMA = REPO_ROOT / "src" / "proteintraitsmech" / "schema" / "proteintraitsmech.yaml"
@@ -284,7 +286,7 @@ def main() -> int:
         except ValueError:
             rel = str(p)                       # a --file outside the repo tree
         try:
-            rec = yaml.safe_load(text)
+            rec = load_trait_yaml(text)
         except yaml.YAMLError as e:
             errors.append(f"{rel}: YAML parse error ({e})")
             continue

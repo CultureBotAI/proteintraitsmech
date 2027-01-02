@@ -2,7 +2,8 @@
 
 Inputs are the pinned Git blobs, original profiles, local 2026_03 DAT and catalogued
 canonical FASTA, verified1.json and the matching row in caps1000.json. Run with
-the project Python and --dry-run. The three-field link exists only in memory.
+the project Python, --dry-run, --work-root for the dated archive directories
+and --profiles for the original profiles.jsonl. The link exists only in memory.
 Output is one checked, sequence-free receipt in .temp/registry-1884.json.
 """
 
@@ -37,11 +38,6 @@ RESIDUES = "24b672f3191a5950b3c22cc7838779e17875d49a9c1544d21da98cef64edc6ef"
 LEDGER = "ecdaf87820d9f5afeeb77142f87a9bad24fedd57f105d1be1215f7a0068280db"
 RECORD = "data/traits/sequence/domain/interpro/eh-domain-ipr000261.yaml"
 REGISTRY = "data/grounding/protein_registry.jsonl"
-WORK = Path.home() / "agent-work/ProteinTraitsMech"
-STACK = WORK / "registry-stack-20261223"
-DAT = WORK / "pfam-all-taxa-20261220/inputs/uniprot_sprot.dat.gz"
-CATALOG = WORK / "registry-continuation-20261213/inputs/fasta-catalog.json"
-PROFILES = Path.home() / "Documents/VIMSS/ontology/Mechs/ProteinTraitsMech/data/profiles/profiles.jsonl"
 OUTPUT = ROOT / ".temp/registry-1884.json"
 
 
@@ -55,10 +51,10 @@ def blob(path):
     return git("cat-file", "blob", f"{PIN}:{path}"), oid
 
 
-def dat_entry():
+def dat_entry(dat):
     """Check primary and secondary AC fields across the archive, retaining only P32521."""
     match = None
-    with verified_stream(DAT, HASHES["dat"]) as raw, gzip.open(raw, "rb") as stream:
+    with verified_stream(dat, HASHES["dat"]) as raw, gzip.open(raw, "rb") as stream:
         pending = b""
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             *entries, pending = (pending + block).split(b"\n//\n")
@@ -85,8 +81,8 @@ def dat_entry():
     return seq, digest(match), datetime.strptime(stamp, "%d-%b-%Y").date(), name.strip(), details
 
 
-def fasta_entry():
-    catalog = json.loads(CATALOG.read_bytes())
+def fasta_entry(catalog_path):
+    catalog = json.loads(catalog_path.read_bytes())
     path = Path(catalog["local_path"])
     check(catalog["object_sha256"] == HASHES["fasta"] and
           path.stat().st_size == catalog["size_bytes"], "FASTA catalog mismatch")
@@ -130,10 +126,10 @@ def coverage(record, registry):
     return refs, locations[PID], checks
 
 
-def compare_ledgers(row, hashes):
+def compare_ledgers(row, hashes, stack):
     results = {}
     for name in ("verified1.json", "caps1000.json"):
-        raw = (STACK / name).read_bytes()
+        raw = (stack / name).read_bytes()
         data = json.loads(raw)
         if name == "caps1000.json":
             check(digest(raw) == LEDGER, "reserved ledger digest mismatch")
@@ -157,7 +153,10 @@ def check_checkout():
     check(not changed, "modified audit dependencies")
 
 
-def _control():
+def _control(work_root, profiles):
+    stack = work_root / "registry-stack-20261223"
+    dat = work_root / "pfam-all-taxa-20261220/inputs/uniprot_sprot.dat.gz"
+    catalog = work_root / "registry-continuation-20261213/inputs/fasta-catalog.json"
     raw, record_oid = blob(RECORD)
     registry, registry_oid = blob(REGISTRY)
     check(digest(registry) == HASHES["registry"], "wrong registry digest")
@@ -171,7 +170,7 @@ def _control():
           and example.get("qualification_status", "LEGACY_UNVERIFIED") == "LEGACY_UNVERIFIED"
           and not set((*PIN_FIELDS, "sequence", "features", "trait_occurrences")) & example.keys(),
           "unexpected historical fields")
-    profile, line, profile_hash = indexed_lines(PROFILES, "accession", {PID}, HASHES["profiles"])[PID]
+    profile, line, profile_hash = indexed_lines(profiles, "accession", {PID}, HASHES["profiles"])[PID]
     for key, other in (("taxon_id", "taxon"), ("sequence_length", "length"), ("reviewed", "reviewed"),
                        ("protein_label", "name"), ("taxon_label", "taxon_label")):
         check(equal_json(example[key], ref[key]) and equal_json(ref[key], profile[other]), key)
@@ -179,8 +178,8 @@ def _control():
     stored = example["family_classifications"]
     check(stored == families[:_MAX_CLASSIFICATIONS] and TRAIT in stored
           and profile["axes"][TRAIT] == "SEQUENCE", "classification or membership drift")
-    seq, dat_hash, changed, name, evidence = dat_entry()
-    fasta, fasta_hash, fasta_path = fasta_entry()
+    seq, dat_hash, changed, name, evidence = dat_entry(dat)
+    fasta, fasta_hash, fasta_path = fasta_entry(catalog)
     check(seq == fasta == ref["sequence"].encode("ascii") and len(seq) == ref["sequence_length"] == 1480
           and digest(seq) == RESIDUES == ref["sequence_sha256"], "residue mismatch")
     check(name == ref["protein_label"] and ref["taxon_id"] == TAXON and ref["reviewed"] is True
@@ -199,10 +198,10 @@ def _control():
     hashes = {"registry_sha256": digest(registry), "profiles_sha256": HASHES["profiles"],
               "dat_gz_sha256": HASHES["dat"], "fasta_gz_sha256": HASHES["fasta"]}
     return {"commit": PIN, "receipt_commit": PRIOR, "dry_run": True, "rows": [row],
-            "comparisons": compare_ledgers(row, hashes), "verified_input_digests": hashes,
+            "comparisons": compare_ledgers(row, hashes, stack), "verified_input_digests": hashes,
             "record_blob": record_oid, "registry_blob": registry_oid, "registry_path": REGISTRY,
-            "paths": {"profiles": str(PROFILES), "dat": str(DAT), "fasta_catalog": str(CATALOG),
-                      "fasta": str(fasta_path), "receipts": str(STACK)},
+            "paths": {"profiles": str(profiles), "dat": str(dat), "fasta_catalog": str(catalog),
+                      "fasta": str(fasta_path), "receipts": str(stack)},
             "profile_line": line, "registry_line": reg_line, "fasta_row_sha256": fasta_hash,
             "row_hash_scope": "Raw bytes including line endings and DAT terminator or FASTA header",
             "sequence_length": len(seq), "reviewed": True, "equal_residues": ["DAT", "FASTA", "registry"],
@@ -218,13 +217,13 @@ def _control():
                        "links_applied": 0, "gaps_closed": 0, "qualifications": 0}}
 
 
-def write_receipt():
+def write_receipt(work_root, profiles):
     check_checkout()
     # Reject stale output and aliases before scanning either archive.
     check(OUTPUT.parent.resolve() == ROOT / ".temp", "unexpected receipt directory")
     OUTPUT.parent.mkdir(mode=0o700, exist_ok=True)
     check(not OUTPUT.is_symlink() and not OUTPUT.exists(), "receipt already exists")
-    receipt = _control()
+    receipt = _control(work_root, profiles)
     payload = (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode()
     check(OUTPUT.parent.resolve() == ROOT / ".temp", "unexpected receipt directory")
     with OUTPUT.open("xb") as handle:
@@ -235,8 +234,18 @@ def write_receipt():
     print(OUTPUT.relative_to(ROOT), digest(saved), "verified one dry-run row")
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", required=True, action="store_true")
-    parser.parse_args()
-    write_receipt()
+    parser.add_argument("--work-root", type=Path, required=True, help="Dated archive root")
+    parser.add_argument("--profiles", type=Path, required=True, help="Original profiles.jsonl")
+    args = parser.parse_args()
+    if not args.work_root.is_dir():
+        parser.error(f"--work-root must name an archive directory: {args.work_root}")
+    if not args.profiles.is_file():
+        parser.error(f"--profiles must name the original profiles.jsonl file: {args.profiles}")
+    write_receipt(args.work_root.resolve(), args.profiles.resolve())
+
+
+if __name__ == "__main__":
+    main()

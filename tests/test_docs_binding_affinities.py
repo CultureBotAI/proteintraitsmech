@@ -1,5 +1,6 @@
 """Exercise the production shard writer and the affinity disclosure on GO:0005509."""
 
+import gzip
 import importlib.util
 import json
 from pathlib import Path
@@ -46,7 +47,7 @@ def test_binding_affinity_is_lossless_and_detail_only(preview):
     records = json.loads((directory / "data" / shard).read_text())
     assert len(records) == 1
     assert "affinities" not in records[0]
-    detail = json.loads((directory / "data" / records[0]["df"]).read_text())
+    detail = json.loads(gzip.decompress((directory / "data" / records[0]["df"]).read_bytes()))
     assert detail["GO:0005509"]["affinities"] == source["experimental_binding_affinities"]
     assert any(obs["target_protein_id"] == "UniProtKB:P12814" for obs in detail["GO:0005509"]["affinities"])
 

@@ -26,7 +26,6 @@ detection_methods:
   recipe: java -Xmx4g -cp ./lib -jar ./caver.jar -home . -pdb {input} -conf config.txt -out {output}
   edam_operation: EDAM:operation_2406
   evidence_code: ECO:0007669
-
 evidence:
 - reference: PMID:23093919
   notes: CAVER computes candidate pathways between internal regions and exterior solvent. The method
@@ -50,13 +49,18 @@ curation_history:
     Retained scoped evidence and method limits; no canonical protein qualification or human REVIEWED
     status conferred.
   llm_assisted: true
+- timestamp: '2027-01-01T16:25:28Z'
+  curator: codex-gpt-6-astra
+  action: EDIT
+  changes: Reclassified the detection guidance from KNOWLEDGE_GAP to INTERPRETATION (#2021).
+  llm_assisted: true
 discussions:
 - discussion_id: STRUCTURE_20261028_CAVITY_SUBSTRATE_ACCESS_TUNNEL_DETECTION
   prompt: A computed route becomes an access tunnel only with evidence connecting it to substrate/product
     transport. CAVER {input} is a PDB-file directory; config.txt requires a starting point and stated
     probe/shell/clustering parameters. Dynamics, gating and ligand chemistry can invalidate a path suggested
     by one static model.
-  kind: KNOWLEDGE_GAP
+  kind: INTERPRETATION
   status: OPEN
   attaches_to:
   - detection_methods

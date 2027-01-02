@@ -33,7 +33,7 @@ import stage_biolip_sifts_mappings as mapper
 from build_ecod_sifts_candidates import EcodSiftsError
 from fetch_uniprot_registry import (
     REQUEST_HEADERS,
-    RETURN_FIELDS,
+    REGISTRY_RETURN_FIELDS,
     UNIPROT_SEARCH,
     NetworkClient,
     OfflineClient,
@@ -52,6 +52,7 @@ from fetch_uniprot_registry import (
     _response_receipt_row,
     _validate_staging_output_paths,
     _value_sha256,
+    entry_fragment_status,
 )
 from uniprot_membership_snapshot import (
     MembershipSnapshotError,
@@ -874,7 +875,7 @@ def _derive_request_plan(args: argparse.Namespace) -> PreparedPlan:
         )
     target_rows = [_target_projection(target) for target in targets]
     requests = [
-        _request_projection(index, chunk)
+        _request_projection(index, chunk, return_fields=REGISTRY_RETURN_FIELDS)
         for index, chunk in enumerate(_chunks(targets, args.batch_size), 1)
     ]
     plan: dict[str, Any] = {
@@ -918,7 +919,7 @@ def _derive_request_plan(args: argparse.Namespace) -> PreparedPlan:
             "format": "json",
             "page_size": 500,
             "include_isoform": True,
-            "return_fields": list(RETURN_FIELDS),
+            "return_fields": list(REGISTRY_RETURN_FIELDS),
             "batch_size": args.batch_size,
             "response_release_header": "x-uniprot-release",
         },
@@ -1163,9 +1164,10 @@ def _fetch_outputs(
     *, args: argparse.Namespace, prepared: PreparedPlan, supplied_plan: Mapping[str, Any]
 ) -> tuple[str, str, str, str, str, int, int, int, int]:
     client = (
-        OfflineClient(prepared.offline_fixture)
+        OfflineClient(prepared.offline_fixture, return_fields=REGISTRY_RETURN_FIELDS)
         if prepared.offline_fixture is not None
         else NetworkClient(
+            return_fields=REGISTRY_RETURN_FIELDS,
             timeout=args.timeout,
             retries=args.retries,
             interval=args.request_interval,
@@ -1249,6 +1251,9 @@ def _fetch_outputs(
                 )
                 continue
             reference, failures = _entry_reference(matches[0], target, release)
+            fragment, failure = entry_fragment_status(matches[0])
+            if failure:
+                failures.append(failure)
             if failures:
                 blocked.append(
                     _blocked_row(target, "REFERENCE_VALIDATION_FAILED", "; ".join(failures))
@@ -1256,6 +1261,7 @@ def _fetch_outputs(
                 continue
             if reference is None:
                 raise RegistryBuildError("internal error: valid UniProt entry made no reference")
+            reference["fragment"] = fragment
             residue_failures = _validate_mapped_residues(
                 reference,
                 target,

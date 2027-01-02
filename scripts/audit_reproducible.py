@@ -21,6 +21,7 @@ drift could hide inside the same total.
 So this compares PARSED graphs and reports what differs:
 
     reproduces          some claiming config would emit exactly this graph
+    order               same edges and evidence in a different sequence
     description         only the graph-level prose moved (config text evolved)
     evidence            an edge's evidence differs -- a snippet, reference or note
     structure           nodes or edges differ: the graph itself is not the same
@@ -85,29 +86,41 @@ LABEL = re.compile(r'^label:\s*"?(.+?)"?\s*$', re.M)
 # rather than assumed.
 OWNED = ("graph_id: resistance\n", "curator: edison-causal-graphs")
 
-BUCKETS = ("reproduces", "description", "evidence", "structure", "uncovered",
-           "orphaned", "failed")
-DRIFT_BUCKETS = ("description", "evidence", "structure", "orphaned")
+COMPARABLE_DRIFT = ("order", "description", "evidence", "structure")
+DRIFT_BUCKETS = (*COMPARABLE_DRIFT, "orphaned")
+BUCKETS = ("reproduces", *COMPARABLE_DRIFT, "uncovered", "orphaned", "failed")
 
 
 def classify(old: dict, new: dict) -> str:
     """Which bucket a record's difference falls in. `old`/`new` are parsed graphs."""
     if old == new:
         return "reproduces"
-    differing = {k for k in set(old) | set(new) if old.get(k) != new.get(k)}
+    differing = (old.keys() ^ new.keys()) | {k for k in old.keys() & new.keys() if old[k] != new[k]}
+
+    def edges(graph, *, evidence=True):
+        # Compare a multiset, including the endpoints, predicate and any qualifiers.
+        # Parallel edges may share a triple and differ only in their evidence.
+        return Counter(
+            json.dumps(edge if evidence else {k: v for k, v in edge.items() if k != "evidence"},
+                       sort_keys=True)
+            for edge in graph["edges"]
+        )
+
+    if "edges" in differing and isinstance(old.get("edges"), list) and isinstance(new.get("edges"), list):
+        if edges(old) == edges(new):
+            differing.remove("edges")
+        elif differing == {"edges"} and edges(old, evidence=False) == edges(new, evidence=False):
+            return "evidence"
+    if not differing:
+        # Equal multisets still change the emitted graph fingerprint when reordered.
+        return "order"
     if differing <= {"description", "title"}:
         return "description"
-    if differing == {"edges"}:
-        oe, ne = old.get("edges") or [], new.get("edges") or []
-        if len(oe) == len(ne) and all(
-                {f for f in set(a) | set(b) if a.get(f) != b.get(f)} <= {"evidence"}
-                for a, b in zip(oe, ne)):
-            return "evidence"
     return "structure"
 
 
-RANK = {"reproduces": 0, "description": 1, "evidence": 2, "structure": 3,
-        "uncovered": 4, "failed": 5, "orphaned": 6}
+RANK = {name: rank for rank, name in enumerate(
+    ("reproduces", *COMPARABLE_DRIFT, "uncovered", "failed", "orphaned"))}
 
 
 def audit(terms: dict, names: dict, aro_dir: Path):
@@ -163,6 +176,7 @@ def audit(terms: dict, names: dict, aro_dir: Path):
                 mech, drug = P.D.parse_relations(text)
                 with contextlib.redirect_stdout(io.StringIO()):
                     new = P.promoted_graph_dict(ident, label, mech, drug, names, cfg, terms)
+                    P.preserve_participation_caveats(new, [old])
             except P.UncoveredMechanism:
                 bucket = "uncovered"
             except Exception:
@@ -178,20 +192,17 @@ def audit(terms: dict, names: dict, aro_dir: Path):
     return rows, counts, claims
 
 
-def baseline_key(bucket: str, ident: str, path: Path) -> str:
+def baseline_key(bucket: str, ident: str) -> str:
     """One key per drifted record. The BUCKET is in the key deliberately: a record moving
     from `description` to `structure` is a new fact, not the same one."""
-    try:
-        rel = str(path.relative_to(ROOT))
-    except ValueError:
-        rel = str(path)
-    return f"{bucket}|{ident}|{rel}"
+    return f"{bucket}|{ident}"
 
 
 def diff_baseline(current: dict, known: dict) -> tuple[list, list]:
     """(fixed, new) by key. Same shape as `audit_snippets.diff_baseline`."""
-    return (sorted(k for k in known if k not in current),
-            sorted(k for k in current if k not in known))
+    # Older pins appended the path. A filename is only a display hint.
+    known_ids = {"|".join(key.split("|", 2)[:2]) for key in known}
+    return sorted(known_ids - current.keys()), sorted(current.keys() - known_ids)
 
 
 
@@ -199,7 +210,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--max-drift", type=int, default=None,
-                    help="exit 1 if description+evidence+structure exceed N (a CEILING)")
+                    help=f"exit 1 if total drift ({', '.join(DRIFT_BUCKETS)}) exceeds N")
     ap.add_argument("--baseline", default="",
                     help="JSON pinning each known drifted record, so a swap fails at an "
                          "unchanged count (#411)")
@@ -245,12 +256,13 @@ def main() -> int:
     comparable = drift + counts["reproduces"]
     print(f"\nDRIFTED: {drift:,} of {comparable:,} comparable "
           f"({100 * drift / comparable:.1f}%)" if comparable else "\nDRIFTED: 0")
-    for bucket in ("failed", "orphaned", "structure", "evidence", "description"):
+    for bucket in ("failed", "orphaned", *reversed(COMPARABLE_DRIFT)):
         for b, ident, path in [r for r in rows if r[0] == bucket][:args.show]:
             print(f"  {b:<12} {ident}  {path.name}")
 
-    current = {baseline_key(b, i, p): 1 for b, i, p in rows
-               if b in ("description", "evidence", "structure")}
+    paths = {baseline_key(b, i): p.relative_to(ROOT) if p.is_relative_to(ROOT) else p
+             for b, i, p in rows if b in COMPARABLE_DRIFT}
+    current = dict.fromkeys(paths, 1)
     rc = 0
     if counts["failed"]:
         # Never expected, and gated apart from the ceiling on purpose: a crash must not be
@@ -276,7 +288,7 @@ def main() -> int:
             print(f"\nbaseline: {len(was):,} -> {len(current):,}  "
                   f"({len(fixed):,} FIXED, {len(new):,} NEW)")
             for k in new[:args.show]:
-                print(f"  NEW    {k}")
+                print(f"  NEW    {k}  {paths[k]}")
             bpath.parent.mkdir(parents=True, exist_ok=True)
             bpath.write_text(json.dumps(current, indent=1, sort_keys=True) + "\n",
                              encoding="utf-8")
@@ -292,7 +304,7 @@ def main() -> int:
         fixed, new = diff_baseline(current, known)
         print(f"\nbaseline: {len(known):,} known · {len(fixed):,} FIXED · {len(new):,} NEW")
         for k in new[:args.show]:
-            print(f"  NEW    {k}")
+            print(f"  NEW    {k}  {paths[k]}")
         if new:
             print(f"\nFAIL: {len(new)} record(s) newly differ from the config that claims "
                   f"them. Re-promote them, or bless them with --update-baseline and say "

@@ -53,8 +53,14 @@
     layout.append(nav, pane);
     container.classList.add("mech-tree");
     container.replaceChildren(layout, announcement);
+    function routeKey(hash) {
+      const params = new URLSearchParams(hash.slice(1));
+      params.sort();
+      return params.toString();
+    }
+
     function navigate(hash) {
-      if (hash !== (location.hash || "#")) {
+      if (routeKey(hash) !== routeKey(location.hash)) {
         history.pushState({mechTreeFrom: location.hash || "#"}, "", hash);
       }
       route(true);
@@ -94,7 +100,7 @@
       const shortBranch = groups.find(group => group.children.length > 0 && group.children.length <= 2);
       for (const group of groups) {
         const branch = element("details", "mt-branch");
-        branch.open = groups.length === 1 || group === shortBranch;
+        branch.open = (groups.length === 1 && group.children.length > 0) || group === shortBranch;
         const summary = element("summary", "mt-group");
         summary.append(element("span", "mt-group-label", group.label),
           element("span", "mt-count", fmt(group.count)));
@@ -173,7 +179,9 @@
         back.addEventListener("click", () => history.back());
         context.append(back);
       }
-      context.append(routeLink(state.category ? "Return to category" : "Category overview", {...state, record: ""}));
+      const origin = groups.find(g => g.id === state.group)?.children.find(c => c.id === state.category);
+      context.append(routeLink(origin ? "Return to category · " + origin.label : "Category overview",
+        {...state, record: ""}));
       return context;
     }
 
@@ -195,11 +203,18 @@
         items.append(item);
       }
       const name = heading(record.label || record.id);
+      const group = groups.find(g => g.id === record.group);
+      const categories = Array.isArray(record.categories) ? record.categories : [];
+      const membership = categories.length ? element("p", "mt-membership",
+        (group ? "Categories in " + group.label : "Categories") + ": " +
+        categories.map(id => group?.children.find(c => c.id === id)?.label || id).join(", ")) : null;
       const recordURL = sourceLink("Open full record", record.url);
       const relationships = element("h3", "", "Outgoing relationships");
-      const note = adapter.relationshipsNote || "No outgoing relationships are listed for this record.";
-      return [recordContext(state), name, element("p", "mt-id mt-primary-id", record.id), recordURL,
-        relationships, record.relations.length ? items : element("p", "mt-muted", note)];
+      const note = adapter.relationshipsNote;
+      const emptyMessage = typeof note === "string" && note.trim()
+        ? note : "No outgoing relationships are listed for this record.";
+      return [recordContext(state), name, element("p", "mt-id mt-primary-id", record.id), membership, recordURL,
+        relationships, record.relations.length ? items : element("p", "mt-muted", emptyMessage)];
     }
 
     async function route(focus = false) {
@@ -210,9 +225,9 @@
       const page = Number(params.get("page")) || 1;
       const state = {group: group?.id, category: category?.id, page: Number.isSafeInteger(page) && page >= 1 ? page : 1};
       for (const b of branches) {
-        if (b.id === group?.id) b.branch.open = true;
+        if (b.id === group?.id && b.links.size) b.branch.open = true;
         for (const [id, link] of b.links) {
-          if (b.id === group?.id && id === category?.id) link.setAttribute("aria-current", "true");
+          if (!params.get("record") && b.id === group?.id && id === category?.id) link.setAttribute("aria-current", "true");
           else link.removeAttribute("aria-current");
         }
       }
@@ -270,18 +285,18 @@
       }
     }
 
-    async function start() {
+    async function start(focus = false) {
       nav.replaceChildren();
       show(element("p", "mt-muted", "Loading categories…"));
       try {
         groups = await adapter.groups();
         buildNavigation();
       } catch {
-        show(failure("The category tree could not be loaded.", start));
+        show(failure("The category tree could not be loaded.", () => start(true)));
         return;
       }
       window.addEventListener("hashchange", () => route(true));
-      route();
+      route(focus);
     }
     start();
   }

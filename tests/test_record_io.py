@@ -983,6 +983,23 @@ def test_graphs_survive_on_a_record_that_still_looks_pristine():
     assert out["evidence"][0]["reference"] == "PMID:1"
 
 
+@pytest.mark.parametrize("indent", ["", "  "])
+def test_list_union_keeps_the_existing_item_indent(indent):
+    existing = f"xrefs:\n{indent}- DeltaMass:0\n{indent}- PMID:11857757\n"
+    fresh = "xrefs:\n- PMID:11857757\n- Unimod:162\n"
+    merged = merge_on_reseed(existing, fresh)
+    assert merged == existing + f"{indent}- Unimod:162\n"
+    assert merge_on_reseed(merged, fresh) == merged
+
+
+def test_list_union_keeps_multiline_mapping_indent():
+    existing = "trait_relations:\n  - predicate: p\n    object: X:1\n"
+    fresh = "trait_relations:\n- predicate: p\n  object: X:2\n"
+    merged = merge_on_reseed(existing, fresh)
+    assert merged == existing + "  - predicate: p\n    object: X:2\n"
+    assert yaml.safe_load(merged)["trait_relations"][1]["object"] == "X:2"
+
+
 def test_definitions_are_merged_not_replaced():
     existing = CURATED.replace(
         "license: CC0",
@@ -1311,6 +1328,48 @@ license: CC0
 """
 
 
+@pytest.mark.parametrize("prefix,acc,stub", [
+    ("HAMAP", "MF_00001", "HAMAP signature name (composed; no curated InterPro abstract)"),
+    ("PANTHER", "PTHR11111",
+     "PANTHER 19.0 (composed from the family name and its GO / protein-class annotations)"),
+])
+def test_reseed_refreshes_only_the_members_own_sources(tmp_path, prefix, acc, stub):
+    import seed_interpro_members
+    import seed_panther
+
+    path = tmp_path / "example.yaml"
+
+    def record(source, text, status="SEEDED"):
+        return yaml.safe_dump({
+            "identifier": f"{prefix}:{acc}", "definition": text, "definition_source": source,
+            "definitions": [{"text": text, "source": source}], "mapping_status": status,
+        })
+
+    abstract = f"InterPro:IPR000001 abstract ({prefix} {acc} is a member signature)"
+    fresh = record(abstract, "New abstract")
+    owned = (seed_panther.definition_sources(acc) if prefix == "PANTHER"
+             else seed_interpro_members.definition_sources(prefix, acc))
+    for old in (stub, abstract.replace("IPR000001", "IPR000002")):
+        path.write_text(record(old, "Old text"))
+        before = path.read_bytes()
+        preview = write_record(path, fresh, owned_sources=owned, dry_run=True)
+        assert path.read_bytes() == before
+        write_record(path, fresh, owned_sources=owned)
+        assert preview == path.read_text()
+        assert yaml.safe_load(path.read_text()) == yaml.safe_load(fresh)
+
+    for source, status in [(stub, "REVIEWED"), ("Enricher", "SEEDED"),
+                           (abstract.replace(acc, "OTHER"), "SEEDED")]:
+        path.write_text(record(source, "Protected", status))
+        before = path.read_bytes()
+        preview = write_record(path, fresh, owned_sources=owned, dry_run=True)
+        assert path.read_bytes() == before
+        write_record(path, fresh, owned_sources=owned)
+        assert preview == path.read_text()
+        kept = yaml.safe_load(path.read_text())
+        assert (kept["definition"], kept["definition_source"]) == ("Protected", source)
+
+
 def test_a_force_reseed_no_longer_reverts_an_enriched_definition():
     """The measured defect: seed_pfam.py --force shortened 27,784 definitions, e.g.
     atrophin-1 from 1,043 characters of InterPro abstract to a 68-character stub."""
@@ -1442,6 +1501,17 @@ def test_a_curated_record_is_still_handled_by_rule_2():
     assert out["mapping_status"] == "PROPOSED"
     assert out["definition"].strip() == "a real curated definition"
     assert out["causal_graphs"] and out["curation_history"]
+
+
+def test_definition_source_refuses_duplicate_keys():
+    with pytest.raises(DuplicateKeyError, match="definition_source"):
+        definition_source("definition_source: first\ndefinition_source: second\n")
+
+
+@pytest.mark.parametrize("value", ["Pfam # note", "'A # B' # note", r'"a\"b\nc"'])
+def test_definition_source_reads_the_yaml_value(value):
+    text = f"definition_source: {value}\n"
+    assert definition_source(text) == yaml.safe_load(text)["definition_source"]
 
 
 def test_definition_source_is_read_from_a_folded_or_quoted_scalar():
@@ -1660,3 +1730,79 @@ def test_default_promote_sibling_prefers_stem_prefixed_batch_registries(tmp_path
         is None
     )
 
+
+def test_reseed_append_stays_inside_the_document():
+    old = 'xrefs:\n  - "A:1"  # keep\n...\n'
+    result = merge_on_reseed(old, "xrefs:\n- B:2\n")
+    assert result == old.replace("...", "  - B:2\n...")
+    assert yaml.safe_load(result) == {"xrefs": ["A:1", "B:2"]}
+
+
+@pytest.mark.parametrize("indent", ["  ", ""])
+def test_forced_reseed_appends_without_reformatting_existing_list(tmp_path, indent):
+    from record_io import write_record
+
+    record = tmp_path / "example.yaml"
+    original = ("identifier: EX:1\nxrefs:\n"
+                f'{indent}- "A:1"  # retain this note\n{indent}- B:2\n'
+                "license: CC0\n")
+    record.write_text(original)
+    fresh = "identifier: EX:1\nxrefs:\n- A:1\n- B:2\n- C:3\nlicense: CC0\n"
+    write_record(record, fresh)
+    expected = original.replace("license:", f"{indent}- C:3\nlicense:").encode()
+    assert record.read_bytes() == expected
+    assert yaml.safe_load(expected)["xrefs"] == ["A:1", "B:2", "C:3"]
+    write_record(record, fresh)
+    assert record.read_bytes() == expected
+
+
+@pytest.mark.parametrize("second", ['"definition_source":', '? definition_source\n:',
+                                    r'"definition\u005fsource":'])
+def test_quoted_source_duplicate_is_also_ambiguous(tmp_path, second):
+    path = tmp_path / "one.yaml"
+    old = f"definition_source: first\n{second} second\ncuration_history: []\n"
+    path.write_text(old)
+    with pytest.raises(DuplicateKeyError):
+        write_record(path, "definition_source: new\n")
+    assert path.read_text() == old
+
+
+@pytest.mark.parametrize("existing", [None, "identifier: EX:1\n", "definition_source: Old\n"])
+@pytest.mark.parametrize("refresh", [False, True])
+def test_ambiguous_seed_never_reaches_disk(tmp_path, monkeypatch, existing, refresh):
+    path = tmp_path / "example.yaml"
+    if existing:
+        path.write_text(existing)
+    if refresh:
+        monkeypatch.setenv("PTM_RESEED_REFRESH_DEFINITIONS", "1")
+    seed = "identifier: EX:1\ndefinition_source: One\ndefinition_source: Two\n"
+    with pytest.raises(DuplicateKeyError, match="definition_source"):
+        write_record(path, seed)
+    assert (path.read_text() if path.exists() else None) == existing
+
+
+def test_curated_panther_reseed_only_suppresses_the_superseded_name_stub():
+    from seed_panther import COMPOSED_SOURCE, SUBFAMILY_SOURCE, compose_definition
+
+    stub = compose_definition("PTHR99999", "Example", dict(classes=[], mf=[], bp=[], cc=[]))
+    full = stub + " Additional shared subfamily annotations."
+
+    def entry(text, source):
+        return dict(kind="GENERAL", method="GENERATED", text=text, source=source)
+
+    common = {"identifier": "PANTHER:PTHR99999", "mapping_status": "SEEDED"}
+    original = dict(common, definition=full, definition_source=SUBFAMILY_SOURCE,
+                    definitions=[entry(full, SUBFAMILY_SOURCE)], curation_history=[{"action": "edit"}])
+    extra = entry("Independent annotation", "Another source")
+    fresh = dict(common, definition=stub, definition_source=COMPOSED_SOURCE,
+                 definitions=[entry(stub, COMPOSED_SOURCE), extra])
+
+    def merge():
+        return yaml.safe_load(merge_on_reseed(yaml.safe_dump(original), yaml.safe_dump(fresh)))
+
+    result = merge()
+    assert result["definition"] == full
+    assert result["curation_history"] == original["curation_history"]
+    assert result["definitions"] == original["definitions"] + [extra]
+    fresh["definitions"][0]["text"] += " New family annotations."
+    assert merge()["definitions"] == original["definitions"] + fresh["definitions"]

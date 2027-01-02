@@ -4,9 +4,9 @@
 The IEDB epitope table (`epitope_full_v3.csv`) is one row per epitope (already
 aggregated across assays), so each row is close to a reusable trait class. To keep
 records class-native and groundable, we seed only **linear peptide** epitopes that
-carry a **UniProt source-antigen** (`Molecule Parent IRI`) and a clean amino-acid
+carry a **UniProt molecule parent** (`Molecule Parent IRI`) and a clean amino-acid
 sequence, capped by `--limit` (the export holds ~2M epitopes). Each epitope class
-carries its peptide as `sequence_pattern`, the antigen as an `xref` +
+carries its peptide as `sequence_pattern`, the parent as an `xref` +
 `canonical_example`. Discontinuous/conformational and modified epitopes are
 skipped (not a linear-sequence class).
 
@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import folded, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -62,8 +62,8 @@ def build_yaml(epid, seq, antigen, acc, organism):
             lines.append(f"    protein_label: {yaml_escape(antigen)}")
         if organism:
             lines.append(f"    taxon_label: {yaml_escape(organism)}")
-        lines += ["    note: IEDB source antigen for this epitope",
-                  "    source: CURATOR"]
+        # No ExampleSource value describes a parent imported from the export.
+        lines.append("    note: IEDB Molecule Parent for this epitope")
     lines.append(f"license: {yaml_escape(LICENSE)}")
     return "\n".join(lines) + "\n"
 
@@ -71,7 +71,7 @@ def build_yaml(epid, seq, antigen, acc, organism):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     ap.add_argument("--limit", type=int, default=20000,
                     help="cap epitope records (export holds ~2M). 0 = all.")
     args = ap.parse_args()
@@ -109,9 +109,9 @@ def main() -> int:
             if path.exists() and not args.force:
                 skipped += 1
                 continue
+            write_record(path, lambda: build_yaml(epid, seq, row[11].strip(), acc, row[13].strip()),
+                         dry_run=not args.apply)
             if args.apply:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                write_record(path, build_yaml(epid, seq, row[11].strip(), acc, row[13].strip()))
                 written += 1
 
     print(f"IEDB: {kept} linear-peptide epitope classes (UniProt-grounded, capped "

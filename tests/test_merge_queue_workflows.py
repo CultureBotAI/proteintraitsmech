@@ -26,8 +26,11 @@ def test_required_workflow_reports_for_every_pr_and_merge_group(filename):
     concurrency = document["concurrency"]
     assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
     assert "github.run_id" in concurrency["group"]
-    for job in document["jobs"].values():
-        assert "if" not in job, "a required job must not skip the queue commit"
+    for job_id, job in document["jobs"].items():
+        if filename == "checks.yml" and job_id == "checks":
+            assert job["if"] == "${{ always() }}"
+        else:
+            assert "if" not in job, "a required job must not skip the queue commit"
         for step in job.get("steps", []):
             if step.get("uses", "").startswith("actions/checkout@"):
                 assert "ref" not in step.get("with", {}), (
@@ -53,6 +56,33 @@ def test_required_job_contexts_remain_stable():
                     )
             else:
                 observed.append(job.get("name", job_id))
+        if filename == "checks.yml":
+            expected = [*expected, "audits", "tests"]
+            worker = document["jobs"]["tests"]
+            assert worker["strategy"] == {"fail-fast": False, "matrix": {"part": [1, 2, 3]}}
+            assert not worker.get("continue-on-error")
+            assert not document["jobs"]["audits"].get("continue-on-error")
+            assert set(worker["outputs"]) == {"part1", "part2", "part3"}
+            runs = [s["run"] for s in worker["steps"]
+                    if "run" in s and "if" not in s and not s.get("continue-on-error")]
+            assert 'just test --ci-part=${{ matrix.part }} --durations=20' in runs
+            gate = document["jobs"]["checks"]
+            assert gate["needs"] == ["audits", "tests"]
+            assert not gate.get("continue-on-error")
+            step, = gate["steps"]
+            assert "if" not in step and not step.get("continue-on-error")
+            # Run the actual shell guard with each dependency absent in turn.
+            values = {"needs.audits.result": "success", "needs.tests.result": "success"}
+            for part in (1, 2, 3):
+                key = f"part{part}"
+                assert worker["outputs"][key] == "${{ steps.done.outputs." + key + " }}"
+                values["needs.tests.outputs." + key] = "ok"
+            for missing in (None, *values):
+                command = step["run"]
+                for key, value in values.items():
+                    command = command.replace("${{ " + key + " }}", "" if key == missing else value)
+                result = subprocess.run(["bash", "-c", command])
+                assert (result.returncode == 0) == (missing is None)
         assert sorted(observed) == sorted(expected)
 
 
@@ -73,3 +103,13 @@ def test_merge_group_validates_the_full_corpus_without_pr_fields(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert output.read_text().splitlines() == ["mode=full", "changed_count=0"]
+
+
+def test_checks_installs_dev_dependencies_from_the_committed_lock():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/checks.yml").read_text())
+    for job in ("audits", "tests"):
+        commands = [step.get("run", "").split() for step in workflow["jobs"][job]["steps"]]
+        syncs = [cmd for cmd in commands if cmd[:2] == ["uv", "sync"]]
+        assert syncs
+        for cmd in syncs:
+            assert "--locked" in cmd and cmd[cmd.index("--extra") + 1] == "dev"

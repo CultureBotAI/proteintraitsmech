@@ -122,6 +122,34 @@ def test_on_edge_still_narrows_the_near_matcher():
                                         "snippet": drifted}) is None
 
 
+def test_caro_keeps_its_own_evidence():
+    text = (SNIPPETS.ARO_DIR / "caro-aro3003808.yaml").read_text(encoding="utf-8")
+    record = yaml.safe_load(text)
+    own = {(edge["subject"], edge["object"])
+           for graph in record["causal_graphs"] for edge in graph["edges"]
+           for ev in edge["evidence"] if ev["reference"] == record["identifier"]}
+    assert {("determinant", "resistance"), ("determinant", "influx")} <= own
+    out, _, count, cannot = SNIPPETS.repair_record(text)
+    assert (out, count, cannot) == (None, 0, {})
+
+
+@pytest.mark.parametrize("target", ["resistance", "influx"])
+def test_caro_example_only_applies_to_other_records(target):
+    rep = next(r for r in SNIPPETS.REPAIRS if r.get("on_edge") == ("determinant", target))
+    other = _record(rep["ref_from"], rep["old"], obj=target)
+    out, _, count, cannot = SNIPPETS.repair_record(other)
+    assert (count, cannot) == (1, {})
+    item = yaml.safe_load(out)["causal_graphs"][0]["edges"][0]["evidence"][0]
+    assert item["reference"] == rep["ref_to"]
+    assert item["snippet"] == rep["new"]
+
+    drift = _record(rep["ref_from"], rep["old"] + " Extra.", obj=target)
+    assert SNIPPETS.repair_record(drift)[3] == {"drifted": 1}
+    own = drift.replace("identifier: ARO:1", f'identifier: "{rep["ref_from"]}"')
+    out, _, count, cannot = SNIPPETS.repair_record(own)
+    assert (out, count, cannot) == (None, 0, {})
+
+
 def test_the_corpus_has_no_stranded_snippets_today():
     """The claim in the module comment, asserted rather than asserted-in-prose. If this
     breaks, a snippet drifted and the repair table no longer covers it."""
@@ -133,18 +161,21 @@ def test_the_corpus_has_no_stranded_snippets_today():
     # 7,211 records to answer a question about three strings, and was the slowest test in
     # the repo at 139s.
     refs = {r["ref_from"] for r in SNIPPETS.REPAIRS}
-    stranded, examined = [], 0
+    stranded, proposed, examined = [], [], 0
     for path in sorted(aro.glob("*.yaml")):
         text = path.read_text(encoding="utf-8")
         if not any(ref in text for ref in refs):
             continue
         examined += 1
-        _, reason, _, cannot = SNIPPETS.repair_record(text)
+        out, reason, count, cannot = SNIPPETS.repair_record(text)
+        if out is not None or count:
+            proposed.append((path.name, count))
         if cannot:
             stranded.append((path.name, reason))
     # #418/#469: a sweep that examined nothing must not certify a clean corpus.
     assert examined, f"no record under {aro} cites any of {sorted(refs)}"
     assert not stranded, stranded[:5]
+    assert not proposed, proposed[:5]
 
 
 # --- repair_pfam_interpro_xrefs: an xref shape the rewrite cannot parse -------------------
@@ -227,8 +258,7 @@ def test_the_multiline_detector_sees_a_wrapped_definition():
 
 
 def test_the_multiline_detector_leaves_a_one_line_definition_alone():
-    """Every record in the corpus is this shape; a detector that fired here would strand
-    all 68,900."""
+    """A flat definition should reach the single-line comparison."""
     flat = ("identifier: InterPro:IPR000001\ndefinition: >-\n"
             "  the whole abstract on one line\n"
             "definition_source: InterPro\nlicense: CC0\n")
@@ -236,7 +266,7 @@ def test_the_multiline_detector_leaves_a_one_line_definition_alone():
 
 
 def test_no_targeted_record_wraps_today():
-    """The measured claim in the module comment. 0 of 68,900."""
+    """Check the current emitter layout for records citing InterPro."""
     traits = REPO / "data" / "traits"
     if not traits.is_dir():
         pytest.skip("records absent")
@@ -252,7 +282,7 @@ def test_no_targeted_record_wraps_today():
         examined += 1
         if ABSTRACTS._DEF_MULTILINE.search(text):
             bad.append(path.name)
-    assert examined > 1_000, f"expected ~68,900 InterPro-sourced records, saw {examined}"
+    assert examined > 1_000, f"expected more than 1,000 InterPro-sourced records, saw {examined}"
     assert not bad, bad[:5]
 
 
@@ -294,8 +324,7 @@ def _run_main(path, monkeypatch) -> int:
     test here is whether a stranded record survives the trip to stdout and the exit code.
     """
     monkeypatch.setattr(SNIPPETS, "check_repairs", lambda *a, **k: [])
-    monkeypatch.setattr(SNIPPETS, "_resolve_sources", lambda *a, **k: ({}, {}),
-                        raising=False)
+    monkeypatch.setattr(SNIPPETS, "_resolve_sources", lambda *a, **k: ({}, {}))
     monkeypatch.setattr(sys, "argv",
                         ["repair_misattributed_snippets.py", "--path", str(path)])
     return SNIPPETS.main()
@@ -430,3 +459,169 @@ def test_the_CLI_lists_a_two_cause_record_exactly_once(tmp_path, capsys, monkeyp
     assert "FAIL: 1 record(s)" in out, out
     # and that one line names BOTH causes rather than picking one
     assert summary[0].strip() == "both.yaml: 1 drifted, 1 unwrappable", summary
+
+
+_RAW_ABSTRACT = 'Alpha <db_xref db="PFAM" dbkey="PF12345"/> beta.'
+
+
+def _abstract_record(body, style=">-", source="InterPro", identifier="InterPro:IPR000001"):
+    lines = "\n".join("  " + line for line in body.splitlines())
+    return (f"identifier: {identifier}\ndefinition: {style}\n{lines}\n"
+            f"definition_source: {source}\nlicense: CC0\n")
+
+
+def _abstract_sweep(path, monkeypatch, capsys, *options):
+    monkeypatch.setattr(ABSTRACTS, "interpro_abstracts", lambda: {"IPR000001": _RAW_ABSTRACT})
+    monkeypatch.setattr(sys, "argv", ["repair_interpro_abstracts.py", str(path), *options])
+    before = {p: p.read_bytes() for p in path.glob("*.yaml")}
+    rc = ABSTRACTS.main()
+    assert {p: p.read_bytes() for p in path.glob("*.yaml")} == before
+    return rc, capsys.readouterr().out
+
+
+def test_abstract_limit_distinguishes_partial_stranded_and_complete(tmp_path, monkeypatch, capsys):
+    first, last = tmp_path / "a.yaml", tmp_path / "b.yaml"
+    first.write_text(_abstract_record("Alpha beta."))
+    last.write_text(_abstract_record("Alpha\nbeta."))
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--limit", "1")
+    assert rc == 2 and "PARTIAL" in report and "unscanned" in report
+    assert "STRANDED" not in report
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys)
+    assert rc == 1 and "STRANDED b.yaml" in report and "PARTIAL" not in report
+    first.write_text(_abstract_record(ABSTRACTS.clean_abstract(_RAW_ABSTRACT)))
+    last.write_text(_abstract_record("Alpha beta."))
+    for options in ((), ("--limit", "1")):
+        rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, *options)
+        assert rc == 0 and "PARTIAL" not in report and "would repair: 1" in report
+
+
+def test_only_eligible_wrapped_abstracts_are_stranded(tmp_path, monkeypatch, capsys):
+    examples = {
+        "curator": _abstract_record("Alpha\nbeta.", source="Curator"),
+        "edited": _abstract_record("Alpha\ncurator edit."),
+        "unmatched": _abstract_record("Alpha\nbeta.", identifier="InterPro:IPR000002"),
+        "current": _abstract_record("Alpha Pfam:PF12345\nbeta."),
+        "eligible": _abstract_record("Alpha\nbeta.", source="InterPro:IPR000001 abstract",
+                                     identifier="Pfam:PF12345"),
+    }
+    for name, text in examples.items():
+        (tmp_path / f"{name}.yaml").write_text(text)
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
+    assert rc == 1
+    lines = [line for line in report.splitlines() if "STRANDED" in line]
+    assert len(lines) == 1 and "eligible.yaml" in lines[0], report
+    (tmp_path / "eligible.yaml").write_text(_abstract_record("Different\nrelease."))
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
+    assert rc == 0 and "STRANDED" not in report
+
+
+@pytest.mark.parametrize("style", [">", ">-", ">+", "|", "|-", "|+"])
+@pytest.mark.parametrize("eof", ["", "\n"])
+def test_wrapped_block_styles_are_reported_without_writing(tmp_path, monkeypatch, capsys, style, eof):
+    record = tmp_path / "wrapped.yaml"
+    header = f"identifier: InterPro:IPR000001\ndefinition_source: InterPro\ndefinition: {style}\n"
+    record.write_text(header + "  Alpha\n  beta." + eof)
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
+    assert rc == 1 and "STRANDED wrapped.yaml" in report
+
+    record.write_text(header + "  Alpha\n  hand-edited." + eof)
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
+    assert rc == 0 and "STRANDED" not in report
+    assert not ABSTRACTS._DEF_MULTILINE.search(header + "  Alpha beta." + eof)
+
+
+@pytest.mark.parametrize("shape", ["prefix", "middle"])
+def test_one_long_omission_is_reported_on_its_own_edge(monkeypatch, shape):
+    if shape == "prefix":
+        old = " ".join(f"word{i:02}" for i in range(16))[:101]
+        excerpt = old[:60]
+        assert (len(excerpt), len(old)) == (60, 101)
+    else:
+        first = "The violet counter stopped at eleven."
+        middle = " ".join(f"marker{i}" for i in range(25)) + "."
+        last = "The amber counter moved two positions."
+        old = f"{first} {middle} {last}"
+        excerpt = f"{first} {last}"
+    assert SNIPPETS.difflib.SequenceMatcher(None, excerpt, old).ratio() < SNIPPETS._NEAR
+    rep = {"ref_from": "TEST:1", "ref_to": "TEST:2", "old": old,
+           "new": "The second tally was accepted.", "on_edge": ("determinant", "resistance")}
+    monkeypatch.setattr(SNIPPETS, "REPAIRS", [rep])
+    text = _record("TEST:1", excerpt.replace(" ", "  "))
+    out, _, n, stranded = SNIPPETS.repair_record(text)
+    assert (out, n, stranded) == (None, 0, {"drifted": 1})
+    for control in (_record("TEST:2", excerpt), _record("TEST:1", excerpt, obj="other"),
+                    _record("TEST:1", rep["new"]), _record("TEST:1", "Unrelated ledger entry."),
+                    _record("TEST:1", old[:8])):
+        assert SNIPPETS.repair_record(control)[3] == {}
+    # The same excerpt can legitimately occur in the corrected text on the same source.
+    rep.update(ref_to="TEST:1", new=f"The accepted tally reads: {excerpt}")
+    assert SNIPPETS.repair_record(text)[3] == {}
+
+
+@pytest.mark.parametrize("problems", [["synthetic quote missing from source"], []], ids=["refuse", "allow"])
+def test_verbatim_preflight_controls_writes(tmp_path, monkeypatch, capsys, problems):
+    from unittest.mock import Mock
+
+    rep = {"ref_from": "TEST:from", "ref_to": "TEST:to", "old": "First tally.", "new": "Final tally."}
+    record = tmp_path / "tally.yaml"
+    original = _record(rep["ref_from"], rep["old"])
+    record.write_text(original, encoding="utf-8")
+    sources = ({"TEST:from": "first"}, {"TEST:to": "last"})
+    check = Mock(return_value=problems)
+    repair = Mock(wraps=SNIPPETS.repair_record)
+    monkeypatch.setattr(SNIPPETS, "REPAIRS", [rep])
+    monkeypatch.setattr(SNIPPETS, "_resolve_sources", lambda: sources)
+    monkeypatch.setattr(SNIPPETS, "check_repairs", check)
+    monkeypatch.setattr(SNIPPETS, "repair_record", repair)
+    monkeypatch.setattr(sys, "argv", ["repair", "--apply", "--path", str(tmp_path)])
+
+    rc = SNIPPETS.main()
+    check.assert_called_once_with(*sources)
+    output = capsys.readouterr().out
+    if problems:
+        assert rc == 1 and "REFUSING" in output and problems[0] in output
+        repair.assert_not_called()
+        assert record.read_bytes() == original.encode("utf-8")
+    else:
+        assert rc == 0 and "REFUSING" not in output
+        repair.assert_called_once_with(original)
+        assert record.read_text(encoding="utf-8") == _record(rep["ref_to"], rep["new"])
+
+
+def test_repair_notes_do_not_repeat_the_two_unverified_population_claims():
+    assert "12,581 evidence items" not in SNIPPETS._near_match.__doc__
+    comments = " ".join(line.lstrip("# ") for line in
+                        pathlib.Path(ABSTRACTS.__file__).read_text().splitlines()
+                        if line.lstrip().startswith("#"))
+    assert "every wrapped definition in the corpus" not in comments
+
+
+def test_abstract_repair_refuses_ambiguous_scalar(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "duplicated.yaml"
+    path.write_text(_abstract_record("Alpha beta.") + '"definition": Reviewer edit.\n')
+    for flags in ([], ["--apply"]):
+        rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, *flags)
+        assert rc == 1 and "STRANDED duplicated.yaml" in report
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_abstract_repair_changes_only_the_definition(tmp_path, monkeypatch, newline):
+    path = tmp_path / "record.yaml"
+    text = _abstract_record("Alpha beta.") + 'label: "Alpha beta."\n'
+    path.write_bytes(text.replace("\n", newline).encode())
+    monkeypatch.setattr(ABSTRACTS, "interpro_abstracts", lambda: {"IPR000001": _RAW_ABSTRACT})
+    monkeypatch.setattr(sys, "argv", ["repair_interpro_abstracts.py", str(tmp_path), "--apply"])
+    assert ABSTRACTS.main() == 0
+    expected = text.replace("Alpha beta.", ABSTRACTS.clean_abstract(_RAW_ABSTRACT), 1)
+    assert path.read_bytes() == expected.replace("\n", newline).encode()
+
+
+@pytest.mark.parametrize("style", [">", ">+", "|", "|-", "|+", ">- # folded", "|2-"])
+def test_eligible_single_line_outside_writer_layout_is_reported(tmp_path, monkeypatch, capsys, style):
+    path = tmp_path / "other.yaml"
+    path.write_text(_abstract_record("Alpha beta.", style))
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
+    assert rc == 1 and "STRANDED other.yaml" in report
+    path.write_text(_abstract_record("Curator text.", style))
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys)
+    assert rc == 0 and "STRANDED" not in report

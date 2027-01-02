@@ -35,23 +35,27 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  checks:
+  audits:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install uv
+      - &uv
+        name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.13"
           enable-cache: true
 
-      - name: Install just
+      - &just
+        name: Install just
         uses: extractions/setup-just@v2
 
-      - run: uv sync --extra dev
+      - &sync
+        run: uv sync --locked --extra dev
 
       # Lint first: it is seconds, and it catches the class of defect that the tests
       # structurally cannot. A NameError inside a function body only fires when that
@@ -62,7 +66,8 @@ jobs:
       # Squash merges leave immutable review bases outside main's ancestry.
       # Restore the original review bases (#1206) and the two PDXK bases (#1452).
       # Do not recreate retired refs or weaken the native provenance check.
-      - name: Restore inherited review Git base
+      - &review_bases
+        name: Restore inherited review Git base
         run: |
           set -euo pipefail
           for review_revision in \
@@ -103,12 +108,18 @@ jobs:
       # unreachable network must not fail a pull request here.
       - run: just check-cross-mech-proteins --remote
 
-      # Schema-quality probes (#496). In CI on purpose: this recipe existed for the life
-      # of the repo pointing at a script that was never written, and because nothing ran
-      # it, nothing was ever red. A recipe nobody runs is indistinguishable from a passing
-      # one -- which is the same argument this workflow's own header makes about ruff.
-      # Needs no data/raw; it reads the schema and counts enum usage in data/traits.
-      - run: just audit-schema
+      # PRs and merge groups need the schema gates and a nonempty corpus.
+      - if: github.event_name != 'push'
+        run: |
+          if [ -z "$(find data/traits -type f \( -name '*.yaml' -o -name '*.yml' \) -print -quit)" ]; then
+            echo "::error::No trait records found under data/traits"
+            exit 1
+          fi
+          just audit-schema --schema-only
+
+      # Include the advisory enum counts on main.
+      - if: github.event_name == 'push'
+        run: just audit-schema
 
       # Writer-safety audit (#492). Same reason, same cost: no data/raw, seconds to run.
       - run: just audit-writers
@@ -124,14 +135,49 @@ jobs:
       # Reference chemistry is reviewed/pinned data, not a mechanism predictor.
       - run: just check-amino-acid-properties
 
+      # Offline DOM contract; this does not claim real-browser visual inspection.
+      - run: node tests/slc10_dom_test.cjs
+      - run: node --test tests/trait_tree_adapter.cjs
+
+  # Keep the dev-only review check above as well as its run with molecular
+  # dependencies in the full suite. Each test part gets its own runner.
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    outputs:
+      part1: ${{ steps.done.outputs.part1 }}
+      part2: ${{ steps.done.outputs.part2 }}
+      part3: ${{ steps.done.outputs.part3 }}
+    steps:
+      - *checkout
+      - *uv
+      - *just
+      - *sync
+      - *review_bases
       - name: Ensure pdftotext is available for document evidence tests
         run: |
           if ! command -v pdftotext >/dev/null; then
             sudo apt-get update
             sudo apt-get install --yes --no-install-recommends poppler-utils
           fi
-      - run: just test
+      - run: just test --ci-part=${{ matrix.part }} --durations=20
+      - id: done
+        run: echo "part${{ matrix.part }}=ok" >> "$GITHUB_OUTPUT"
 
-      # Offline DOM contract; this does not claim real-browser visual inspection.
-      - run: node tests/slc10_dom_test.cjs
-      - run: node --test tests/trait_tree_adapter.cjs
+  # Keep the required context even when a dependency fails or is skipped.
+  checks:
+    needs: [audits, tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the audits and every test part
+        run: |
+          set -e
+          test "${{ needs.audits.result }}" = success
+          test "${{ needs.tests.result }}" = success
+          test "${{ needs.tests.outputs.part1 }}" = ok
+          test "${{ needs.tests.outputs.part2 }}" = ok
+          test "${{ needs.tests.outputs.part3 }}" = ok

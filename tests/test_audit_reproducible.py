@@ -65,6 +65,18 @@ def test_classify_separates_layout_from_prose_from_evidence_from_structure():
     assert A.classify(old, pred) == "structure"
 
 
+def test_reordered_edges_keep_their_identities_and_multiplicity():
+    a = {"subject": "a", "object": "b", "predicate": "activates", "evidence": [{"ref": "1"}]}
+    b = {**a, "subject": "c"}
+    c = {**a, "evidence": [{"ref": "2"}]}
+    old = _graph(edges=[a, b, c])
+    assert A.classify(old, _graph(edges=[c, a, b])) == "order"
+    assert A.classify(old, _graph(edges=[c, a, b], title="new")) == "description"
+    assert A.classify(old, _graph(edges=[b, c, c])) == "evidence"
+    assert A.classify(old, _graph(edges=[b, b, c])) == "structure"
+    assert A.classify(old, _graph(edges=[b, c, {**a, "predicate": "inhibits"}])) == "structure"
+
+
 def test_a_prose_change_is_not_reported_as_structural():
     """`description` and `structure` carry opposite consequences: one is a trivial
     re-promotion, the other may destroy a curator's work (#204). Conflating them is how a
@@ -78,21 +90,20 @@ def test_a_prose_change_is_not_reported_as_structural():
 def test_the_baseline_key_carries_the_bucket():
     """A record moving from `description` to `structure` is a NEW fact, not the same one at
     a different severity -- so the bucket is part of its identity."""
-    p = pathlib.Path("data/traits/function/resistance/aro/x.yaml")
-    a = A.baseline_key("description", "ARO:1", p)
-    b = A.baseline_key("structure", "ARO:1", p)
+    a = A.baseline_key("description", "ARO:1")
+    b = A.baseline_key("structure", "ARO:1")
     assert a != b
-    assert A.baseline_key("description", "ARO:1", p) == a
+    assert A.baseline_key("description", "ARO:1") == a
 
 
 def test_diff_baseline_reports_both_directions():
-    known = {"description|ARO:1|p": 1, "structure|ARO:2|p": 1}
+    known = {"description|ARO:1": 1, "structure|ARO:2": 1}
     fixed, new = A.diff_baseline(dict(known), known)
     assert (fixed, new) == ([], [])
     # a SWAP: one fixed, one appeared, total unchanged -- the case a ceiling cannot see
-    swapped = {"description|ARO:1|p": 1, "structure|ARO:3|p": 1}
+    swapped = {"description|ARO:1": 1, "structure|ARO:3": 1}
     fixed, new = A.diff_baseline(swapped, known)
-    assert new == ["structure|ARO:3|p"] and fixed == ["structure|ARO:2|p"]
+    assert new == ["structure|ARO:3"] and fixed == ["structure|ARO:2"]
 
 
 def test_it_refuses_a_tree_with_no_promoter_owned_records(tmp_path):
@@ -158,8 +169,86 @@ def test_the_baseline_is_not_empty_and_names_real_records():
     passed. And a key naming a record that no longer exists is stale, not clean."""
     known = json.loads(BASELINE.read_text(encoding="utf-8"))
     assert known, "an empty baseline makes the identity gate vacuous"
+    record_ids = {match[1] for path in A.P.ARO_DIR.glob("*.yaml")
+                  if (match := A.IDENT.search(path.read_text(encoding="utf-8")))}
     for key in known:
-        bucket, ident, rel = key.split("|", 2)
+        bucket, ident = key.split("|", 2)[:2]
         assert bucket in A.BUCKETS and bucket != "failed", bucket
         assert ident.startswith("ARO:"), ident
-        assert (REPO / rel).exists(), f"baseline names a missing record: {rel}"
+        assert ident in record_ids, f"baseline names a missing record: {ident}"
+
+
+def test_baseline_survives_a_rename_and_reports_the_new_path(tmp_path, monkeypatch, capsys):
+    from collections import Counter
+
+    obo = tmp_path / "release.obo"
+    obo.touch()
+    record = tmp_path / "renamed.yaml"
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps({"description|ARO:1|original.yaml": 1}))
+    monkeypatch.setattr(A.P.E, "parse_obo", lambda _: {})
+    monkeypatch.setattr(A.P.D, "obo_names", lambda _: {})
+    rows = [("description", "ARO:1", record)]
+    monkeypatch.setattr(A, "audit", lambda *_: (rows, Counter(r[0] for r in rows), {}))
+    args = ["audit", "--obo", str(obo), "--aro-dir", str(tmp_path), "--baseline", str(baseline)]
+    monkeypatch.setattr(sys, "argv", args)
+    assert A.main() == 0
+    assert "0 FIXED · 0 NEW" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", args + ["--update-baseline"])
+    assert A.main() == 0
+    assert json.loads(baseline.read_text()) == {"description|ARO:1": 1}
+    rows[:] = [("structure", "ARO:1", record)]
+    monkeypatch.setattr(sys, "argv", args)
+    assert A.main() == 1
+    out = capsys.readouterr().out
+    assert "1 FIXED · 1 NEW" in out
+    assert any(str(record) in line for line in out.splitlines() if line.startswith("  NEW "))
+
+
+def test_extra_edge_reorder_changes_hash_and_fails_drift_gate(tmp_path, monkeypatch, capsys):
+    import yaml
+
+    family, ident = "ARO:1", "ARO:2"
+    edges = [dict(subject="determinant", object="resistance", predicate=word,
+                  predicate_id=f"TEST:{i}", evidence=[dict(reference="PMID:1", snippet=word)])
+             for i, word in enumerate(("first", "second"))]
+    cfg = {"reference": "PMID:1", "det_res": "test", "extra_edges": edges}
+    p = A.P
+    monkeypatch.setattr(p, "FAMILY_SNIPPETS", {family: cfg})
+    monkeypatch.setattr(p, "ARO_DIR", tmp_path)
+    monkeypatch.setattr(p.E, "parse_obo", lambda _: {})
+    monkeypatch.setattr(p.D, "obo_names", lambda _: {})
+    monkeypatch.setattr(p.E, "ancestry", lambda *_: {family})
+    path = tmp_path / "case.yaml"
+    path.write_text(f"identifier: {ident}\nlabel: Example\nmapping_status: SEEDED\n"
+                    "causal_graphs:\n- graph_id: resistance-draft\n")
+    obo = tmp_path / "fixture.obo"
+    obo.touch()
+    baseline = tmp_path / "known.json"
+    baseline.write_text("{}")
+
+    def promote():
+        monkeypatch.setattr(sys, "argv", ["promote", "--family", family, "--repromote", "--apply"])
+        assert p.main() == 0
+        assert "1 records written" in capsys.readouterr().out
+        doc = yaml.safe_load(path.read_bytes())
+        graph = doc["causal_graphs"][0]
+        assert p.promoter_wrote_this(doc, family) == (p.graph_fingerprint(graph), family)
+        return graph
+
+    first = promote()
+    edges.reverse()
+    saved = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["audit", "--obo", str(obo), "--aro-dir", str(tmp_path),
+                                      "--baseline", str(baseline), "--max-drift", "0"])
+    rc = A.main()
+    out = capsys.readouterr().out
+    assert path.read_bytes() == saved
+    second = promote()
+    assert first["edges"][1:] == second["edges"][1:][::-1]
+    assert p.graph_fingerprint(first) != p.graph_fingerprint(second)
+    assert rc == 1, out
+    assert "DRIFTED: 1 of 1" in out and "order|ARO:2" in out and "exceeding" in out
+    assert A.audit({}, {}, tmp_path)[1] == {"reproduces": 1}
+    saved = path.read_bytes()
+    assert promote() == second and path.read_bytes() == saved

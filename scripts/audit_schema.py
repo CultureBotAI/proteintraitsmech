@@ -1,14 +1,8 @@
 #!/usr/bin/env python3
 r"""Programmatic schema-quality probes (#496).
 
-`just audit-schema` has existed in the justfile, and been listed in CLAUDE.md as a working
-command, for the life of this repo. `scripts/audit_schema.py` never existed -- not deleted,
-never written. The recipe died with `can't open file` every time anyone ran it, and because
-it is in no CI workflow, nothing was ever red about it.
-
-That is the failure this file is about as much as anything it checks: **a recipe that has
-never run is indistinguishable from one that passes**, and CLAUDE.md is what an agent reads
-to learn what this repo can do.
+Run with `just audit-schema`. This local audit checks class reachability,
+axis rules and attribute ranges. It also reports enum usage in YAML records.
 
 WHAT IT PROBES, AND WHY THESE
 ------------------------------
@@ -31,8 +25,10 @@ whether the SCHEMA ITSELF is coherent:
      mis-axises every record it touches. The prefix->axis map the README states is what
      makes this a check on the invariant rather than on the mere existence of a rule.
 
-Read-only, needs no `data/raw`, and reads records only to count enum usage -- so it runs in
-CI. Exit 1 on a defect in (1), (3) or (4); (2) is reported.
+  5. RANGES -- undefined attribute ranges fail. String fields with names
+     suggesting a controlled value or identifier are review hints (#513).
+
+Read-only. The enum scan includes traits and profiles and needs no upstream releases.
 """
 
 from __future__ import annotations
@@ -44,6 +40,9 @@ import sys
 from pathlib import Path
 
 import yaml
+
+from trait_yaml import YAML_LOADER
+from linkml_runtime import SCHEMA_DIRECTORY
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = ROOT / "src" / "proteintraitsmech" / "schema" / "proteintraitsmech.yaml"
@@ -87,6 +86,50 @@ PREFIX_AXIS = {
 
 def load_schema(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+# These names often describe controlled values or identifiers. A string may
+# still be intentional, so they prompt review without failing the audit.
+TYPED_NAME = re.compile(
+    r"(?:^|_)(?:axis|category|kind|mode|phase|status|type|unit|units|term|ontology|curie|id)$",
+    re.IGNORECASE,
+)
+
+
+def range_issues(schema: dict, directory: Path) -> tuple[list[str], list[str]]:
+    """Resolve local declarations and imports before flagging undefined ranges."""
+    known = set()
+    pending = [(schema, directory)]
+    seen = set()
+    while pending:
+        document, folder = pending.pop()
+        for section in ("classes", "enums", "types"):
+            known.update(document.get(section) or {})
+        for name in document.get("imports") or []:
+            if name == "linkml:types":
+                path = SCHEMA_DIRECTORY / "types.yaml"
+            else:
+                path = folder / f"{name}.yaml"
+                # An alternate schema can still use this checkout's shared module.
+                if not path.is_file():
+                    path = SCHEMA.parent / f"{name}.yaml"
+            if path.is_file() and path not in seen:
+                seen.add(path)
+                pending.append((load_schema(path), path.parent))
+
+    dangling, suspect = [], []
+    for owner, cls in (schema.get("classes") or {}).items():
+        if not isinstance(cls, dict):
+            continue
+        for name, attr in (cls.get("attributes") or {}).items():
+            if not isinstance(attr, dict):
+                continue
+            target = attr.get("range")
+            if isinstance(target, str) and target not in known:
+                dangling.append(f"{owner}.{name} -> {target}")
+            elif target == "string" and TYPED_NAME.search(name):
+                suspect.append(f"{owner}.{name}")
+    return dangling, suspect
 
 
 def reachable_classes(schema: dict) -> set[str]:
@@ -133,48 +176,35 @@ def reachable_classes(schema: dict) -> set[str]:
 
 
 def enum_usage(schema: dict, traits: Path) -> tuple[dict[str, collections.Counter], int]:
-    """``(enum name -> Counter of permissible values seen on disk, records read)``.
-
-    The record count is returned, not inferred from the counters, because an empty
-    counter cannot distinguish "read nothing" from "read a corpus that happens to
-    use no enum values" -- and only the first is a broken audit (#534).
-
-    Counted by a line-anchored scan of the slots whose range is that enum, not by parsing
-    429,271 records: the values are single-token scalars and the scan is seconds rather
-    than minutes.
-    """
+    """Count permissible values on their declaring class in trait and profile YAML."""
     classes = schema.get("classes") or {}
-    slot_to_enum: dict[str, str] = {}
-    for cls in classes.values():
-        if not isinstance(cls, dict):
-            continue
-        for slot, attr in (cls.get("attributes") or {}).items():
-            if not isinstance(attr, dict):
-                continue
-            rng = attr.get("range")
-            if rng in (schema.get("enums") or {}):
-                slot_to_enum[slot] = rng
+    enums = schema.get("enums") or {}
     counts: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+
+    def visit(owner, record):
+        if not isinstance(record, dict):
+            return
+        attributes = classes[owner].get("attributes") or {}
+        for name, value in record.items():
+            target = (attributes.get(name) or {}).get("range")
+            if target not in enums and target not in classes:
+                continue
+            for item in value if isinstance(value, list) else [value]:
+                if target in classes:
+                    visit(target, item)
+                elif isinstance(item, str) and item in enums[target]["permissible_values"]:
+                    counts[target][item] += 1
+
     if not traits.is_dir():
         return counts, 0
-    # `(?:-[ \t]+)?` -- a LIST ITEM's key is `- kind: STRUCTURAL`, not `kind:`. Anchoring
-    # on `^\s*kind:` missed 156,386 uses and reported DefinitionKindEnum as 3-of-3 unused
-    # when all three are used ~154k times. That is an audit reporting a design as a defect,
-    # inside the number this file says "is the point".
-    #
-    # `[^\s]` for the value, and `[ \t]` not `\s` after the colon: `\s` matches a newline,
-    # so `trait_axis:\n    range: TraitAxisEnum` captured `range` as a value.
-    pattern = re.compile(
-        r"^[ \t]*(?:-[ \t]+)?("
-        + "|".join(re.escape(s) for s in slot_to_enum)
-        + r"):[ \t]*[\"']?([A-Za-z0-9_]+)",
-        re.M,
-    )
     records_read = 0
-    for path in traits.rglob("*.yaml"):
-        records_read += 1
-        for slot, value in pattern.findall(path.read_text(encoding="utf-8")):
-            counts[slot_to_enum[slot]][value] += 1
+    for root, owner in ((traits, "ProteinTraitRecord"), (traits.parent / "profiles", "ProteinProfile")):
+        for path in root.rglob("*.y*ml"):
+            if path.suffix not in {".yaml", ".yml"}:
+                continue
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                visit(owner, yaml.load(handle, Loader=YAML_LOADER))
+            records_read += 1
     return counts, records_read
 
 
@@ -238,7 +268,10 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--schema", default=str(SCHEMA))
-    ap.add_argument("--traits", default=str(TRAITS))
+    ap.add_argument("--traits", default=str(TRAITS),
+                    help="traits directory (its sibling profiles directory is included)")
+    ap.add_argument("--schema-only", action="store_true",
+                    help="check the schema without reading records or counting enum usage")
     ap.add_argument("--show", type=int, default=12)
     ap.add_argument(
         "--allow-empty-corpus",
@@ -285,6 +318,17 @@ def main() -> int:
             f"longer declares: {', '.join(ghost_free)}"
         )
 
+    dangling, suspect = range_issues(schema, schema_path.parent)
+    if dangling:
+        failures += 1
+        print(f"\nFAIL: {len(dangling)} undefined attribute range(s)")
+        for line in dangling[: args.show]:
+            print(f"  {line}")
+    if suspect:
+        print(f"\nFor review: {len(suspect)} string attribute(s) may need a typed range")
+        for line in suspect[: args.show]:
+            print(f"  {line}")
+
     reachable = reachable_classes(schema)
     orphans = sorted(set(classes) - reachable)
     if orphans:
@@ -319,6 +363,10 @@ def main() -> int:
     if not dead_rules and not uncovered:
         print("  every category prefix is bound to an axis by a rule: yes")
 
+    if args.schema_only:
+        print("\nEnum usage skipped (--schema-only).")
+        return 1 if failures else 0
+
     usage, records_read = enum_usage(schema, Path(args.traits))
     if records_read == 0 and not args.allow_empty_corpus:
         # The guard above covers an empty SCHEMA. This covers an empty CORPUS, which
@@ -330,7 +378,7 @@ def main() -> int:
             f"Pass --allow-empty-corpus if that is intended."
         )
         return 1
-    if usage:
+    if records_read:
         print("\nunused permissible values (reported, not failed -- a value may be aspirational):")
         total_unused = 0
         for name, spec in sorted(enums.items()):

@@ -30,6 +30,7 @@ import os
 import re
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Iterable
 
@@ -56,6 +57,7 @@ from sfld_release import (
     SFLD_4_SITES_SHA256,
     SFLD_4_SITES_SOURCE_ARTIFACT,
 )
+from trait_yaml import load_trait_yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = _REPO_ROOT / "src" / "proteintraitsmech" / "schema" / "proteintraitsmech.yaml"
@@ -648,7 +650,7 @@ def validate_one(path: Path) -> list[dict]:
     validator = _get_validator()
     try:
         with path.open() as f:
-            instance = yaml.safe_load(f)
+            instance = load_trait_yaml(f.read())
     except yaml.YAMLError as e:
         return [
             {
@@ -729,7 +731,7 @@ def main(argv: list[str] | None = None) -> int:
         "--out",
         type=Path,
         default=Path("reports/instance_validation_failures.tsv"),
-        help="TSV output path.",
+        help="TSV output path, or - for stdout.",
     )
     parser.add_argument(
         "--sample",
@@ -824,7 +826,8 @@ def main(argv: list[str] | None = None) -> int:
 
     # Sort for deterministic TSV output (avoids noisy diffs from worker scheduling).
     all_rows.sort(key=lambda r: (r["file"], r["path"], r["category"], r["message"]))
-    with args.out.open("w", newline="") as fh:
+    output = nullcontext(sys.stdout) if args.out == Path("-") else args.out.open("w", newline="")
+    with output as fh:
         writer = csv.DictWriter(
             fh,
             fieldnames=["file", "category", "detail", "path", "message"],

@@ -28,7 +28,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import sys
+from bisect import bisect_right
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -184,6 +187,37 @@ def production_pins():
                            probe_dirty_grounding_files=_probe_dirty_grounding_files,
                            parse_porcelain_z=parse_porcelain_z,
                            KNOWN_STALE_PINS=KNOWN_STALE_PINS, REPO_ROOT=REPO_ROOT)
+
+
+# Whole-file boundaries based on CI timings. Every new test file falls in
+# one range. A local run without --ci-part keeps the default collection.
+_CI_BOUNDARIES = ("test_p", "test_repair_")
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--ci-part", type=int, choices=range(1, len(_CI_BOUNDARIES) + 2),
+        help="Collect one file range of the GitHub Actions test matrix.",
+    )
+
+
+def pytest_ignore_collect(collection_path, config):
+    part = config.getoption("ci_part")
+    if part is not None and collection_path.suffix == ".py" and collection_path.is_file():
+        if bisect_right(_CI_BOUNDARIES, collection_path.name) + 1 != part:
+            return True
+    return None
+
+
+def pytest_sessionstart(session):
+    """Catch a stale console launcher when uv has selected a project environment."""
+    selected = os.environ.get("VIRTUAL_ENV")
+    if os.environ.get("UV_RUN_RECURSION_DEPTH") and selected:
+        if Path(sys.prefix).resolve() != Path(selected).resolve():
+            raise pytest.UsageError(
+                f"test interpreter uses {sys.prefix}, but uv selected {selected}. "
+                "Recreate the moved environment with uv sync --extra dev."
+            )
 
 
 @pytest.hookimpl(hookwrapper=True)

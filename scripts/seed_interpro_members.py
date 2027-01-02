@@ -72,7 +72,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from interpro_text import clean_abstract as _clean  # noqa: E402
+from interpro_text import clean_abstract as _clean, member_sources  # noqa: E402
 from prints_kdat import (  # noqa: E402
     PRINTS_42_0_SHA256,
     PrintsFingerprint,
@@ -90,7 +90,7 @@ from prints_snapshot import (  # noqa: E402
     load_hierarchy_jsonl,
     load_verified_prints_snapshot,
 )
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -440,6 +440,14 @@ def append_prints_representation(lines: list[str], extra: dict) -> None:
             ]
 
 
+def composed_source(prefix: str) -> str:
+    return f"{prefix} signature name (composed; no curated InterPro abstract)"
+
+
+def definition_sources(prefix: str, acc: str) -> re.Pattern[str]:
+    return member_sources(prefix, acc, composed_source(prefix))
+
+
 def build_yaml(
     db: str,
     sig: dict,
@@ -473,7 +481,7 @@ def build_yaml(
         method = "SOURCED"
     else:
         definition = compose_definition(prefix, acc, label, kind, extra.get("motifs"))
-        source = f"{prefix} signature name (composed; no curated InterPro abstract)"
+        source = composed_source(prefix)
         method = "GENERATED"
 
     lines = [f"identifier: {prefix}:{acc}", f"label: {yaml_escape(label)}"]
@@ -571,7 +579,7 @@ def main() -> int:
         "--db", required=True, choices=sorted(MEMBER_DBS), help="which member database to seed"
     )
     ap.add_argument("--apply", action="store_true", help="write files")
-    ap.add_argument("--force", action="store_true", help="overwrite existing")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     ap.add_argument("--limit", type=int, default=0)
     args = ap.parse_args()
 
@@ -721,22 +729,19 @@ def main() -> int:
         )
 
         text, subdir, ident = build_yaml(db, sig, entry, parents, titles)
-        out_dir = TRAITS_DIR / subdir
-        path = out_dir / f"{slugify(resolve_label(sig, titles), fallback)}-{acc.lower()}.yaml"
-
         existing = by_identifier.get(ident)
         if existing is not None and not args.force:
             bump("skipped: already present")
             continue
 
-        if args.apply:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            write_record(path, text)
-            if existing is not None and existing != path:
-                existing.unlink()
-                bump("renamed: removed the stale file at the old label's path")
-        elif written == 0:
-            print(text)
+        path = existing or (
+            TRAITS_DIR / subdir / f"{slugify(resolve_label(sig, titles), fallback)}-{acc.lower()}.yaml"
+        )
+        preview = write_record(
+            path, text, dry_run=not args.apply, owned_sources=definition_sources(prefix, acc)
+        )
+        if not args.apply and written == 0:
+            print(preview, end="")
         written += 1
         bump(f"written: {subdir}")
         if args.limit and written >= args.limit:

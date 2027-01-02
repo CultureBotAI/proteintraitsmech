@@ -40,6 +40,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from trait_yaml import YAML_ERRORS, YAML_LOADER as _BaseSafeLoader  # noqa: E402
 import ripgrep_prefilter  # noqa: E402
 import validate_uniprot_grounding as grounding  # noqa: E402
 from yaml_emit import slugify as _slugify  # noqa: E402
@@ -784,9 +785,6 @@ def parse_residue_frame(artifact: CapturedArtifact, *, expected_release: str) ->
     return ResidueFrame(expected_release, normalized, absent, metadata)
 
 
-_BaseSafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
 class _UniqueKeyLoader(_BaseSafeLoader):  # type: ignore[misc,valid-type]
     pass
 
@@ -844,7 +842,7 @@ def _require_json_shape(value: Any, *, source: str, active: set[int] | None = No
 def _load_yaml_mapping(raw: bytes, *, path: Path) -> Mapping[str, Any]:
     try:
         value = yaml.load(raw.decode("utf-8"), Loader=_UniqueKeyLoader)
-    except (UnicodeDecodeError, yaml.YAMLError, DisProtStageError) as error:
+    except (UnicodeDecodeError, *YAML_ERRORS, DisProtStageError) as error:
         raise DisProtStageError(f"cannot parse trait record {path}: {error}") from error
     if not isinstance(value, Mapping):
         raise DisProtStageError(f"trait record is not a mapping: {path}")

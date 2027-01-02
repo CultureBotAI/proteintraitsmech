@@ -43,6 +43,8 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
+from trait_yaml import YAML_ERRORS, YAML_LOADER as _BaseSafeLoader
+
 import ripgrep_prefilter
 
 SCHEMA_VERSION = 1
@@ -662,9 +664,6 @@ def parse_biolip(artifact: CapturedArtifact) -> ParsedSource:
     return ParsedSource(len(physical_lines), rows, frozenset(ligand_ids))
 
 
-_BaseSafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
 class _UniqueKeyLoader(_BaseSafeLoader):  # type: ignore[misc,valid-type]
     pass
 
@@ -722,7 +721,7 @@ def _require_json_shape(value: Any, *, source: str, active: set[int] | None = No
 def _load_yaml_mapping(raw: bytes, *, path: Path) -> Mapping[str, Any]:
     try:
         value = yaml.load(raw.decode("utf-8"), Loader=_UniqueKeyLoader)
-    except (UnicodeDecodeError, yaml.YAMLError, BioLipStageError) as error:
+    except (UnicodeDecodeError, *YAML_ERRORS, BioLipStageError) as error:
         raise BioLipStageError(f"cannot parse trait record {path}: {error}") from error
     if not isinstance(value, Mapping):
         raise BioLipStageError(f"trait record is not a mapping: {path}")

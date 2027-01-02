@@ -32,8 +32,9 @@ from typing import NamedTuple
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from trait_yaml import YAML_ERRORS, YAML_LOADER  # noqa: E402
 import grounding_registry_layout as layout  # noqa: E402
-from record_io import decode_record_snapshot, merge_on_reseed, ncbifam_writer_lock, write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, decode_record_snapshot, merge_on_reseed, ncbifam_writer_lock, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 # The definition composer is shared with enrich_ncbifam_definitions.py so a fresh
@@ -84,7 +85,7 @@ def existing_records() -> dict[str, tuple[Path, str | None, str | None, bytes]]:
     records = {}
     for path in OUT_DIR.glob("*/*/ncbifam/*.yaml"):
         snapshot = path.read_bytes()
-        record = yaml.load(snapshot.decode("utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        record = yaml.load(snapshot.decode("utf-8"), Loader=YAML_LOADER)
         if not isinstance(record, dict):
             raise ValueError(f"{path}: expected a trait record")
         identifier = record.get("identifier")
@@ -209,7 +210,8 @@ def checked_seed_batch(pending: list[PlannedSeed], apply: bool) -> int:
             if path.is_file():
                 before = path.read_bytes()
                 if (hashes == {hashlib.sha256(before).hexdigest()} and
-                        merge_on_reseed(decode_record_snapshot(before), seed.text).encode("utf-8") == before):
+                        merge_on_reseed(decode_record_snapshot(before), seed.text,
+                                        dry_run=not apply).encode("utf-8") == before):
                     continue  # Matching receipts and unchanged bytes need no write.
             raise ValueError(f"{path}: a coverage or grounding receipt pins this record; "
                              "use a receipt-aware migration before reseeding")
@@ -233,17 +235,18 @@ def checked_seed_batch(pending: list[PlannedSeed], apply: bool) -> int:
             # Refuse the entire batch if a checked target changed while planning.
             for seed in writable:
                 check_seed_preimage(seed.path, seed.expected)
-            for seed in writable:
+        for seed in writable:
+            if apply:
                 # A manual file edit can bypass the cooperating writer locks.
                 check_seed_preimage(seed.path, seed.expected)
-                write_record(seed.path, seed.text)
+            write_record(seed.path, seed.text, dry_run=not apply)
     return len(writable)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     args = ap.parse_args()
     if not RAW.exists():
         print("missing data/raw/ncbifam/hmm_PGAP.tsv; run `just fetch-ncbifam`",
@@ -299,7 +302,7 @@ def main() -> int:
         if prior_records is None:
             try:
                 prior_records = existing_records()
-            except (OSError, ValueError, yaml.YAMLError) as exc:
+            except (OSError, ValueError, *YAML_ERRORS) as exc:
                 print(exc, file=sys.stderr)
                 return 2
         previous = prior_records.get(f"NCBIfam:{acc}")
@@ -349,7 +352,7 @@ def main() -> int:
               f"public-domain label (first: {first_deferred_pfam}); see #1498.", file=sys.stderr)
     try:
         writes = checked_seed_batch(pending, args.apply)
-    except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, KeyError, *YAML_ERRORS) as exc:
         print(exc, file=sys.stderr)
         return 2
     skipped += len(pending) - writes

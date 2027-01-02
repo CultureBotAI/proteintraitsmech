@@ -32,7 +32,8 @@ Dry-run unless --apply. Stdlib-only.
 `_meta.completeness` (issue #1070) records the queries and whether each paginated
 to its end: a query cut short by --limit or by a failed page makes it
 `complete: false`. A top-up-only run inherits the stamp of the frame it extends,
-and leaves an unstamped frame unstamped (#1108).
+and leaves an unstamped frame unstamped (#1108). A failed top-up makes a stamped
+frame incomplete until retried. Only successful lookups can confirm absence.
 The printed content digest (`sidecar.content_sha256`, issue #1071) ignores the
 build date, so it is what a byte-pinned consumer can pin across rebuilds.
 
@@ -142,6 +143,23 @@ def corpus_exemplars_missing(frame: dict, absent: set | None = None) -> list:
     return sorted(want)
 
 
+def _result_count(value: object) -> int | None:
+    """Accept non-negative integer counts, including decimal HTTP headers."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+        try:
+            return int(value)
+        except ValueError:  # longer than Python's integer conversion limit
+            return None
+    if type(value) is int and value >= 0:
+        return value
+    return None
+
+
+def _has_accession(row) -> bool:
+    accession = row.get("primaryAccession") if isinstance(row, dict) else None
+    return isinstance(accession, str) and bool(accession.strip())
+
+
 _dropped: list = []
 
 
@@ -162,14 +180,21 @@ def fetch_accessions(accs, batch: int = 100, sleep: float = 0.15):
         url = ("https://rest.uniprot.org/uniprotkb/accessions?"
                + urllib.parse.urlencode({"accessions": ",".join(chunk),
                                          "fields": FIELDS, "format": "json"}))
-        data, _ = _get(url)
-        if data is not None:
-            yield from (data.get("results") if isinstance(data, dict) else data) or []
-            return
+        data, link = _get(url)
+        rows = data.get("results") if isinstance(data, dict) else data
+        total = data.get("total") if isinstance(data, dict) else None
+        # Only a terminal singleton can establish absence. Split a short or
+        # inconsistent batch before trusting any of its returned identities.
+        if (isinstance(rows, list) and all(map(_has_accession, rows)) and not link
+                and (total is None or _result_count(total) == len(rows))):
+            if not rows and len(chunk) == 1:
+                return
+            if sorted(row["primaryAccession"] for row in rows) == sorted(chunk):
+                yield from rows
+                return
         if len(chunk) == 1:
-            # An accession the endpoint will never serve — malformed or
-            # withdrawn. That is a fact about the corpus, not a fetch failure,
-            # so it is reported but must not block the write (issue #54).
+            # A failed request cannot distinguish an invalid accession (#54)
+            # from a transient outage. Leave it eligible for the next top-up.
             _dropped.append(chunk[0])
             return
         mid = len(chunk) // 2
@@ -190,7 +215,21 @@ def _get(url: str, tries: int = 4):
                 url, headers={"Accept": "application/json",
                               "User-Agent": "ProteinTraitsMech-residue-frame/1.0"})
             with urllib.request.urlopen(req, timeout=90) as r:
-                return json.loads(r.read().decode("utf-8")), r.headers.get("Link", "")
+                data = json.loads(r.read().decode("utf-8"))
+                if getattr(r.headers, "defects", ()):
+                    return None, ""
+                totals = [_result_count(v) for k, v in r.headers.items()
+                          if k.lower() == "x-total-results"]
+                if isinstance(data, dict) and data.get("total") is not None:
+                    totals.append(_result_count(data["total"]))
+                known = set(totals) - {None}
+                if len(known) > 1 or ("accessions?" in url and None in totals):
+                    return None, ""
+                if isinstance(data, list):
+                    data = {"results": data}
+                if isinstance(data, dict) and known:
+                    data["total"] = known.pop()
+                return data, ", ".join(v for k, v in r.headers.items() if k.lower() == "link")
         except Exception as e:                       # noqa: BLE001
             if i == tries - 1:
                 print(f"  fetch failed: {e}", file=sys.stderr)
@@ -211,28 +250,58 @@ def stream(query: str, limit: int, page: int = 200, status: dict | None = None):
     url = ("https://rest.uniprot.org/uniprotkb/search?"
            + urllib.parse.urlencode({"query": query, "fields": FIELDS,
                                      "format": "json", "size": min(page, 500)}))
-    got = 0
-    if status is not None:
-        status.update({"complete": True, "expected": None, "truncated": False})
-    while url and got < limit:
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    if status is None:
+        status = {}
+    status.update(complete=True, expected=None, truncated=False)
+    seen, requested = set(), set()
+    while url:
+        requested.add(url)
         data, link = _get(url)
-        if not data:
-            if status is not None:
+        rows = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(rows, list) or not all(map(_has_accession, rows)):
+            status["complete"] = False
+            return
+        total = _result_count(data.get("total"))
+        if total is not None:
+            if status["expected"] not in (None, total):
+                # Preserve usable rows under --allow-partial. A cap reached
+                # on this page is both a truncation and a count mismatch.
                 status["complete"] = False
-            break
-        if status is not None and status.get("expected") is None:
-            status["expected"] = data.get("total") 
-        for e in data.get("results", []):
-            yield e
-            got += 1
-            if got >= limit:
-                if status is not None:
-                    # Stopped by the cap: complete only if the source says this was all.
-                    expected = status.get("expected")
-                    status["truncated"] = not (isinstance(expected, int) and expected <= got)
+            else:
+                status["expected"] = total
+        links = []
+        for target, quoted, bare in re.findall(
+                r'<([^<>]+)>[^<>]*?;\s*rel\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,;\s]+))',
+                link or "", re.I):
+            relations = re.sub(r"\\(.)", r"\1", quoted) if quoted else bare
+            if "next" in relations.lower().split():
+                links.append(target)
+        next_url = urllib.parse.urljoin(url, links[0]) if links else None
+        if len(links) > 1 or next_url in requested:
+            status["complete"] = False
+            return
+        for index, entry in enumerate(rows, 1):
+            acc = entry["primaryAccession"]
+            if acc in seen:
+                status["complete"] = False
                 return
-        m = re.search(r'<([^>]+)>;\s*rel="next"', link)
-        url = m.group(1) if m else None
+            seen.add(acc)
+            yield entry
+            if len(seen) == limit:
+                status["truncated"] = (not status["complete"] or status["expected"] != limit
+                                       or index < len(rows) or next_url is not None)
+                return
+        if not status["complete"]:
+            return
+        if not next_url:
+            if status["expected"] is None:
+                status["complete"] = len(rows) < min(page, 500)
+            else:
+                status["complete"] = len(seen) == status["expected"]
+            return
+        url = next_url
         time.sleep(0.15)
 
 
@@ -286,6 +355,8 @@ def main() -> int:
                     help="write even if a query's pagination aborted early")
     ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
+    if args.limit <= 0:
+        ap.error("--limit must be positive")
 
     queries = list(args.query or [])
     if args.organisms:
@@ -304,7 +375,7 @@ def main() -> int:
             return 2
         print(f"loaded {len(frame):,} proteins from {outp_existing.name} "
               f"(release {meta.get('release')})", file=sys.stderr)
-    elif not queries:
+    elif not queries and not args.top_up:
         queries = ["reviewed:true AND organism_id:9606"]
 
     n_ft = 0
@@ -316,11 +387,11 @@ def main() -> int:
         for q in queries:
             print(f"    {q}")
         if args.top_up:
-            absent = set(meta.get("absent") or []) if args.top_up else set()
-        missing = corpus_exemplars_missing(frame, absent)
-        if absent:
-            print(f"skipping {len(absent):,} accessions previously confirmed "
-                  f"absent from UniProt", file=sys.stderr)
+            absent = set(meta.get("absent") or [])
+            missing = corpus_exemplars_missing(frame, absent)
+            if absent:
+                print(f"skipping {len(absent):,} accessions previously confirmed "
+                      f"absent from UniProt", file=sys.stderr)
             print(f"top-up would fetch {len(missing):,} exemplar accessions "
                   f"not yet in the frame")
         print(f"frame currently holds {len(frame):,} proteins")
@@ -348,8 +419,9 @@ def main() -> int:
               + ("  ** INCOMPLETE — pagination aborted **" if not st.get("complete", True) else ""),
               file=sys.stderr)
 
+    failed = set()
     if args.top_up:
-        absent = set(meta.get("absent") or []) if args.top_up else set()
+        absent = set(meta.get("absent") or [])
         missing = corpus_exemplars_missing(frame, absent)
         if absent:
             print(f"skipping {len(absent):,} accessions previously confirmed "
@@ -369,19 +441,16 @@ def main() -> int:
             frame[acc] = {"seq": ((entry.get("sequence") or {}).get("value")) or "",
                           "ft": ft}
             got += 1
-        # An accession that came back empty from a SUCCESSFUL batch is not a
-        # transient failure — UniProt does not serve it (withdrawn, demerged).
-        # Recording that stops the next top-up re-requesting ~10,000 dead
-        # accessions forever, which it did on every run until now.
-        still_missing = {a for a in missing if a not in frame}
+        # Only a confirmed singleton miss is cached as absent.
+        failed = set(_dropped) - frame.keys()
+        still_missing = set(missing) - frame.keys() - failed
         absent |= still_missing
         print(f"top-up: +{got:,} proteins; {len(still_missing):,} confirmed "
               f"absent from UniProt (recorded, will not be retried)",
               file=sys.stderr)
-        if _dropped:
-            print(f"top-up: {len(_dropped)} accession(s) the endpoint would not "
-                  f"serve — these are corpus data errors, not fetch failures "
-                  f"(see issue #54): {', '.join(sorted(_dropped)[:12])}",
+        if failed:
+            print(f"top-up: {len(failed)} failed lookup(s), will retry on the next "
+                  f"top-up: {', '.join(sorted(failed)[:12])}",
                   file=sys.stderr)
 
     with_seq = sum(1 for v in frame.values() if v["seq"])
@@ -390,7 +459,7 @@ def main() -> int:
           f"with >=1 routed feature: {with_ft:,} | intervals: {n_ft:,}")
     if incomplete:
         print(f"\n{len(incomplete)} of {len(queries)} queries ended early "
-              f"(network failure after retries):", file=sys.stderr)
+              f"(failed or inconsistent result pages):", file=sys.stderr)
         for q in incomplete:
             print(f"    {q}", file=sys.stderr)
         if not args.allow_partial:
@@ -416,12 +485,17 @@ def main() -> int:
         previous = meta.get("completeness") if isinstance(meta, dict) else None
         if isinstance(previous, dict):
             stamp = {**stamp,
-                     "complete": previous.get("complete") is True,
+                     "complete": previous.get("queries_complete", previous.get("complete")) is True,
                      "queries": list(previous.get("queries") or []),
                      "incomplete_queries": list(previous.get("incomplete_queries") or []),
                      "truncated_queries": list(previous.get("truncated_queries") or [])}
         else:
             stamp = None
+    if stamp is not None and failed:
+        # A retry can resolve top-up failures, but cannot finish a truncated crawl.
+        stamp["queries_complete"] = stamp["complete"]
+        stamp["failed_accessions"] = sorted(failed)
+        stamp["complete"] = False
     outp = Path(args.out)
     outp.parent.mkdir(parents=True, exist_ok=True)
     payload = sidecar.wrap("proteins", frame, "UniProt", release, stamp)

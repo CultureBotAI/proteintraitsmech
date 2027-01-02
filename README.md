@@ -4,6 +4,8 @@ Knowledge base of protein **sequence** and **structure** traits, curated one YAM
 
 Sibling to [dismech](https://github.com/monarch-initiative/dismech) (disease mechanisms), [TraitMech](../TraitMech) (microbial ecophysiological traits), CultureMech (growth media), and MediaIngredientMech (chemical ingredients). Same curation model: one YAML per record, LinkML-validated, provenance + audit trail, optional evidence-bearing causal mechanism graphs.
 
+The record browser and trait tree load full details on demand from `data/detail/NNN.json.gz`. Each bucket expands to a JSON object keyed by record ID. Opening a record requires a browser with gzip decompression support. Bookmarks use the record ID in `browse.html#record=…`. Related traits come from separate, uncompressed neighbour files.
+
 ## Scope
 
 ProteinTraitsMech covers traits along five axes:
@@ -168,6 +170,13 @@ boundaries, fit, controls and assay conditions.
 2. **Curate** — edit `data/traits/<axis>/<category>/<slug>.yaml` directly; set `mapping_status: REVIEWED`, append a `CurationEvent`, attach `EvidenceItem` blocks with PMID / DOI + verbatim snippet.
 3. **Add causal graphs** — attach `causal_graphs` when the trait has source-backed mechanism structure (e.g. "this active-site residue coordinates the substrate carbonyl"). Every `CausalEdge` must carry edge-level `evidence`; prefer grounded CURIEs for nodes and predicates (RO for predicates; PR / GO / CHEBI / MOD / HP / MONDO for nodes).
 4. **Validate** — `just validate-all` runs the in-process closed-mode validator (`scripts/validate_strict.py`) over every record, rejecting unknown top-level and nested fields as well as the usual required/pattern/enum checks, and writes per-file failures to `reports/instance_validation_failures.tsv`. Scope to a subset with a path or glob (`just validate-all data/traits/sequence/motif`).
+
+### Re-promoting a family
+
+`just promote-family-drafts --family <id> --repromote` previews updates to previously
+promoted graphs. Review the refusals before adding `--apply`. Use `--only` to narrow
+the selection. `--repromote-edited` also allows replacing edited graphs and graphs
+owned by another family. `--force-repromote` lifts only the rewrite count limit.
 
 ### What `--force` does and does not overwrite
 
@@ -355,11 +364,15 @@ supports them, and can also be added by curators:
   just resolve-uniprot-review-batch "$batch"
 
   # 4. Review <batch>.review.tsv source by source and save decisions as
-  #    <batch>.approved.tsv. Promotion requires reviewer/date/notes, >=25 decided
+  #    <batch>.approved.tsv. Residue positions and expected residues are read-only
+  #    review columns. For older TSVs, consult the matching resolved JSONL.
+  #    Promotion requires reviewer/date/notes, >=25 decided
   #    records per promoted source (or every available record when fewer exist), every
   #    flagged special case decided, every alternative decided for a promoted record,
-  #    at most one approved exemplar per record, and <=1,000 records. Preflight first;
-  #    only the second command installs durable registry rows and validated trait changes.
+  #    and at most 1,000 approvals. One record can have several approved proteins.
+  #    With --enrich-existing-examples approve at most one alternative per existing
+  #    trait/protein pair. Review changes to protein and taxon labels. Preflight first.
+  #    Only the second command installs durable registry rows and validated trait changes.
   just promote-uniprot-review-batch "$batch"
   just promote-uniprot-review-batch "$batch" --apply
   ```
@@ -395,7 +408,7 @@ supports them, and can also be added by curators:
 | [Reactome](https://reactome.org/) pathways (`seed_reactome.py`, CC0) | 2883 | `data/traits/function/pathway/reactome/` (Homo sapiens reference set → FUNC_PATHWAY) |
 | [CARD/ARO](https://card.mcmaster.ca/) resistance ontology (`seed_obo.py aro`, CC-BY 4.0) | 7451 | `data/traits/function/resistance/aro/` (determinants + mechanisms → FUNC_RESISTANCE) |
 | [InterPro](https://www.ebi.ac.uk/interpro/) entries (integrative; public domain; GO-grounded via interpro2go) | 26264 | `data/traits/{sequence/domain,sequence/homologous_superfamily,sequence/repeat,sequence/conservation,structure/active_site,structure/binding_site,sequence/ptm_ontology}/interpro/` (Domain→SEQ_DOMAIN, superfamily→SEQ_HOMOLOGOUS_SUPERFAMILY, Repeat→SEQ_REPEAT, Conserved-site→SEQ_CONSERVATION, Active-/Binding-site stay STRUCT_*, PTM; `Family` excluded) |
-| [Pfam-A](https://www.ebi.ac.uk/interpro/) families (`seed_pfam.py` + clans `seed_pfam_clans.py`, public domain) | 30134 | `data/traits/{sequence/domain,sequence/family,sequence/homologous_superfamily,sequence/repeat,mixed/coiled_coil,sequence/disorder,sequence/motif}/pfam/` (routed by family type: Domain→SEQ_DOMAIN, Family→SEQ_FAMILY, clans→SEQ_HOMOLOGOUS_SUPERFAMILY; GO- + InterPro-grounded; Pfam-B discontinued) |
+| [Pfam-A](https://www.ebi.ac.uk/interpro/) families (`seed_pfam.py` + clans `seed_pfam_clans.py`, public domain) | 30134 | `data/traits/{sequence/domain,sequence/family,sequence/homologous_superfamily,sequence/repeat,sequence/disorder,sequence/motif}/pfam/` (Domain→SEQ_DOMAIN, Coiled-coil→SEQ_DOMAIN, Family→SEQ_FAMILY, clans→SEQ_HOMOLOGOUS_SUPERFAMILY. GO and InterPro provide cross-references. Pfam-B was discontinued.) |
 | [M-CSA](https://www.ebi.ac.uk/thornton-srv/m-csa/) (Mechanism & Catalytic Site Atlas, CC-BY-4.0) | 1003 | `data/traits/structure/active_site/mcsa/` |
 | [DisProt](https://disprot.org/) intrinsic disorder (`seed_disprot.py`, CC-BY 4.0) — **pivoted** | 35 | `data/traits/sequence/disorder/` (32 IDPO disorder classes + 3 groups; 3,199 proteins as capped examples) |
 | [PSI-MI](https://github.com/HUPO-PSI/psi-mi-CV) (HUPO-PSI molecular-interaction CV, CC-BY-4.0) | 146 | `data/traits/function/interaction_partner/psi_mi/` (only the `interaction type` branch, MI:0190) |

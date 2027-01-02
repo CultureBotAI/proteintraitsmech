@@ -35,11 +35,10 @@ recipe is added, removed, or migrated.
   in `fetch_rhea_directions.py`; direction normalization only)
 - `fetch-go`
 
-These are the first measured batch: the common CLAUDE.md examples plus the largest or
-most fragile multi-file releases. Each call supplies a source-specific timeout and at
-least one content/size check.
-
-## Fixed-file recipes awaiting migration
+The following 18 recipes also use the shared helper for all 29 fixed URLs. They keep
+their existing timeouts and use conservative size floors. Gzip files must have the
+gzip signature. Where the parser expects a stable header, field or identifier, the
+download must contain it.
 
 - `fetch-reactome`
 - `fetch-tcdb`
@@ -60,8 +59,17 @@ least one content/size check.
 - `fetch-psimod`
 - `fetch-obo`
 
-Migrate these in follow-up batches after choosing credible source-specific minimum sizes,
-magic bytes, stable content markers, or publisher checksums.
+## Remaining direct transfers
+
+Of 57 fetch recipes, 36 invoke the shared helper directly, 19 delegate to other
+commands or copy locally, and two still call curl in five places. No fixed-file
+recipe remains on bare curl. Use the helper for new fixed downloads. Document any
+new source-specific client here and test its acquisition rules separately.
+
+The two loops below need more than a file check. Both need an explicit expected file
+set and a way to keep a failed refresh from mixing old and new files. Keep these
+exceptions bounded until a complete set can be verified and installed together.
+The recipe tests check both the exceptions and their call counts.
 
 ## Dynamic/API fetchers requiring source-specific design
 
@@ -76,8 +84,8 @@ magic bytes, stable content markers, or publisher checksums.
   research snapshot is written. No trait, canonical-example, or grounding promotion.
   Partial snapshots lack the completion manifest and must not be consumed.
 
-- `fetch-complexportal` — discovers a changing server-side file list in shell.
-- `fetch-opm` — fetches an index, then dynamically enumerates class identifiers.
+- `fetch-complexportal` — lists the server directory and downloads each TSV (two curl calls).
+- `fetch-opm` — downloads two indexes and a JSON file per discovered class (three curl calls).
 - `fetch-repeatsdb-annotations` — paginated API script.
 - `fetch-cazy-families` — multi-page scraper.
 - `fetch-interpro-members` — paginated API script.
@@ -101,6 +109,16 @@ magic bytes, stable content markers, or publisher checksums.
   `--max-pages` preserves the uncapped-page behavior; acquisition plans should set it.
   Publication uses a native atomic no-replace rename on macOS/Linux (Windows rename is
   already no-replace), failing closed if the platform or filesystem cannot provide it.
+- `fetch-interpro-native` — one exact ProteinReference per immutable acquisition.
+  Dry-run emits a digest-bound plan; apply retains complete per-protein pagination,
+  native location/fragment boundaries, raw bodies and headers from each same GET.
+  Every response must match the expected major and minor InterPro release, bracketed
+  by unchanged API catalogs. The native protein must exactly match the reference's
+  accession, sequence, taxon and review status. Transient errors receive bounded
+  retries; redirects are refused. Failed runs retain partial files and failure.json,
+  without bundle.json. A complete bundle is published only after replay from saved
+  files. Existing directories are immutable; retries require a new directory.
+  This route performs acquisition only and cannot qualify or promote coordinates.
 - `fetch-uniprot-registry` — exact-accession, same-response protein metadata/sequence and
   database-cross-reference snapshots for the grounding workflow; release-header,
   checksum, exact-membership, and content-address gates are implemented in its Python
@@ -138,4 +156,4 @@ never imported or executed. It does not write trait or grounding records.
   apply.
 
 `build-go2chebi` also contains a direct fixed-file `curl`, but is not named `fetch-*`.
-Move that transport through the helper in the fixed-file follow-up batch.
+Its GO Plus download remains a separate follow-up outside the fetch recipe count.

@@ -26,15 +26,40 @@ const history = {
 };
 const context = vm.createContext({console, Map, Set, TextEncoder, crypto, Uint8Array, URL, URLSearchParams, Response, DecompressionStream, Blob, history,
   window:{location},
-  document:{getElementById:node,querySelectorAll:()=>[]},
+  document:{documentElement:{dataset:{theme:'light'}},getElementById:node,querySelectorAll:()=>[]},
   BrowseShards:{createLoader:()=>({loaded:new Set(),loadMany:files=>shardLoad(files)})},
   fetch:async url=>{calls.push(url);if(reject) throw new Error('offline');return {ok:true,json:async()=>payload,body:new Blob([gzipSync(JSON.stringify(payload))]).stream()};}});
 let source=fs.readFileSync('docs/browse.js','utf8').replace(/boot\(\);\s*$/, '');
 vm.runInContext(source,context);
 const run=code=>vm.runInContext(code,context);
 (async()=>{
+ const neighborRecord = {id:'test:1', df:'detail/517.json.gz', nb:9};
+ context.neighborRecord = neighborRecord;
+ payload = {'test:1':[['test:2', 0.95]]};
+ await run('loadNeighbors(neighborRecord)');
+ assert.equal(calls.at(-1), 'data/neighbors/009.json');
+ assert.deepEqual(neighborRecord._nb, payload['test:1']);
+ context.DecompressionStream = undefined;
+ await assert.rejects(run('loadDetail(neighborRecord)'), /browser cannot open compressed record data/i);
+ await run('LABELS = {}; METHODS = {}; neighborRecord.label = "Test label";');
+ await run('renderDetail(neighborRecord)');
+ assert.match(node('results').innerHTML, /role="alert">This browser cannot open compressed record data/);
+ assert.match(node('results').innerHTML, /Test label/);
+ context.DecompressionStream = DecompressionStream;
+ location.hash = '#record=test:1'; // An old bookmark can contain a literal CURIE colon.
+ node('results').innerHTML = 'Loading record…';
+ await run('renderDetail(neighborRecord)');
+ assert.match(node('results').innerHTML, /Test label/);
+ location.hash = '#record=test%3A1';
+ calls = []; payload = {};
  assert.equal(run('sourceUrl("PDB:1TIM")'),'https://www.rcsb.org/structure/1TIM');
  assert.equal(run('sourceUrl("PDB:1TIM_A")'),null);
+ // An unnamed record must still be linked, without repeating the identifier as a name.
+ run('LABELS={"OrthoDB:103089at2":"OrthoDB:103089at2","test:real":"A-B"}');
+ assert.equal(run('localTraitLink("OrthoDB:103089at2")'),
+              '<a href="#record=OrthoDB%3A103089at2">OrthoDB:<wbr>103089at2</a>');
+ assert.match(run('localTraitLink("test:real")'), /— A-B/);
+ run('LABELS=null');
  assert.equal(run('sourceUrl("SCOP:63467")'),null);
  assert.equal(run('sourceUrl("unknown:1")'),null);
  run('LABELS={"parent:1":"Parent"};');
@@ -111,6 +136,18 @@ const run=code=>vm.runInContext(code,context);
  assert.doesNotMatch(html,/history.back/);
  assert.match(html,/href="#">← back to results/);
  run('LAST_RESULTS_HASH="#src=PROSITE"');await run('renderDetail(r)');assert.match(node('results').innerHTML,/#src=PROSITE/);
+ // O00754 has a single bond joining Cys268 to Cys273, not a six-residue interval.
+ function featureCells(type, end, length = 273) {
+   context.track = [[268, end, type, 'STRUCTURE']];
+   const view = run('renderSequenceViewer("A".repeat(' + length + '), track)');
+   assert.ok(view.includes(type + '×1'));
+   return view.split('class="rcell"').slice(1).flatMap((cell, i) =>
+     [...cell.matchAll(/class="rstrip"[^>]*title="([^"]+)"/g)].map(m => [i + 1, m[1]]));
+ }
+ assert.deepEqual(featureCells('DISULFID', 273), [[268, 'DISULFID (268–273)'], [273, 'DISULFID (268–273)']]);
+ assert.deepEqual(featureCells('DISULFID', 268).map(c => c[0]), [268]);
+ assert.deepEqual(featureCells('DISULFID', 273, 270).map(c => c[0]), [268]);
+ assert.deepEqual(featureCells('DOMAIN', 273).map(c => c[0]), [268, 269, 270, 271, 272, 273]);
  const notice = 'docs/tigrfams-attribution.md';
  for (const [id, attribution] of [['NCBIfam:TIGR01060', 'Credit <TIGRFAMs>'],
                                   ['NCBIfam:TIGR01060', ''], ['NCBIfam:NF000001', ''],
