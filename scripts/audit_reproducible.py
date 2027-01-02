@@ -21,6 +21,7 @@ drift could hide inside the same total.
 So this compares PARSED graphs and reports what differs:
 
     reproduces          some claiming config would emit exactly this graph
+    order               same edges and evidence in a different sequence
     description         only the graph-level prose moved (config text evolved)
     evidence            an edge's evidence differs -- a snippet, reference or note
     structure           nodes or edges differ: the graph itself is not the same
@@ -85,9 +86,9 @@ LABEL = re.compile(r'^label:\s*"?(.+?)"?\s*$', re.M)
 # rather than assumed.
 OWNED = ("graph_id: resistance\n", "curator: edison-causal-graphs")
 
-BUCKETS = ("reproduces", "description", "evidence", "structure", "uncovered",
-           "orphaned", "failed")
-DRIFT_BUCKETS = ("description", "evidence", "structure", "orphaned")
+COMPARABLE_DRIFT = ("order", "description", "evidence", "structure")
+DRIFT_BUCKETS = (*COMPARABLE_DRIFT, "orphaned")
+BUCKETS = ("reproduces", *COMPARABLE_DRIFT, "uncovered", "orphaned", "failed")
 
 
 def classify(old: dict, new: dict) -> str:
@@ -111,14 +112,15 @@ def classify(old: dict, new: dict) -> str:
         elif differing == {"edges"} and edges(old, evidence=False) == edges(new, evidence=False):
             return "evidence"
     if not differing:
-        return "reproduces"
+        # Equal multisets still change the emitted graph fingerprint when reordered.
+        return "order"
     if differing <= {"description", "title"}:
         return "description"
     return "structure"
 
 
-RANK = {"reproduces": 0, "description": 1, "evidence": 2, "structure": 3,
-        "uncovered": 4, "failed": 5, "orphaned": 6}
+RANK = {name: rank for rank, name in enumerate(
+    ("reproduces", *COMPARABLE_DRIFT, "uncovered", "failed", "orphaned"))}
 
 
 def audit(terms: dict, names: dict, aro_dir: Path):
@@ -208,7 +210,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--max-drift", type=int, default=None,
-                    help="exit 1 if description+evidence+structure exceed N (a CEILING)")
+                    help=f"exit 1 if total drift ({', '.join(DRIFT_BUCKETS)}) exceeds N")
     ap.add_argument("--baseline", default="",
                     help="JSON pinning each known drifted record, so a swap fails at an "
                          "unchanged count (#411)")
@@ -254,12 +256,12 @@ def main() -> int:
     comparable = drift + counts["reproduces"]
     print(f"\nDRIFTED: {drift:,} of {comparable:,} comparable "
           f"({100 * drift / comparable:.1f}%)" if comparable else "\nDRIFTED: 0")
-    for bucket in ("failed", "orphaned", "structure", "evidence", "description"):
+    for bucket in ("failed", "orphaned", *reversed(COMPARABLE_DRIFT)):
         for b, ident, path in [r for r in rows if r[0] == bucket][:args.show]:
             print(f"  {b:<12} {ident}  {path.name}")
 
     paths = {baseline_key(b, i): p.relative_to(ROOT) if p.is_relative_to(ROOT) else p
-             for b, i, p in rows if b in ("description", "evidence", "structure")}
+             for b, i, p in rows if b in COMPARABLE_DRIFT}
     current = dict.fromkeys(paths, 1)
     rc = 0
     if counts["failed"]:

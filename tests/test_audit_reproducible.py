@@ -70,7 +70,7 @@ def test_reordered_edges_keep_their_identities_and_multiplicity():
     b = {**a, "subject": "c"}
     c = {**a, "evidence": [{"ref": "2"}]}
     old = _graph(edges=[a, b, c])
-    assert A.classify(old, _graph(edges=[c, a, b])) == "reproduces"
+    assert A.classify(old, _graph(edges=[c, a, b])) == "order"
     assert A.classify(old, _graph(edges=[c, a, b], title="new")) == "description"
     assert A.classify(old, _graph(edges=[b, c, c])) == "evidence"
     assert A.classify(old, _graph(edges=[b, b, c])) == "structure"
@@ -203,3 +203,52 @@ def test_baseline_survives_a_rename_and_reports_the_new_path(tmp_path, monkeypat
     out = capsys.readouterr().out
     assert "1 FIXED · 1 NEW" in out
     assert any(str(record) in line for line in out.splitlines() if line.startswith("  NEW "))
+
+
+def test_extra_edge_reorder_changes_hash_and_fails_drift_gate(tmp_path, monkeypatch, capsys):
+    import yaml
+
+    family, ident = "ARO:1", "ARO:2"
+    edges = [dict(subject="determinant", object="resistance", predicate=word,
+                  predicate_id=f"TEST:{i}", evidence=[dict(reference="PMID:1", snippet=word)])
+             for i, word in enumerate(("first", "second"))]
+    cfg = {"reference": "PMID:1", "det_res": "test", "extra_edges": edges}
+    p = A.P
+    monkeypatch.setattr(p, "FAMILY_SNIPPETS", {family: cfg})
+    monkeypatch.setattr(p, "ARO_DIR", tmp_path)
+    monkeypatch.setattr(p.E, "parse_obo", lambda _: {})
+    monkeypatch.setattr(p.D, "obo_names", lambda _: {})
+    monkeypatch.setattr(p.E, "ancestry", lambda *_: {family})
+    path = tmp_path / "case.yaml"
+    path.write_text(f"identifier: {ident}\nlabel: Example\nmapping_status: SEEDED\n"
+                    "causal_graphs:\n- graph_id: resistance-draft\n")
+    obo = tmp_path / "fixture.obo"
+    obo.touch()
+    baseline = tmp_path / "known.json"
+    baseline.write_text("{}")
+
+    def promote():
+        monkeypatch.setattr(sys, "argv", ["promote", "--family", family, "--repromote", "--apply"])
+        assert p.main() == 0
+        assert "1 records written" in capsys.readouterr().out
+        doc = yaml.safe_load(path.read_bytes())
+        graph = doc["causal_graphs"][0]
+        assert p.promoter_wrote_this(doc, family) == (p.graph_fingerprint(graph), family)
+        return graph
+
+    first = promote()
+    edges.reverse()
+    saved = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["audit", "--obo", str(obo), "--aro-dir", str(tmp_path),
+                                      "--baseline", str(baseline), "--max-drift", "0"])
+    rc = A.main()
+    out = capsys.readouterr().out
+    assert path.read_bytes() == saved
+    second = promote()
+    assert first["edges"][1:] == second["edges"][1:][::-1]
+    assert p.graph_fingerprint(first) != p.graph_fingerprint(second)
+    assert rc == 1, out
+    assert "DRIFTED: 1 of 1" in out and "order|ARO:2" in out and "exceeding" in out
+    assert A.audit({}, {}, tmp_path)[1] == {"reproduces": 1}
+    saved = path.read_bytes()
+    assert promote() == second and path.read_bytes() == saved
