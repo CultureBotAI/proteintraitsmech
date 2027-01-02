@@ -920,6 +920,16 @@ def test_target_protection_config_takes_only_the_tetracycline_records():
     assert pre("ARO:X", "FusB", "  grounding: ARO:3000034\n") is not None
 
 
+def test_tet_m_family_matches_its_drug_class_without_a_drug_node():
+    text = (promote.E.ARO_DIR / "tet-m-aro3000186.yaml").read_text(encoding="utf-8")
+    args = ("ARO:3000185", "ARO:3000186", "tet(M)")
+    specific = promote.family_configs(args[0])[0]
+    assert promote.config_for(*args, text) is specific
+    # The definition and a bare object ID do not constitute a drug-class relation.
+    unrelated = text.replace("confers_resistance_to_drug_class", "unrelated")
+    assert promote.config_for(*args, unrelated) is not specific
+
+
 def test_target_protection_records_the_superseded_model_too():
     """The paper's framing is a correction; citing only the new reading would hide that
     this was a live question and that the evidence is a 7.2 A structure."""

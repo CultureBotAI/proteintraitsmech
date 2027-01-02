@@ -449,7 +449,9 @@ def _requires_tetracycline(ident: str, label: str, text: str):
     takes the records whose drug is tetracycline and the other two wait for their own
     evidence.
     """
-    if re.search(r"grounding: ARO:3000050\b", text):
+    # The family record carries the drug class in trait_relations without a drug node.
+    _, drugs = D.parse_relations(text)
+    if "ARO:3000050" in drugs or (not drugs and re.search(r"grounding: ARO:3000050\b", text)):
         return None
     return ("this determinant's drug is not tetracycline, so the ribosome-protection "
             "evidence does not describe it (rifamycin and fusidane target protection are "
