@@ -153,3 +153,62 @@ def test_example_citation_is_safe_and_visible_without_sequence(page, reference, 
     assert "Example reference" in card.inner_text()
     assert card.locator("a").evaluate_all("links => links.map(a => a.href)") == ([url] if url else [])
     assert card.locator("script").count() == 0
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_record_ids_and_search_hint_fit(page, width):
+    """#2042: preserve the exact ID and wrap only between its components."""
+    page.set_viewport_size({"width": width, "height": 800})
+    ident = "proteintraitsmech:EVO_POSITIVELY_SELECTED_DIVERSIFYING"
+    record = {"id": ident, "label": "Positively selected diversifying protein"}
+    page.route("**/records.json", lambda route: route.fulfill(json=[record]))
+    page.route("**/lookup/0000.json", lambda route: route.fulfill(json={ident: "records.json"}))
+    page.goto(SITE + "browse.html#record=" + ident.replace(":", "%3A"))
+    assert page.locator(".detail .cid").text_content() == ident
+    for selector in (".detail .cid", ".detail .map-src"):
+        element = page.locator(selector).first
+        assert ident in element.text_content()
+        assert element.evaluate(r"""el => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const range = new Range();
+          while (walker.nextNode()) {
+            const text = walker.currentNode;
+            for (const m of text.data.matchAll(/[a-z]+/gi)) {
+              range.setStart(text, m.index);
+              range.setEnd(text, m.index + m[0].length);
+              if (range.getClientRects().length > 1) return false;
+            }
+          }
+          return el.scrollWidth <= el.clientWidth;
+        }""")
+    assert page.locator("#q").evaluate("""input => {
+      const style = getComputedStyle(input);
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.font = style.font;
+      return input.placeholder && ctx.measureText(input.placeholder).width <=
+        input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    }""")
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+def test_long_record_fields_fit_phone(page):
+    """#2042: the ID, provenance and chemical name must all fit their rows."""
+    parent = "proteintraitsmech:SEED_SUBCLASS_Stress_Response_Defense_Virulence"
+    provenance = ("seq-struct-coord-overlap|UniProtKB:A0A1B0GTW7,UniProtKB:A0A286YEC0,"
+                  "UniProtKB:O62446,UniProtKB:Q8BMN4,UniProtKB:Q9VH19")
+    chemical = "Bis(dihydroxyphosphoryloxy)tridecacyclo[22.14.1.15,20.19,16.128,35.02,23]"
+    example = "ECU01_0070/ECU01_1540/ECU02_1570/ECU04_0080/ECU08_2100"
+    record = {"id": "test:Alpha", "label": "Alpha", "pt": [parent],
+              "ex": [{"id": "test:Beta", "label": example}],
+              "eq": [["test:Beta", "biolink:close_match", provenance]], "def": chemical}
+    page.route("**/records.json", lambda route: route.fulfill(json=[record]))
+    page.route("**/labels.json", lambda route: route.fulfill(json={parent: "Parent"}))
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(SITE + "browse.html#record=test%3AAlpha")
+    for value in (parent, provenance, chemical, example):
+        field = page.locator(".detail dd").filter(has_text=value)
+        assert field.evaluate("el => el.scrollWidth <= el.clientWidth"), value
+    link = page.locator(".detail .xref-list a").filter(has_text=parent)
+    assert link.text_content() == parent
+    assert link.locator("wbr").count() > 0
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390

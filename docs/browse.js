@@ -766,7 +766,7 @@ async function renderList() {
   const cards = slice.map(r => `
     <div class="card">
       <a class="card-main" href="#record=${encodeURIComponent(r.id)}">
-        <div class="cid">${escapeHTML(r.id)}</div>
+        <div class="cid">${identifierHTML(r.id)}</div>
         <h3>${escapeHTML(r.label)}</h3>
         ${contentView ? contentView.strip(r.cf) : ""}
         <p>${escapeHTML(r.def || "")}</p>
@@ -847,7 +847,7 @@ async function renderDetail(r) {
   const relatedHtml = (r._nb || []).length
     ? `<ul class="xref-list">
         ${r._nb.map(([nid, sc]) =>
-          `<li><a href="#record=${encodeURIComponent(nid)}">${escapeHTML(nid)}</a>${labelSuffix(nid)}`
+          `<li><a href="#record=${encodeURIComponent(nid)}">${identifierHTML(nid)}</a>${labelSuffix(nid)}`
           + ` <span class="map-src">${(sc).toFixed(2)}</span></li>`).join("")}
        </ul>`
     : "";
@@ -932,7 +932,7 @@ async function renderDetail(r) {
     <div class="detail">
       <div class="breadcrumb">${resultsBreadcrumb()}</div>
       <h1 id="record-title" tabindex="-1">${escapeHTML(r.label)}</h1>
-      <div class="cid">${escapeHTML(r.id)}</div>
+      <div class="cid">${identifierHTML(r.id)}</div>
       <p>${sourceEntry(r.id)}</p>
       ${unsupportedGzip ? `<p role="alert">${GZIP_UNAVAILABLE}</p>` : !r._dl ? '<p role="alert">Record details could not be loaded. Evidence, examples and other supplemental fields are unavailable. <button onclick="_retrySupplement()">Retry details</button></p>' : ""}
       ${graphsFailed ? '<p role="alert">Causal graphs could not be loaded. <button onclick="_retrySupplement()">Retry graphs</button>, or use the repository YAML source below.</p>' : ""}
@@ -986,7 +986,7 @@ async function renderDetail(r) {
         ${row("Detection methods", `<dd id="method-list">${METHODS ? (methodsHtml(r) || "<em>—</em>") : "<em>loading…</em>"}</dd>`, true)}
         ${(r.cg || []).length ? row("Causal graphs", `<dd>${recordCausalGraphs(r)}</dd>`, true) : ""}
         ${(r.history || []).length ? row("Curation history", `<dd>${structuredData(r.history)}</dd>`, true) : ""}
-        ${r.path ? row("Repository YAML source", `<dd><a href="${escapeAttr(rawYamlLink)}" target="_blank" rel="noopener"><code>${escapeHTML(r.path)}</code></a></dd>`, true) : ""}
+        ${r.path ? row("Repository YAML source", `<dd><a href="${escapeAttr(rawYamlLink)}" target="_blank" rel="noopener"><code>${identifierHTML(r.path)}</code></a></dd>`, true) : ""}
       </dl>
     </div>`;
   document.title = r.label + " — ProteinTraitsMech";
@@ -1137,7 +1137,7 @@ function causalGraphFigure(graph, index) {
 
 function localTraitLink(id) {
   const known = ID_INDEX.has(id) || (LABELS && Object.prototype.hasOwnProperty.call(LABELS, id));
-  return known ? `<a href="#record=${encodeURIComponent(id)}">${escapeHTML(id)}</a>${labelSuffix(id)}` : curieLink(id);
+  return known ? `<a href="#record=${encodeURIComponent(id)}">${identifierHTML(id)}</a>${labelSuffix(id)}` : curieLink(id);
 }
 function sourceUrl(curie) {
   const index = (curie || "").indexOf(":");
@@ -1147,10 +1147,15 @@ function sourceUrl(curie) {
   if (prefix === "DOI") return PREFIXES.DOI + encodeURIComponent(local).replaceAll("%2F", "/");
   return PREFIXES[prefix] ? PREFIXES[prefix] + encodeURIComponent(local) : null;
 }
+// Break only at ID and path separators. Copying still gives the original text.
+function identifierHTML(id) {
+  return escapeHTML(id).replace(/[:_/]/g, "$&<wbr>");
+}
+
 function sourceEntry(id) {
   const url = sourceUrl(id);
-  return url ? `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">Source database entry: ${escapeHTML(id)} ↗</a>`
-    : `<span class="map-src">Source entry link unavailable for ${escapeHTML(id)}${id.startsWith("SCOP:") ? " (legacy SCOPe identifier)" : ""}.</span>`;
+  return url ? `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">Source database entry: ${identifierHTML(id)} ↗</a>`
+    : `<span class="map-src">Source entry link unavailable for ${identifierHTML(id)}${id.startsWith("SCOP:") ? " (legacy SCOPe identifier)" : ""}.</span>`;
 }
 
 // Methods catalogue (data/methods.json): how a trait is detected/predicted,
@@ -1594,8 +1599,9 @@ function renderLegend(featObjs) {
 /* ------------------------------------------------------------------ */
 
 function curieLink(curie) {
+  const display = identifierHTML(curie);
   const idx = curie.indexOf(":");
-  if (idx < 0) return `<span class="mono">${escapeHTML(curie)}</span>`;
+  if (idx < 0) return `<span class="mono">${display}</span>`;
   const prefix = curie.slice(0, idx);
   const local  = curie.slice(idx + 1);
   const base   = PREFIXES[prefix];
@@ -1603,13 +1609,13 @@ function curieLink(curie) {
   if (base === null) {
     // Internal CURIE (proteintraitsmech:*) — try to resolve to a record in the index.
     if (ID_INDEX.has(curie) || (LABELS && LABELS[curie])) {
-      return `<a href="#record=${encodeURIComponent(curie)}">${escapeHTML(curie)}</a>${suffix}`;
+      return `<a href="#record=${encodeURIComponent(curie)}">${display}</a>${suffix}`;
     }
-    return `<span class="mono">${escapeHTML(curie)}</span>${suffix}${prefix === "SCOP" ? ' <span class="map-src">(legacy SCOPe source entry unavailable)</span>' : ""}`;
+    return `<span class="mono">${display}</span>${suffix}${prefix === "SCOP" ? ' <span class="map-src">(legacy SCOPe source entry unavailable)</span>' : ""}`;
   }
   const url = sourceUrl(curie);
-  if (!url) return `<span class="mono">${escapeHTML(curie)}</span>${suffix}`;
-  return `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">${escapeHTML(curie)}</a>${suffix}`;
+  if (!url) return `<span class="mono">${display}</span>${suffix}`;
+  return `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">${display}</a>${suffix}`;
 }
 
 function escapeHTML(s) {

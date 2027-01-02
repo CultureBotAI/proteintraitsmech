@@ -291,6 +291,8 @@ code, .mono {
   grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: .7rem;
 }
+/* Keep words intact unless a single token is wider than its container. */
+.card, .detail { overflow-wrap: break-word; }
 .card {
   background: #fff;
   border: 1px solid var(--line);
@@ -314,7 +316,6 @@ code, .mono {
   font-family: SFMono-Regular, Consolas, monospace;
   color: var(--brand-2);
   font-size: .78rem;
-  word-break: break-all;
   margin-bottom: 4px;
 }
 .card h3 {
@@ -383,7 +384,6 @@ a.pill:hover {
   font-family: SFMono-Regular, Consolas, monospace;
   color: var(--brand-2);
   font-size: .95rem;
-  word-break: break-all;
   margin-bottom: .8rem;
 }
 .detail .pills { margin-bottom: 1rem; }
@@ -420,7 +420,6 @@ a.pill:hover {
 .detail dd {
   margin: 0;
   min-width: 0;
-  word-break: break-word;
 }
 .detail dd.pre {
   background: var(--code-bg);
@@ -480,7 +479,7 @@ a.pill:hover {
   font-weight: 600;
 }
 .detail .ex-id a:hover { text-decoration: underline; }
-.detail .ex-label { color: var(--fg); }
+.detail .ex-label { min-width: 0; color: var(--fg); }
 .detail .ex-tax {
   color: var(--muted);
   font-size: .85rem;
@@ -760,6 +759,5 @@ body { background: var(--page-bg); color: var(--fg); }
 .detail .structured-data > div { display:block; margin:.6rem 0; }
 .detail .structured-data dd { margin-left:.6rem; }
 .detail .structured-data ol { padding-left:1.2rem; }
-.detail { overflow-wrap:anywhere; }
 
 @media (max-width:560px) { .detail dl > div { grid-template-columns:minmax(0,1fr); gap:.3rem; } }
