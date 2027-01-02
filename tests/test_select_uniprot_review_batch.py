@@ -7,6 +7,8 @@ import hashlib
 import importlib
 import json
 import pathlib
+import shutil
+import subprocess
 import sys
 from collections import Counter
 
@@ -1916,3 +1918,28 @@ def test_hub_preference_is_opt_in_retains_alternatives_and_respects_taxon():
     taxon = selector._trait_records(rows, preferred_taxon_ids=('NCBITaxon:9606',), prefer_hub_proteins=True)
     assert taxon[0].candidates[0]['protein_id'] == 'UniProtKB:A00001'
     assert selector._trait_records(list(reversed(rows)), preferred_taxon_ids=(), prefer_hub_proteins=True) == preferred
+
+
+@pytest.mark.parametrize("joined", [False, True], ids=["separate", "equals"])
+def test_duf_recipe_rejects_a_second_queue_before_selection(tmp_path, monkeypatch, joined):
+    if shutil.which("just") is None:
+        pytest.skip("just is not installed")
+    queue = tmp_path / "other queue.jsonl"
+    _jsonl(queue, [_candidate("Fixture", 42, batch="duf-leads")])
+    override = [f"--queue={queue}"] if joined else ["--queue", str(queue)]
+    out, tsv, manifest = _paths(tmp_path)
+    outputs = ["--out", str(out), "--manifest-tsv", str(tsv), "--manifest-json", str(manifest)]
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_NO_SYNC", "1")
+    result = subprocess.run(
+        ["just", "select-duf-review-batch", "review-001", *outputs, *override, "--apply"],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    assert result.returncode == 2
+    assert "is fixed by the recipe" in result.stderr
+    assert not any(path.exists() for path in (out, tsv, manifest))
+
+    # The queue belongs to the recipe. The selector still accepts an explicit ledger.
+    assert selector.main([*override, "--batch", "duf-leads", "--batch-id", "review-001",
+                          *outputs, "--apply"]) == 0
+    assert [row["trait_id"] for row in _rows(out)] == ["Fixture:00042"]

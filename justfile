@@ -443,6 +443,14 @@ select-duf-review-batch batch_id *args:
     #!/usr/bin/env bash
     set -euo pipefail
     shift
+    for argument in "$@"; do
+      case "$argument" in
+        --queue|--queue=*)
+          echo "ERROR: DUF queue is fixed by the recipe" >&2
+          exit 2
+          ;;
+      esac
+    done
     uv run python scripts/select_uniprot_review_batch.py \
       --queue reports/uniprot-grounding/duf-leads/candidates.jsonl \
       --batch duf-leads --batch-id {{quote(batch_id)}} "$@"
