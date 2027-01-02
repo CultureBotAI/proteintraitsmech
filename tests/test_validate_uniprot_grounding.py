@@ -2432,7 +2432,7 @@ def test_pdb_derived_occurrence_cannot_bypass_sifts():
 
 
 @pytest.mark.parametrize("bad_id", [["bad"], {"id": "bad"}])
-@pytest.mark.parametrize("trait_id", ["Pfam:PF00001", "MCSA:1", "proteintraitsmech:ELIFE109154_1"])
+@pytest.mark.parametrize("trait_id", ["Pfam:PF00001", "MCSA:1", "IEDB:1", "proteintraitsmech:ELIFE109154_1"])
 def test_malformed_occurrence_id_is_a_finding(bad_id, trait_id):
     claim = occurrence(trait_id=trait_id, source_trait_id=trait_id)
     if trait_id == "MCSA:1":
