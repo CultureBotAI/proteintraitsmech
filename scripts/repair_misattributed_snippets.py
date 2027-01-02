@@ -244,13 +244,20 @@ def _match(edge: dict, ev: dict) -> dict | None:
 # so anything in (0.424, 0.882] separates the two populations, and 0.75 sits in the middle
 # of that gap rather than at its edge.
 #
-# WHAT IT DOES NOT CATCH, stated because the number looks safer than it is: a PREFIX
-# truncation of fraction f scores 2f/(1+f), so a quote cut to 60% of its length scores
-# 0.749 and is missed by three thousandths. #423 was a truncation repair. Truncation is not
-# in this table -- #423 handled it and this script exists for the two classes it declined --
-# but if a truncated snippet ever lands here, this will not see it, and the fix is a
-# separate prefix test rather than a lower threshold, which would swallow the 0.424 tail.
+# A long deletion can fall below this ratio even if everything left is verbatim.
+# Require 50 retained characters for that separate check to avoid short shared phrases.
 _NEAR = 0.75
+_MIN_RETAINED = 50
+
+
+def _single_omission(snippet: str, old: str) -> bool:
+    """Can one deletion from old yield this entire normalized snippet?"""
+    if not _MIN_RETAINED <= len(snippet) < len(old):
+        return False
+    for index, char in enumerate(snippet):
+        if char != old[index]:
+            return old.endswith(snippet[index:])
+    return True  # the omitted span was the tail
 
 
 def _near_match(edge: dict, ev: dict) -> dict | None:
@@ -265,14 +272,14 @@ def _near_match(edge: dict, ev: dict) -> dict | None:
 
     This asks the weaker question: does the item cite a reference this table repairs, on
     the edge the entry names, carrying text that is RECOGNISABLY the `old` snippet without
-    being it? `difflib` rather than a prefix test, because a reword can land anywhere --
-    #426's was mid-sentence.
+    being it? Similarity catches rewordings. A separate exact check finds a long
+    excerpt with one span omitted at the beginning, middle or end.
 
     NOT a match when the snippet already equals `new`: that is a repaired record, and
     re-reporting it every run is how a stranded count becomes noise people learn to skip.
 
-    0 of the corpus's 12,581 evidence items are near-matches today. This exists to make the
-    next reword loud, not to fix a present miss.
+    The corpus regression checks records citing a repair reference. It reports
+    drift for manual inspection and leaves the exact rewrite rules unchanged.
     """
     # ASK THE FIXER FIRST, and globally rather than per entry. The first version tested
     # `snippet == old` inside the loop, so an item that entry #2 could repair EXACTLY was
@@ -291,7 +298,14 @@ def _near_match(edge: dict, ev: dict) -> dict | None:
             continue
         if snippet == _norm(rep["new"]):
             return None                      # already repaired; re-reporting it is noise
-        if difflib.SequenceMatcher(None, snippet, _norm(rep["old"])).ratio() >= _NEAR:
+        old = _norm(rep["old"])
+        if difflib.SequenceMatcher(None, snippet, old).ratio() >= _NEAR:
+            return rep
+        # A shorter excerpt may be verbatim in the corrected quotation on the
+        # same reference (e.g. the last sentence of the Pfam entry).
+        if rep.get("ref_to") == rep["ref_from"] and snippet in _norm(rep["new"]):
+            continue
+        if _single_omission(snippet, old):
             return rep
     return None
 
@@ -360,7 +374,8 @@ def repair_record(text: str) -> tuple[str | None, str, int, dict[str, int]]:
     lines = text.splitlines(keepends=True)
     block = "".join(lines[span[0]:span[1]])
     try:
-        doc = yaml.safe_load(block)
+        record = yaml.safe_load(text)
+        doc = {"causal_graphs": record["causal_graphs"]}
     except Exception as exc:                                   # pragma: no cover
         return None, f"unparseable causal_graphs block: {exc}", 0, {"unreadable": 1}
     # Count the matches BEFORE deciding whether the block may be rewritten, so a record
@@ -368,17 +383,17 @@ def repair_record(text: str) -> tuple[str | None, str, int, dict[str, int]]:
     # same silent "skipped" as the 54 that need nothing. A skip that reads as "nothing to
     # do" when the truth is "could not do it" is how a repair run reports success at 41 of
     # 47.
-    matches = sum(1 for graph in doc.get("causal_graphs") or []
-                  for edge in graph.get("edges") or []
-                  for ev in edge.get("evidence") or []
-                  if _match(edge, ev) is not None)
+    # A record citing itself is not using another record's example (#2020).
+    # Use the same candidates for exact matches, drift and replacement.
+    items = [(edge, ev) for graph in doc["causal_graphs"] or []
+             for edge in graph.get("edges") or []
+             for ev in edge.get("evidence") or []
+             if ev.get("reference") != record.get("identifier")]
+    matches = sum(_match(edge, ev) is not None for edge, ev in items)
     # And, with the BROADER pattern, items this table is about but can no longer rewrite
     # (#462). Counted separately from `matches`: "needs a repair I can make" and "needs a
     # repair I cannot" are different answers, and collapsing them is the bug.
-    near = [ev for graph in doc.get("causal_graphs") or []
-            for edge in graph.get("edges") or []
-            for ev in edge.get("evidence") or []
-            if _near_match(edge, ev) is not None]
+    near = [ev for edge, ev in items if _near_match(edge, ev) is not None]
     drift = (f" -- AND {len(near)} DRIFTED item(s) citing "
              + ", ".join(sorted({str(ev.get("reference")) for ev in near}))
              + " that this table recognises but can no longer rewrite") if near else ""
@@ -393,17 +408,15 @@ def repair_record(text: str) -> tuple[str | None, str, int, dict[str, int]]:
             _causes(unwrappable=matches, drifted=len(near))
 
     changed = 0
-    for graph in doc.get("causal_graphs") or []:
-        for edge in graph.get("edges") or []:
-            for ev in edge.get("evidence") or []:
-                rep = _match(edge, ev)
-                if rep is None:
-                    continue
-                ev["reference"] = rep["ref_to"]
-                ev["snippet"] = _norm(rep["new"])
-                if rep.get("notes"):
-                    ev["notes"] = _norm(rep["notes"])
-                changed += 1
+    for edge, ev in items:
+        rep = _match(edge, ev)
+        if rep is None:
+            continue
+        ev["reference"] = rep["ref_to"]
+        ev["snippet"] = _norm(rep["new"])
+        if rep.get("notes"):
+            ev["notes"] = _norm(rep["notes"])
+        changed += 1
     if not changed:
         return None, ("STRANDED" + drift) if near else "no matching snippet", 0,\
             _causes(drifted=len(near))

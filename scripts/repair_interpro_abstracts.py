@@ -48,16 +48,13 @@ DEF_CAP = 1800
 
 _IPR_IN_SOURCE = re.compile(r"(IPR\d{6})")
 _DEF = re.compile(r"^definition: >-\n  (.*)$", re.M)
-# DETECTION, broader than `_DEF` (#462). `_DEF` captures the FIRST line of a folded scalar
-# and the comparison below tests that capture against the old cleaners' output. A record
-# whose definition wraps across lines therefore compares unequal no matter what it says,
-# and is skipped as "unchanged" -- a miss that reads exactly like nothing to do, which is
-# the shape #461, #431 and #444 each produced.
-#
-# 0 of the 68,900 records this script targets wrap today, because the emitter writes folded
-# scalars on one line. That is a property of the emitter, not of YAML, and it is one
-# `width=` away from changing.
-_DEF_MULTILINE = re.compile(r"^definition: >-\n(?:[ ]{2}.*\n){2,}", re.M)
+# The detector recognizes more block styles than the single-line rewrite.
+# Only report a wrapped definition after identifying its InterPro source,
+# finding the raw abstract and matching repairable old output. A curator's
+# revised text and definitions already correct are outside this check.
+_DEF_MULTILINE = re.compile(
+    r"^definition:[ \t]*[|>][-+]?[ \t]*(?:#[^\n]*)?\n"
+    r"(?:(?:[ \t]*\n)* +\S.*(?:\n|$)){2,}", re.M)
 _SRC = re.compile(r"^definition_source: (.*)$", re.M)
 _IDENT = re.compile(r"^identifier: (\S+)", re.M)
 
@@ -153,10 +150,13 @@ def main() -> int:
 
     repaired = already = unchanged = skipped = 0
     restored = stranded = 0
-    for path in sorted(Path(args.path).rglob("*.yaml")):
+    paths = sorted(Path(args.path).rglob("*.yaml"))
+    limited = False
+    for index, path in enumerate(paths, 1):
         text = path.read_text(encoding="utf-8")
         sm, dm = _SRC.search(text), _DEF.search(text)
-        if not (sm and dm):
+        wrapped = _DEF_MULTILINE.search(text)
+        if not sm or not (dm or wrapped):
             continue
         src = sm.group(1)
         if "InterPro" not in src:
@@ -173,21 +173,10 @@ def main() -> int:
         raw = abstracts.get(ipr_m.group(1)) if ipr_m else None
         if raw is None:
             continue
-        # PLACED HERE, not with the other pre-filters: only a record this script actually
-        # targets can be stranded BY this script. The first draft checked before the
-        # source and abstract lookups, which would have reported every wrapped definition
-        # in the corpus -- a guard against silence that manufactures noise instead.
-        if _DEF_MULTILINE.search(text):
-            # `_DEF` read one line of several, so every comparison below is against a
-            # fragment. Reported, not skipped: "cannot read it" and "nothing to do" must
-            # never print the same thing (#462).
-            stranded += 1
-            print(f"  STRANDED {path.name}: folded definition wraps across lines; the "
-                  f"pattern reads only the first")
-            continue
-
         new = clean_abstract(raw)
-        current = dm.group(1)
+        # Compare the complete block with the seeder's output. The normalized
+        # value is for eligibility only, never for replacement in the file.
+        current = _collapse(wrapped.group(0).partition("\n")[2]) if wrapped else dm.group(1)
         # Two old cleaners produced two different strings from one abstract;
         # a record could have come from either.
         olds = (old_clean_string(raw), old_clean_element(raw))
@@ -214,6 +203,11 @@ def main() -> int:
             unchanged += 1
             continue
 
+        if wrapped:
+            stranded += 1
+            print(f"  STRANDED {path.name}: cannot rewrite a wrapped definition safely")
+            continue
+
         out = text.replace(current, capped_new)
         if out == text:
             skipped += 1
@@ -223,7 +217,8 @@ def main() -> int:
             path.write_text(out, encoding="utf-8")
         repaired += 1
         restored += len(re.findall(r'<db_xref\s', raw))
-        if args.limit and repaired >= args.limit:
+        if args.limit and repaired >= args.limit and index < len(paths):
+            limited = True
             break
 
     verb = "repaired" if args.apply else "would repair"
@@ -233,13 +228,15 @@ def main() -> int:
         print(f"  no change once re-cleaned       : {unchanged:,}")
     if skipped:
         print(f"  skipped (curated or unmatched)  : {skipped:,}")
-    if args.limit and repaired >= args.limit:
-        print(f"  PARTIAL: stopped at --limit {args.limit}")
+    if limited:
+        print(f"  PARTIAL: stopped at --limit {args.limit}. The remaining files are unscanned."
+              " Re-run without --limit for a complete stranded-record check.")
     if stranded:
-        print(f"FAIL: {stranded:,} record(s) have a wrapped definition this cannot read. "
-              f"They are unexamined, not clean.")
+        print(f"FAIL: {stranded:,} eligible wrapped definition(s) require manual repair.")
     if not args.apply:
         print("dry run -- pass --apply to write")
+    if limited:
+        return 2
     return 1 if stranded else 0
 
 
