@@ -396,3 +396,13 @@ def test_unrelated_values_and_cycles_do_not_change_the_count(tmp_path):
     done = run_control(tmp_path, raw=(yaml.safe_dump(record) + extra).encode())
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["coverage"]["pairs_in_canonical_examples"] == 1
+
+
+def test_pfam_control_file_hash_on_python_310(tmp_path, monkeypatch):
+    import hashlib
+    from adhoc.replay_isa_pfam_controls import file_sha
+
+    monkeypatch.delattr(hashlib, "file_digest", raising=False)
+    archive = tmp_path / "control"
+    archive.write_bytes(b"a" * 1_000_000)
+    assert file_sha(archive) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"

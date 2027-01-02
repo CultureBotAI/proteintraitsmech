@@ -63,8 +63,11 @@ def sha(data):
 
 
 def file_sha(path):
+    digest = hashlib.sha256()
     with path.open("rb") as src:
-        return hashlib.file_digest(src, "sha256").hexdigest()
+        while block := src.read(64 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def check_sources(args, inputs):
