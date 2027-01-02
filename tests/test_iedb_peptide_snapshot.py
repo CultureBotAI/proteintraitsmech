@@ -85,7 +85,7 @@ def test_even_consistently_rehashed_forgery_cannot_replace_reviewed_snapshot(nat
     expected = hashlib.sha256(capsule.snapshot_bytes(snapshot)).hexdigest()
     snapshot["facts"][0]["record_semantics"]["definition"] = "Forged trait meaning."
     changed, _ = _repin(snapshot)
-    with pytest.raises(source.IedbSourceError, match="independently reviewed"):
+    with pytest.raises(source.IedbSourceError, match="pinned byte checksum"):
         capsule.verify_snapshot(changed, expected, native_inputs[0].pins)
 
 

@@ -66,7 +66,7 @@ def test_forged_rehashed_snapshot_cannot_supply_its_own_trusted_byte_pin(tmp_pat
     expected = hashlib.sha256(capsule.snapshot_bytes(snapshot)).hexdigest()
     snapshot["facts"][0]["record_semantics"]["created_by"] = "Arbitrary replacement"
     rehash(snapshot)
-    with pytest.raises(source.McsaSourceError, match="independently reviewed byte checksum"):
+    with pytest.raises(source.McsaSourceError, match="pinned byte checksum"):
         capsule.verify_snapshot(capsule.snapshot_bytes(snapshot), expected, pins)
 
 

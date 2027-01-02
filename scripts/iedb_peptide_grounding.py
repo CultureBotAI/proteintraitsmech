@@ -19,7 +19,7 @@ from validate_uniprot_grounding import ROOT, build_grounding_evidence
 SOURCE = "IEDB"
 PROVIDER_KIND = "iedb_peptide"
 SOURCE_PATH = "data/grounding/iedb_peptide_source_snapshot.json"
-# These reviewed byte pins are trusted code, never candidate/CLI/evidence input.
+# Machine-checked capture checksums. They do not establish human review.
 SOURCE_SHA256 = "fbd5f570a95705e2a44c7e547b6db1bd571dfa19383b4fd9a4d0d5d62e587470"
 SOURCE_PINS = ExportPins(
     "af0882317565ff55897f4f0b6b00b3bd94a5f4f06620a6c5acda3a44838e00ba",
@@ -74,7 +74,7 @@ def _fact(fact_sha256: str):
         raise IedbSourceError("IEDB evidence requires an exact source-fact digest")
     verified, _ = _snapshot()
     if fact_sha256 not in verified.facts:
-        raise IedbSourceError("IEDB source fact is absent from the reviewed snapshot")
+        raise IedbSourceError("IEDB source fact is absent from the pinned snapshot")
     return verified.facts[fact_sha256], verified.locations[fact_sha256]
 
 
@@ -91,7 +91,7 @@ def find_fact(trait_id: str, protein_id: str, record_path: str) -> dict:
     verified, by_identity = _snapshot()
     key = by_identity.get((trait_id, protein_id))
     if key is None:
-        raise IedbSourceError("no reviewed IEDB source fact for this exact trait/protein")
+        raise IedbSourceError("no pinned IEDB source fact for this exact trait/protein")
     fact = verified.facts[key]
     if record_path != fact["record_path"]:
         raise IedbSourceError("IEDB source-fact record path changed")
@@ -133,7 +133,7 @@ def contract_errors(evidence: dict) -> list[tuple[str, str]]:
 
 def _record_location(record: dict, reference: dict, fact: dict, expected):
     if record_semantics(record) != fact["record_semantics"]:
-        raise IedbSourceError("IEDB record meaning differs from the reviewed source fact")
+        raise IedbSourceError("IEDB record meaning differs from the pinned source fact")
     if reference != fact["protein_reference"]:
         raise IedbSourceError("IEDB complete ProteinReference changed")
     row = fact["native_row"]

@@ -46,8 +46,7 @@ canonical example:
   `just update-go-true-path` updates edges if GO changes an inheriting relation (#1046).
 - `iedb_peptide_source_snapshot.json`, when present, contains native IEDB rows, the exact export
   and fetch-receipt checksums, complete ProteinReferences, and the meaning of each
-  corresponding peptide trait. The provider checks an independently reviewed file
-  checksum fixed in code. It qualifies a `PATTERN_MATCH` only for an unmodified
+  corresponding peptide trait. The provider checks a file checksum fixed in code. It qualifies a `PATTERN_MATCH` only for an unmodified
   peptide with one literal match on its exact existing parent protein. Overlapping
   repeats, changed parents, and conflicting native coordinates are rejected. The
   claim is limited to peptide identity and position on that sequence. Source and
@@ -60,8 +59,8 @@ canonical example:
   requires the entire location set and rejects omitted or duplicate members.
 - `mcsa_native_source_snapshot.json`, when present, retains the complete captured M-CSA entry
   set, acquisition manifest, complete ProteinReferences, and every non-example
-  field of each corresponding trait record. Its independently reviewed file
-  checksum is fixed in the provider. `SOURCE_NATIVE_COORDINATES` requires the
+  field of each corresponding trait record. Its file checksum is fixed in the provider.
+  For M-CSA, `SOURCE_NATIVE_COORDINATES` requires the
   complete catalytic residue set from native `residue_sequences` rows marked
   `is_reference`, mapped to the exact existing UniProt accession. Every residue
   identity and position must agree with that release-pinned sequence, including
@@ -185,7 +184,9 @@ branch's promotions with the promoter from their retained staging ledgers.
 publication of native data remain on hold for source-specific decisions under
 #517 and #795. The steps below describe how to use a future cleared snapshot.
 Preparing a source installs files under `data/grounding/`. It does not approve
-the data or add examples to records.
+the data or add examples to records. The IEDB and M-CSA checksums identify
+machine-checked captures. They do not establish human review or permission
+to publish.
 
 No end-to-end capture, snapshot builder and candidate staging workflow ships
 for these providers (#823). InterPro has a capture command, but registration
@@ -233,14 +234,14 @@ accept multiple approvals in one decision set. For the finalizer, set
 candidate ID in lexical order. The default audit skips already qualified records
 when looking for candidates. Use `--include-taxon` for taxon completion.
 
-Prepare the reviewed IEDB input with
+Prepare the pinned IEDB input with
 `just prepare-iedb-peptide-source <snapshot.json>`; add `--apply` after inspecting the
 dry run. Preparation creates no qualified evidence or coordinates. Resolve candidates
 with `--providers protein-registry,iedb-peptide`, then review the candidates
 before using the central promoter. Repeated preparation accepts only
 identical bytes; a different native release requires review of its new fixed checksum.
 
-Prepare the reviewed M-CSA input with
+Prepare the pinned M-CSA input with
 `just prepare-mcsa-native-source <snapshot.json>` and inspect the dry run before
 adding `--apply`. Preparation installs only the immutable source input. Resolve
 with `--providers protein-registry,mcsa-native`, review the complete native residue

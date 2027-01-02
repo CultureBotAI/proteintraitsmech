@@ -6154,7 +6154,7 @@ def promote(args: argparse.Namespace) -> int:
 
 
 def prepare_iedb_source(args: argparse.Namespace) -> int:
-    """Install reviewed immutable provider input, independently of trait promotion."""
+    """Install checksum-pinned provider input, independently of trait promotion."""
     from iedb_peptide_grounding import SOURCE_PINS, SOURCE_SHA256, source_path
     from iedb_peptide_snapshot import verify_snapshot
 
@@ -6167,9 +6167,9 @@ def prepare_iedb_source(args: argparse.Namespace) -> int:
         if destination.exists():
             if destination.read_bytes() != raw:
                 raise GroundingError("IEDB source destination already contains different bytes")
-            print(f"UNCHANGED: {len(verified.facts):,} reviewed IEDB source facts already installed")
+            print(f"UNCHANGED: {len(verified.facts):,} pinned IEDB source facts already installed")
             return 0
-        print(f"{'APPLY' if args.apply else 'DRY-RUN'}: {len(verified.facts):,} reviewed IEDB "
+        print(f"{'APPLY' if args.apply else 'DRY-RUN'}: {len(verified.facts):,} pinned IEDB "
               "source facts; no trait, protein, evidence or qualification writes")
         if args.apply:
             _atomic_bytes(destination, raw, create_only=True)
@@ -6179,7 +6179,7 @@ def prepare_iedb_source(args: argparse.Namespace) -> int:
 
 
 def prepare_mcsa_source(args: argparse.Namespace) -> int:
-    """Install only the reviewed immutable native source input; never qualify traits."""
+    """Install only the checksum-pinned native source input; never qualify traits."""
     from mcsa_native_grounding import SOURCE_PINS, SOURCE_SHA256, source_path
     from mcsa_native_snapshot import verify_snapshot
 
@@ -6192,9 +6192,9 @@ def prepare_mcsa_source(args: argparse.Namespace) -> int:
         if destination.exists():
             if destination.read_bytes() != raw:
                 raise GroundingError("M-CSA source destination already contains different bytes")
-            print(f"UNCHANGED: {len(verified.facts):,} reviewed M-CSA source facts already installed")
+            print(f"UNCHANGED: {len(verified.facts):,} pinned M-CSA source facts already installed")
             return 0
-        print(f"{'APPLY' if args.apply else 'DRY-RUN'}: {len(verified.facts):,} reviewed M-CSA "
+        print(f"{'APPLY' if args.apply else 'DRY-RUN'}: {len(verified.facts):,} pinned M-CSA "
               "source facts; no trait, protein, evidence or qualification writes")
         if args.apply:
             _atomic_bytes(destination, raw, create_only=True)
@@ -6541,13 +6541,13 @@ def _parser() -> argparse.ArgumentParser:
 
     add_subcommands(subparsers)
     iedb = subparsers.add_parser(
-        "iedb-prepare-source", help="prepare a reviewed immutable IEDB source input",
+        "iedb-prepare-source", help="prepare a checksum-pinned IEDB source input",
     )
     iedb.add_argument("--snapshot", type=Path, required=True)
     iedb.add_argument("--apply", action="store_true")
     iedb.set_defaults(func=prepare_iedb_source)
     mcsa = subparsers.add_parser(
-        "mcsa-prepare-source", help="prepare a reviewed immutable M-CSA native source input",
+        "mcsa-prepare-source", help="prepare a checksum-pinned M-CSA native source input",
     )
     mcsa.add_argument("--snapshot", type=Path, required=True)
     mcsa.add_argument("--apply", action="store_true")

@@ -1,6 +1,6 @@
 """Fixed-byte M-CSA facts retaining the complete captured native entry set.
 
-There is no writer or qualification route here. A consumer must supply reviewed
+There is no writer or qualification route here. A consumer must supply fixed
 byte pins independently of candidates, evidence, or the snapshot's own metadata.
 """
 
@@ -63,7 +63,7 @@ def _entries(rows: object, pins: SourcePins) -> dict[int, dict]:
 
 def _acquisition(text: object, pins: SourcePins, entries: dict[int, dict]) -> dict:
     _require(isinstance(text, str) and hashlib.sha256(text.encode()).hexdigest() == pins.acquisition_sha256,
-             "capsule acquisition bytes differ from the reviewed receipt manifest")
+             "capsule acquisition bytes differ from the pinned receipt manifest")
     manifest = strict_json(text)
     _require(isinstance(manifest, dict) and set(manifest) == MANIFEST_FIELDS,
              "capsule acquisition fields changed")
@@ -175,7 +175,7 @@ class VerifiedSnapshot:
 def verify_snapshot(raw: bytes, expected_sha256: str, expected_pins: SourcePins) -> VerifiedSnapshot:
     """Check the independent complete byte pin before interpreting embedded facts."""
     _require(hashlib.sha256(raw).hexdigest() == expected_sha256,
-             "snapshot differs from the independently reviewed byte checksum")
+             "snapshot differs from the pinned byte checksum")
     snapshot = strict_json(raw)
     _require(isinstance(snapshot, dict) and set(snapshot) == SNAPSHOT_FIELDS, "invalid native snapshot fields")
     _require(type(snapshot["schema_version"]) is int and snapshot["schema_version"] == 1

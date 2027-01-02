@@ -1,7 +1,7 @@
 """Immutable native IEDB facts for an exact-peptide grounding provider.
 
-This module has no writer. Consumers must supply a reviewed,
-fixed snapshot byte checksum, independent of candidate or evidence input.
+This module has no writer. Consumers must supply a fixed
+snapshot byte checksum, independent of candidate or evidence input.
 """
 
 from __future__ import annotations
@@ -176,9 +176,9 @@ class VerifiedSnapshot:
 
 
 def verify_snapshot(raw: bytes, expected_sha256: str, expected_pins: ExportPins) -> VerifiedSnapshot:
-    """Verify a separately reviewed byte pin before accepting any embedded claims."""
+    """Verify the configured byte pin before accepting any embedded claims."""
     if hashlib.sha256(raw).hexdigest() != expected_sha256:
-        raise IedbSourceError("snapshot differs from the independently reviewed byte checksum")
+        raise IedbSourceError("snapshot differs from the pinned byte checksum")
     snapshot = json.loads(raw)
     if not isinstance(snapshot, dict) or set(snapshot) != SNAPSHOT_FIELDS:
         raise IedbSourceError("invalid IEDB snapshot fields")

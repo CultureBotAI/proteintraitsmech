@@ -18,7 +18,7 @@ from validate_uniprot_grounding import ROOT, build_grounding_evidence
 SOURCE = "M-CSA"
 PROVIDER_KIND = "mcsa_native"
 SOURCE_PATH = "data/grounding/mcsa_native_source_snapshot.json"
-# Reviewed complete source bytes; never accepted from a candidate or CLI option.
+# Machine-checked capture checksum. It does not establish human review.
 SOURCE_SHA256 = "2b70efba815454fb5a4315e6e0c1773a7b12f37258571b86315a39b9dab7153e"
 SOURCE_PINS = SourcePins(
     "22257d2e7525cbc01e330fe5354917d6118ff9f03937c9fe78e03a44c884b7b7",
@@ -71,12 +71,12 @@ def _fact(fact_sha256: str):
         raise McsaSourceError("M-CSA evidence requires an exact source-fact digest")
     verified, _ = _snapshot()
     if fact_sha256 not in verified.facts:
-        raise McsaSourceError("M-CSA source fact is absent from the reviewed snapshot")
+        raise McsaSourceError("M-CSA source fact is absent from the pinned snapshot")
     return verified.facts[fact_sha256], verified.locations[fact_sha256]
 
 
 def source_facts(keys=None) -> dict:
-    """Return defensive copies of reviewed facts, optionally restricted by digest."""
+    """Return defensive copies of pinned facts, optionally restricted by digest."""
     verified, _ = _snapshot()
     selected = verified.facts if keys is None else {
         key: verified.facts[key] for key in keys if key in verified.facts
@@ -88,7 +88,7 @@ def find_fact(trait_id: str, protein_id: str, record_path: str) -> dict:
     verified, by_identity = _snapshot()
     key = by_identity.get((trait_id, protein_id))
     if key is None:
-        raise McsaSourceError("no reviewed M-CSA source fact for this exact trait/protein")
+        raise McsaSourceError("no pinned M-CSA source fact for this exact trait/protein")
     fact = verified.facts[key]
     if record_path != fact["record_path"]:
         raise McsaSourceError("M-CSA source-fact record path changed")
@@ -132,7 +132,7 @@ def contract_errors(evidence: dict) -> list[tuple[str, str]]:
 
 def _record_location(record: dict, reference: dict, fact: dict, expected):
     if record_semantics(record) != fact["record_semantics"]:
-        raise McsaSourceError("M-CSA record meaning differs from the reviewed source fact")
+        raise McsaSourceError("M-CSA record meaning differs from the pinned source fact")
     if reference != fact["protein_reference"]:
         raise McsaSourceError("M-CSA complete ProteinReference changed")
     verified, _ = _snapshot()
