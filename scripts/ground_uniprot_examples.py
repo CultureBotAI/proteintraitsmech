@@ -176,6 +176,7 @@ _CANDIDATE_ID_FIELDS = (
     "intervals",
     "residue_positions",
 )
+_NATIVE_CANDIDATE_FIELDS = ("native_source", "native_location_set_sha256", "native_locations")
 
 _REVIEW_COLUMNS = (
     "candidate_id",
@@ -494,6 +495,51 @@ def _normalise_positions(value: Any) -> tuple[list[int], list[str]]:
     return sorted(set(out)), reasons
 
 
+def _native_candidate(row: dict[str, Any]) -> bool:
+    return any(key in row for key in _NATIVE_CANDIDATE_FIELDS)
+
+
+def _row_occurrences(row: dict[str, Any]) -> list[dict[str, Any]]:
+    if _native_candidate(row):
+        values = row.get("trait_occurrences")
+        if "trait_occurrence" in row:
+            raise GroundingError("invalid:mixed_singular_native_occurrence")
+    else:
+        values = [row.get("trait_occurrence")]
+        if "trait_occurrences" in row:
+            raise GroundingError("invalid:unsupported_plural_occurrences")
+    if not isinstance(values, list) or not values or any(not isinstance(v, dict) for v in values):
+        raise GroundingError("missing:qualified_trait_occurrence")
+    return values
+
+
+def _row_evidence(row: dict[str, Any]) -> list[dict[str, Any]]:
+    if _native_candidate(row):
+        values = row.get("grounding_evidence_rows")
+        if "grounding_evidence" in row:
+            raise GroundingError("invalid:mixed_singular_native_evidence")
+    else:
+        values = [row.get("grounding_evidence")]
+        if "grounding_evidence_rows" in row:
+            raise GroundingError("invalid:unsupported_plural_evidence")
+    if not isinstance(values, list) or not values or any(not isinstance(v, dict) for v in values):
+        raise GroundingError(f"{row.get('candidate_id')}: missing grounding_evidence projection")
+    return values
+
+
+def _row_members(row: dict[str, Any]) -> list[tuple[dict, dict]]:
+    occurrences, evidence = _row_occurrences(row), _row_evidence(row)
+    if len(occurrences) != len(evidence):
+        raise GroundingError("invalid:native_occurrence_evidence_cardinality")
+    ids = [e.get("evidence_id") for e in evidence]
+    if any(not isinstance(key, str) or not key for key in ids) or len(set(ids)) != len(ids):
+        raise GroundingError("invalid:duplicate_or_missing_occurrence_evidence_id")
+    members = list(zip(occurrences, evidence, strict=True))
+    if any(o.get("source_evidence_id") != e["evidence_id"] for o, e in members):
+        raise GroundingError("mismatch:occurrence_evidence_member")
+    return members
+
+
 def derive_candidate_id(row: dict[str, Any]) -> str:
     """Stable evidence identity shared by audits and candidate generators.
 
@@ -529,6 +575,8 @@ def derive_candidate_id(row: dict[str, Any]) -> str:
         # through review, promotion, and durable replay (#1002, #1037).
         identity["source_trait_id"] = identity["trait_id"]
     payload = {key: identity[key] for key in _CANDIDATE_ID_FIELDS}
+    if _native_candidate(row):
+        payload.update({key: row.get(key) for key in _NATIVE_CANDIDATE_FIELDS})
     if identity["mapping_method"] == "SIFTS_RESIDUE_MAPPING":
         # One SIFTS-bound trait/protein pair can have several independently reviewable
         # structure occurrences.  Their exact structure, chain, and content-addressed
@@ -603,7 +651,7 @@ def _read_verified_jsonl(raw: bytes, *, source: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _atomic_bytes(path: Path, payload: bytes) -> None:
+def _atomic_bytes(path: Path, payload: bytes, *, create_only: bool = False) -> None:
     """Atomically install exact bytes for a non-trait artifact or rollback image."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -614,7 +662,15 @@ def _atomic_bytes(path: Path, payload: bytes) -> None:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        if create_only:
+            # Publish the complete file only if nobody won the destination first.
+            try:
+                os.link(temporary, path)
+            except FileExistsError:
+                if path.is_symlink() or not path.is_file() or path.read_bytes() != payload:
+                    raise GroundingError("source destination already contains different bytes") from None
+        else:
+            os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -1013,6 +1069,8 @@ def _provider_context(
         "sifts-mapping",
         "pdxk-public-site",
         "prints-snapshot",
+        "iedb-peptide",
+        "mcsa-native",
     }
     if unknown:
         raise GroundingError(f"unknown provider(s): {', '.join(sorted(unknown))}")
@@ -1181,6 +1239,20 @@ def _provider_context(
             go_release = load_go_obo(go_obo.resolve())
         except GoTruePathError as exc:
             raise GroundingError(f"invalid GO release for true-path inheritance: {exc}") from exc
+    if "iedb-peptide" in providers:
+        from iedb_peptide_grounding import assert_source_unchanged
+
+        try:
+            assert_source_unchanged()
+        except (OSError, ValueError) as exc:
+            raise GroundingError(f"invalid IEDB peptide source: {exc}") from exc
+    if "mcsa-native" in providers:
+        from mcsa_native_grounding import assert_source_unchanged
+
+        try:
+            assert_source_unchanged()
+        except (OSError, ValueError) as exc:
+            raise GroundingError(f"invalid M-CSA native source: {exc}") from exc
     return ProviderContext(
         providers=providers,
         residue_path=residue_path,
@@ -1372,7 +1444,7 @@ def _record_facts(path: Path, context: ProviderContext) -> tuple[dict, str, str]
     text = path.read_text(encoding="utf-8")
     try:
         record = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, RecursionError) as exc:
         raise GroundingError(f"invalid:record_yaml:{path}:{exc}") from exc
     if not isinstance(record, dict):
         raise GroundingError(f"invalid:record_not_mapping:{path}")
@@ -1858,6 +1930,16 @@ def _verified_pdxk_projection(
     return qualified
 
 
+def _native_provider_kind(row: dict[str, Any]) -> str | None:
+    """Route shared mapping methods only to the provider for this trait (#825)."""
+    namespace = str(row.get("trait_id") or "").partition(":")[0]
+    if row.get("mapping_method") == "PATTERN_MATCH" and namespace == "IEDB":
+        return "iedb_peptide"
+    if row.get("mapping_method") == "SOURCE_NATIVE_COORDINATES" and namespace in {"MCSA", "M-CSA"}:
+        return "mcsa_native"
+    return None
+
+
 def _resolve_occurrence(
     candidate: dict[str, Any],
     record: dict,
@@ -2072,6 +2154,95 @@ def _resolve_occurrence(
                 )
                 membership_evidence["entry_sha256"] = membership_entry_sha256(membership)
                 evidence.append(membership_evidence)
+    elif _native_provider_kind(candidate) == "iedb_peptide":
+        if "iedb-peptide" not in context.providers:
+            reasons.append("missing:iedb_peptide_provider")
+        if reference is None:
+            reasons.append("missing:protein_reference_for_iedb")
+        if scope != "LOCALIZED" or source_trait_id != trait_id:
+            reasons.append("mismatch:iedb_requires_exact_localized_trait")
+        if positions or any(candidate.get(key) is not None for key in (
+            "inheritance_path", "expected_residues", "mapping_completeness",
+            "source_residue_count", "mapped_residue_count", "structure_id", "chain_id",
+        )):
+            reasons.append("invalid:iedb_additional_coordinate_claims")
+        if reference is not None and "iedb-peptide" in context.providers:
+            from iedb_peptide_grounding import (
+                PROVIDER_KIND, SOURCE, SOURCE_PATH, SOURCE_RELEASE,
+                resolve_occurrence, source_path,
+            )
+
+            try:
+                path = _display_path(_stored_path(candidate["record_path"]))
+                fact, exact_occurrence, exact_evidence = resolve_occurrence(record, reference, path)
+                if intervals and intervals != exact_occurrence["intervals"]:
+                    reasons.append("mismatch:iedb_peptide_intervals")
+                if evidence_source and evidence_source != SOURCE:
+                    reasons.append("mismatch:iedb_evidence_source")
+                if source_release and source_release != SOURCE_RELEASE:
+                    reasons.append("mismatch:iedb_source_release")
+                source_evidence = _provider_evidence(
+                    PROVIDER_KIND, source_path(), fact["fact_sha256"], fact,
+                    {"source": SOURCE, "release": SOURCE_RELEASE},
+                    trait_id=trait_id, stable_path=SOURCE_PATH,
+                )
+                source_evidence["entry_sha256"] = fact["fact_sha256"]
+                evidence.append(source_evidence)
+                intervals = exact_occurrence["intervals"]
+                evidence_source, source_release = SOURCE, SOURCE_RELEASE
+                preserved_occurrence = {
+                    **exact_occurrence, "qualification_status": "QUALIFIED",
+                    "source_evidence_id": exact_evidence["evidence_id"],
+                }
+                preserved_grounding_evidence = exact_evidence
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                reasons.append(f"invalid:iedb_source_replay:{exc}")
+    elif _native_provider_kind(candidate) == "mcsa_native":
+        if "mcsa-native" not in context.providers:
+            reasons.append("missing:mcsa_native_provider")
+        if reference is None:
+            reasons.append("missing:protein_reference_for_mcsa")
+        if scope != "LOCALIZED" or source_trait_id != trait_id:
+            reasons.append("mismatch:mcsa_requires_exact_localized_trait")
+        if intervals or any(candidate.get(key) is not None for key in (
+            "inheritance_path", "mapping_completeness", "source_residue_count",
+            "mapped_residue_count", "structure_id", "chain_id",
+        )):
+            reasons.append("invalid:mcsa_additional_coordinate_claims")
+        if reference is not None and "mcsa-native" in context.providers:
+            from mcsa_native_grounding import (
+                PROVIDER_KIND, SOURCE, SOURCE_PATH, SOURCE_RELEASE,
+                resolve_occurrence, source_path,
+            )
+
+            try:
+                path = _display_path(_stored_path(candidate["record_path"]))
+                fact, exact_occurrence, exact_evidence = resolve_occurrence(record, reference, path)
+                if positions and positions != exact_occurrence["residue_positions"]:
+                    reasons.append("mismatch:mcsa_native_residues")
+                if (candidate.get("expected_residues") is not None
+                        and candidate["expected_residues"] != exact_occurrence["expected_residues"]):
+                    reasons.append("mismatch:mcsa_expected_residues")
+                if evidence_source and evidence_source != SOURCE:
+                    reasons.append("mismatch:mcsa_evidence_source")
+                if source_release and source_release != SOURCE_RELEASE:
+                    reasons.append("mismatch:mcsa_source_release")
+                source_evidence = _provider_evidence(
+                    PROVIDER_KIND, source_path(), fact["fact_sha256"], fact,
+                    {"source": SOURCE, "release": SOURCE_RELEASE},
+                    trait_id=trait_id, stable_path=SOURCE_PATH,
+                )
+                source_evidence["entry_sha256"] = fact["fact_sha256"]
+                evidence.append(source_evidence)
+                positions = exact_occurrence["residue_positions"]
+                evidence_source, source_release = SOURCE, SOURCE_RELEASE
+                preserved_occurrence = {
+                    **exact_occurrence, "qualification_status": "QUALIFIED",
+                    "source_evidence_id": exact_evidence["evidence_id"],
+                }
+                preserved_grounding_evidence = exact_evidence
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                reasons.append(f"invalid:mcsa_source_replay:{exc}")
     elif mapping_method == "SIFTS_RESIDUE_MAPPING":
         branch_reason_count = len(reasons)
         if "sifts-mapping" not in context.providers:
@@ -2419,6 +2590,20 @@ def _resolve_occurrence(
             reasons.append("missing:verified_sifts_projection")
             return None, None, evidence, intervals
         return preserved_occurrence, preserved_grounding_evidence, evidence, intervals
+    if mapping_method in {"PATTERN_MATCH", "SOURCE_NATIVE_COORDINATES"}:
+        source_key = "iedb" if mapping_method == "PATTERN_MATCH" else "mcsa_native"
+        if preserved_occurrence is None or preserved_grounding_evidence is None:
+            reasons.append(f"missing:verified_{source_key}_projection")
+            return None, None, evidence, intervals
+        from validate_uniprot_grounding import validate_grounding_evidence
+
+        findings = validate_grounding_evidence(
+            preserved_grounding_evidence, path=Path(f"<{source_key} source>"), line=0,
+        )
+        if findings:
+            reasons.extend(f"invalid:{source_key}_grounding_evidence:{finding.code}" for finding in findings)
+            return None, None, evidence, intervals
+        return preserved_occurrence, preserved_grounding_evidence, evidence, intervals
     occurrence: dict[str, Any] = {
         "trait_id": trait_id,
         "protein_id": protein_id,
@@ -2504,6 +2689,9 @@ def _resolve_candidate(
     # installed again below.
     producer_occurrence = row.pop("trait_occurrence", None)
     producer_grounding_evidence = row.pop("grounding_evidence", None)
+    # Plural producer claims are recomputed from the registered complete source set.
+    row.pop("trait_occurrences", None)
+    row.pop("grounding_evidence_rows", None)
     original_candidate_id = _clean_text(row.get("candidate_id"))
     producer_reasons = row.pop("reasons", None)
     reasons: list[str] = []
@@ -2781,20 +2969,20 @@ def _assert_exact_staging_projection(
     expected_evidence: dict[str, dict[str, Any]] = {}
     for row in qualified:
         candidate_id = str(row.get("candidate_id") or "")
-        embedded = row.get("grounding_evidence")
-        if not isinstance(embedded, dict):
-            raise GroundingError(
-                f"{candidate_id}: exact staging projection lacks embedded GroundingEvidence"
-            )
-        evidence_id = _clean_text(embedded.get("evidence_id"))
-        if not evidence_id:
-            raise GroundingError(f"{candidate_id}: exact staging projection lacks evidence_id")
-        previous = expected_evidence.get(evidence_id)
-        if previous is not None and previous != embedded:
-            raise GroundingError(
-                f"{candidate_id}: conflicting exact staging evidence {evidence_id}"
-            )
-        expected_evidence[evidence_id] = embedded
+        for embedded in _row_evidence(row):
+            if not isinstance(embedded, dict):
+                raise GroundingError(
+                    f"{candidate_id}: exact staging projection lacks embedded GroundingEvidence"
+                )
+            evidence_id = _clean_text(embedded.get("evidence_id"))
+            if not evidence_id:
+                raise GroundingError(f"{candidate_id}: exact staging projection lacks evidence_id")
+            previous = expected_evidence.get(evidence_id)
+            if previous is not None and previous != embedded:
+                raise GroundingError(
+                    f"{candidate_id}: conflicting exact staging evidence {evidence_id}"
+                )
+            expected_evidence[evidence_id] = embedded
 
     if set(registry) != expected_protein_ids:
         missing = sorted(expected_protein_ids - set(registry))
@@ -2928,16 +3116,16 @@ def resolve(args: argparse.Namespace) -> int:
                     item.get("trait_id", ""),
                 ),
             )
-            grounding_evidence = row.get("grounding_evidence")
-            if not isinstance(grounding_evidence, dict):
-                raise GroundingError(
-                    f"{row['candidate_id']}: qualified row lacks grounding_evidence"
-                )
-            evidence_id = str(grounding_evidence.get("evidence_id") or "")
-            previous = evidence_by_id.get(evidence_id)
-            if previous is not None and previous != grounding_evidence:
-                raise GroundingError(f"conflicting grounding evidence for {evidence_id}")
-            evidence_by_id[evidence_id] = grounding_evidence
+            for grounding_evidence in _row_evidence(row):
+                if not isinstance(grounding_evidence, dict):
+                    raise GroundingError(
+                        f"{row['candidate_id']}: qualified row lacks grounding_evidence"
+                    )
+                evidence_id = str(grounding_evidence.get("evidence_id") or "")
+                previous = evidence_by_id.get(evidence_id)
+                if previous is not None and previous != grounding_evidence:
+                    raise GroundingError(f"conflicting grounding evidence for {evidence_id}")
+                evidence_by_id[evidence_id] = grounding_evidence
         row["resolution_digest"] = _resolution_digest(row)
     if args.replace_staging_outputs:
         _assert_exact_staging_projection(resolved, existing_registry, evidence_by_id)
@@ -3145,12 +3333,20 @@ def _provider_projection(
         return payload.get(str(key))
     if kind == "uniprot_membership":
         return payload.get(str(key))
-    if kind == "sifts_mapping":
+    if kind in {"sifts_mapping", "iedb_peptide", "mcsa_native"}:
         return payload.get(str(key))
     return None
 
 
 def _provider_override(kind: str, evidence: dict[str, Any], args: argparse.Namespace) -> Path:
+    if kind == "mcsa_native":
+        from mcsa_native_grounding import source_path
+
+        return source_path().resolve()
+    if kind == "iedb_peptide":
+        from iedb_peptide_grounding import source_path
+
+        return source_path().resolve()
     override = {
         "residue_frame": args.residue_frame,
         "interpro_frame": args.interpro_frame,
@@ -3223,6 +3419,20 @@ def _provider_cache(
                 {row["membership_id"]: row for row in rows if row["membership_id"] in keys},
                 {},
             )
+        elif kind == "mcsa_native":
+            from mcsa_native_grounding import SOURCE, SOURCE_RELEASE, source_facts
+
+            try:
+                cache[(kind, path)] = (source_facts(keys), {"source": SOURCE, "release": SOURCE_RELEASE})
+            except (OSError, ValueError) as exc:
+                raise GroundingError(f"invalid M-CSA source facts: {exc}") from exc
+        elif kind == "iedb_peptide":
+            from iedb_peptide_grounding import SOURCE, SOURCE_RELEASE, source_facts
+
+            try:
+                cache[(kind, path)] = (source_facts(keys), {"source": SOURCE, "release": SOURCE_RELEASE})
+            except (OSError, ValueError) as exc:
+                raise GroundingError(f"invalid IEDB source facts: {exc}") from exc
         elif kind == "sifts_mapping":
             mappings = _load_sifts_mapping_registry(path)
             cache[(kind, path)] = (
@@ -3294,7 +3504,9 @@ def _verify_provider_evidence(
         if current is None:
             reasons.append(f"stale:provider_entry_missing:{kind}")
             continue
-        if kind == "uniprot_membership":
+        if kind in {"iedb_peptide", "mcsa_native"}:
+            observed_digest = current["fact_sha256"]
+        elif kind == "uniprot_membership":
             from uniprot_membership_snapshot import membership_entry_sha256
 
             observed_digest = membership_entry_sha256(current)
@@ -3305,6 +3517,38 @@ def _verify_provider_evidence(
         if observed_digest != evidence.get("entry_sha256"):
             reasons.append(f"stale:provider_entry_changed:{kind}")
             continue
+        if kind == "mcsa_native":
+            from mcsa_native_grounding import SOURCE, SOURCE_PATH, SOURCE_RELEASE, contract_errors
+
+            grounding_evidence = row.get("grounding_evidence")
+            if (evidence.get("path") != SOURCE_PATH or evidence.get("source") != SOURCE
+                    or evidence.get("release") != SOURCE_RELEASE
+                    or evidence.get("key") != observed_digest
+                    or evidence.get("trait_id") != current["record_semantics"]["identifier"]
+                    or row.get("trait_id") != current["record_semantics"]["identifier"]
+                    or row.get("record_path") != current["record_path"]
+                    or row.get("protein_id") != current["protein_reference"]["protein_id"]
+                    or not isinstance(grounding_evidence, dict)
+                    or grounding_evidence.get("provider_entry_sha256") != observed_digest):
+                reasons.append("mismatch:mcsa_grounding_provider_binding")
+            elif contract_errors(grounding_evidence):
+                reasons.append("invalid:mcsa_grounding_source_contract")
+        if kind == "iedb_peptide":
+            from iedb_peptide_grounding import SOURCE, SOURCE_PATH, SOURCE_RELEASE, contract_errors
+
+            grounding_evidence = row.get("grounding_evidence")
+            if (evidence.get("path") != SOURCE_PATH or evidence.get("source") != SOURCE
+                    or evidence.get("release") != SOURCE_RELEASE
+                    or evidence.get("key") != observed_digest
+                    or evidence.get("trait_id") != current["record_semantics"]["identifier"]
+                    or row.get("trait_id") != current["record_semantics"]["identifier"]
+                    or row.get("record_path") != current["record_path"]
+                    or row.get("protein_id") != current["protein_reference"]["protein_id"]
+                    or not isinstance(grounding_evidence, dict)
+                    or grounding_evidence.get("provider_entry_sha256") != observed_digest):
+                reasons.append("mismatch:iedb_grounding_provider_binding")
+            elif contract_errors(grounding_evidence):
+                reasons.append("invalid:iedb_grounding_source_contract")
         if kind in {"residue_frame", "interpro_frame", "interpro_grouped_location"}:
             _, meta = cache[(kind, path)]
             if evidence.get("release") != meta.get("release"):
@@ -3345,17 +3589,20 @@ def _verify_provider_evidence(
         reasons.append("missing:protein_registry_evidence")
     if row.get("mapping_method") == "INTERPRO_MATCH" and "interpro_frame" not in kinds:
         reasons.append("missing:interpro_evidence")
+    if _native_candidate(row) and "interpro_native" not in kinds:
+        reasons.append("missing:interpro_native_evidence")
     if row.get("mapping_method") in _UNIPROT_FACT_METHODS and "uniprot_membership" not in kinds:
         reasons.append("missing:uniprot_membership_evidence")
     if row.get("mapping_method") == "SIFTS_RESIDUE_MAPPING" and "sifts_mapping" not in kinds:
         reasons.append("missing:sifts_mapping_evidence")
+    native_kind = _native_provider_kind(row)
+    if native_kind and native_kind not in kinds:
+        reasons.append(f"missing:{native_kind}_evidence")
     return sorted(set(reasons))
 
 
 def _authoritative_example(row: dict[str, Any]) -> dict[str, Any]:
-    occurrence = row.get("trait_occurrence")
-    if not isinstance(occurrence, dict):
-        raise GroundingError(f"{row.get('candidate_id')}: missing trait_occurrence")
+    occurrences = _row_occurrences(row)
     example: dict[str, Any] = {
         "protein_id": row["protein_id"],
         "protein_label": row["protein_label"],
@@ -3367,9 +3614,9 @@ def _authoritative_example(row: dict[str, Any]) -> dict[str, Any]:
         "uniprot_release": row["uniprot_release"],
         "source": "UNIPROT_GROUNDING",
         "qualification_status": "QUALIFIED",
-        "trait_occurrences": [occurrence],
+        "trait_occurrences": copy.deepcopy(occurrences),
     }
-    example["coordinate_status"] = coordinate_status(example, occurrence["trait_id"])
+    example["coordinate_status"] = coordinate_status(example, occurrences[0]["trait_id"])
     if row.get("sequence_version") is not None:
         example["sequence_version"] = row["sequence_version"]
     return example
@@ -3422,7 +3669,18 @@ def _merge_qualified_example(existing: dict, authoritative: dict) -> tuple[dict,
     occurrences = merged.get("trait_occurrences") or []
     if not isinstance(occurrences, list):
         raise GroundingError("invalid:existing_trait_occurrences")
-    wanted = authoritative["trait_occurrences"][0]
+    wanted_set = authoritative["trait_occurrences"]
+    if (not isinstance(wanted_set, list) or not wanted_set
+            or any(not isinstance(o, dict) for o in wanted_set)):
+        raise GroundingError("invalid:authoritative_trait_occurrences")
+    wanted = wanted_set[0]
+    if any((o.get("trait_id"), o.get("protein_id")) !=
+           (wanted.get("trait_id"), wanted.get("protein_id")) for o in wanted_set):
+        raise GroundingError("invalid:mixed_authoritative_trait_protein")
+    if len(wanted_set) > 1:
+        keys = [o.get("source_evidence_id") for o in wanted_set]
+        if any(not isinstance(key, str) or not key for key in keys) or len(set(keys)) != len(keys):
+            raise GroundingError("invalid:duplicate_authoritative_trait_occurrence")
     matching = [
         index
         for index, occurrence in enumerate(occurrences)
@@ -3436,8 +3694,16 @@ def _merge_qualified_example(existing: dict, authoritative: dict) -> tuple[dict,
     ]
     if len(identities) != len(set(identities)):
         raise GroundingError("invalid:duplicate_existing_trait_occurrence")
-    exact = [index for index in matching if occurrences[index] == wanted]
-    if exact:
+    if len(wanted_set) > 1 and matching:
+        current_set = [occurrences[index] for index in matching]
+        # Replaying the same complete set must preserve the record's original order.
+        if Counter(map(_value_digest, current_set)) != Counter(map(_value_digest, wanted_set)):
+            if any(o.get("qualification_status") == "QUALIFIED" for o in current_set):
+                raise GroundingError("conflict:different_qualified_trait_occurrence")
+            first = matching[0]
+            occurrences = [o for index, o in enumerate(occurrences) if index not in matching]
+            occurrences[first:first] = copy.deepcopy(wanted_set)
+    elif any(occurrences[index] == wanted for index in matching):
         pass  # Idempotent replay, including a record with several distinct matches.
     elif len(matching) == 1 and occurrences[matching[0]].get("qualification_status") != "QUALIFIED":
         index = matching[0]
@@ -3447,7 +3713,7 @@ def _merge_qualified_example(existing: dict, authoritative: dict) -> tuple[dict,
             raise GroundingError("conflict:different_qualified_trait_occurrence")
         occurrences.append(wanted)
     else:
-        occurrences.append(wanted)
+        occurrences.extend(copy.deepcopy(wanted_set))
     merged["trait_occurrences"] = occurrences
     # Recheck explicit labels on replay, but leave an unchanged legacy omission intact.
     if "coordinate_status" in existing or merged != existing:
@@ -4080,26 +4346,23 @@ def _selected_registry_rows(
             raise GroundingError(f"conflicting selected ProteinReference rows for {protein_id}")
         references[protein_id] = reference
 
-        occurrence = row.get("trait_occurrence")
-        if not isinstance(occurrence, dict):
-            raise GroundingError(f"{candidate_id}: selected row lacks trait_occurrence")
-        evidence_id = _clean_text(occurrence.get("source_evidence_id"))
-        if not evidence_id:
-            raise GroundingError(f"{candidate_id}: selected occurrence lacks source_evidence_id")
-        evidence = staging_evidence.get(evidence_id)
-        if evidence is None:
-            raise GroundingError(
-                f"{candidate_id}: source evidence {evidence_id!r} is absent from staging registry"
-            )
-        embedded_evidence = row.get("grounding_evidence")
-        if not isinstance(embedded_evidence, dict) or embedded_evidence != evidence:
-            raise GroundingError(
-                f"{candidate_id}: staging GroundingEvidence differs from reviewed resolution"
-            )
-        previous_evidence = evidence_rows.get(evidence_id)
-        if previous_evidence is not None and previous_evidence != evidence:
-            raise GroundingError(f"conflicting selected GroundingEvidence rows for {evidence_id}")
-        evidence_rows[evidence_id] = evidence
+        for occurrence, embedded_evidence in _row_members(row):
+            evidence_id = _clean_text(occurrence.get("source_evidence_id"))
+            if not evidence_id:
+                raise GroundingError(f"{candidate_id}: selected occurrence lacks source_evidence_id")
+            evidence = staging_evidence.get(evidence_id)
+            if evidence is None:
+                raise GroundingError(
+                    f"{candidate_id}: source evidence {evidence_id!r} is absent from staging registry"
+                )
+            if not isinstance(embedded_evidence, dict) or embedded_evidence != evidence:
+                raise GroundingError(
+                    f"{candidate_id}: staging GroundingEvidence differs from reviewed resolution"
+                )
+            previous_evidence = evidence_rows.get(evidence_id)
+            if previous_evidence is not None and previous_evidence != evidence:
+                raise GroundingError(f"conflicting selected GroundingEvidence rows for {evidence_id}")
+            evidence_rows[evidence_id] = evidence
     return references, evidence_rows
 
 
@@ -4600,9 +4863,13 @@ def _validate_resolved_row(row: dict[str, Any], approval: dict[str, str]) -> lis
         reasons.append("invalid:resolution_digest")
     if approval.get("resolution_digest") != row.get("resolution_digest"):
         reasons.append("stale:approval_resolution_digest")
-    occurrence = row.get("trait_occurrence")
-    if not isinstance(occurrence, dict) or occurrence.get("qualification_status") != "QUALIFIED":
-        reasons.append("missing:qualified_trait_occurrence")
+    members = []
+    try:
+        members = _row_members(row)
+        if any(o.get("qualification_status") != "QUALIFIED" for o, _ in members):
+            reasons.append("missing:qualified_trait_occurrence")
+    except GroundingError as exc:
+        reasons.append(str(exc))
     required = (
         "candidate_id",
         "record_path",
@@ -4626,7 +4893,7 @@ def _validate_resolved_row(row: dict[str, Any], approval: dict[str, str]) -> lis
         reasons.append("unqualifiable:evidence_tier")
     # Re-applied at promotion so a row resolved before #1081, which never recorded
     # fragment status, cannot install a WHOLE_PROTEIN claim; re-fetch and re-resolve.
-    if isinstance(occurrence, dict) and occurrence.get("scope") == "WHOLE_PROTEIN":
+    if any(o.get("scope") == "WHOLE_PROTEIN" for o, _ in members):
         if row.get("uniprot_fragment") is True:
             reasons.append("invalid:whole_protein_scope_for_uniprot_fragment")
         elif row.get("uniprot_fragment") is not False:
@@ -4701,7 +4968,7 @@ def _load_bound_durable_records(
             try:
                 text = path.read_text(encoding="utf-8")
                 record = yaml.safe_load(text)
-            except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError) as exc:
                 raise GroundingError(
                     f"{path}: cannot load durable qualified-record binding: {exc}"
                 ) from exc
@@ -4829,64 +5096,65 @@ def _promotion_qualified_record_preflight(
         candidate_id = str(row["candidate_id"])
         path = _safe_record_path(row["record_path"], traits_root)
         record = gate_records[path]
-        projection, findings = _content_gate_projection(gate, record, row, args)
-        hard_codes = sorted(
-            finding.code for finding in findings if finding.severity == CONTENT_GATE_HARD
-        )
-        if hard_codes:
-            blocked.append(f"{candidate_id}: {','.join(hard_codes)} ({_display_path(path)})")
-        occurrence = row.get("trait_occurrence")
-        evidence_id = _clean_text(
-            occurrence.get("source_evidence_id") if isinstance(occurrence, dict) else None
-        )
-        if evidence_id is None or evidence_id not in selected_evidence:
-            raise GroundingError(f"{candidate_id}: cannot bind selected source evidence")
-        approval = None
-        if row.get("selected_candidate_id") is not None:
-            from pdxk_reference_reuse import native_reference_for
-            from qualifying_resolution import (
-                selected_approval_receipt,
-                verify_selected_resolution_ledger,
+        for occurrence in _row_occurrences(row):
+            gate_row = {**row, "intervals": occurrence.get("intervals", [])} if _native_candidate(row) else row
+            projection, findings = _content_gate_projection(gate, record, gate_row, args)
+            hard_codes = sorted(
+                finding.code for finding in findings if finding.severity == CONTENT_GATE_HARD
             )
+            if hard_codes:
+                blocked.append(f"{candidate_id}: {','.join(hard_codes)} ({_display_path(path)})")
+            evidence_id = _clean_text(
+                occurrence.get("source_evidence_id") if isinstance(occurrence, dict) else None
+            )
+            if evidence_id is None or evidence_id not in selected_evidence:
+                raise GroundingError(f"{candidate_id}: cannot bind selected source evidence")
+            approval = None
+            if row.get("selected_candidate_id") is not None:
+                from pdxk_reference_reuse import native_reference_for
+                from qualifying_resolution import (
+                    selected_approval_receipt,
+                    verify_selected_resolution_ledger,
+                )
 
-            evidence = selected_evidence[evidence_id]
-            try:
-                original = verify_selected_resolution_ledger(
-                    args.resolved, evidence=evidence, native_reference=native_reference_for(evidence),
-                )
-                approval = selected_approval_receipt(
-                    args.approved, args.selected_approval_sha256, original
-                )
-            except (OSError, ValueError) as exc:
-                raise GroundingError(str(exc)) from exc
-            if (
-                original["candidate_id"] != row["selected_candidate_id"]
-                or original["resolution_digest"] != row.get("selected_resolution_digest")
-                or derive_candidate_id({**original, "uniprot_release": row["uniprot_release"]})
-                != candidate_id
-            ):
-                raise GroundingError(
-                    "binding differs from the pinned selected resolution or its installed identity"
-                )
-            if approval["row_sha256"] != _value_digest(approvals.get(original["candidate_id"])):
-                raise GroundingError("approval ledger changed after native promotion preflight")
-        receipt = _qualified_record_binding(
-            evidence_id=evidence_id,
-            candidate_id=candidate_id,
-            trait_id=str(row["trait_id"]),
-            record_path=path,
-            record_sha256=prospective_sha256[path],
-            content_gate_projection=projection,
-            selected_candidate_id=row.get("selected_candidate_id"),
-            selected_resolution_digest=row.get("selected_resolution_digest"),
-            selected_approval=approval,
-        )
-        previous = next_bindings.get(evidence_id)
-        if previous is not None and previous != receipt:
-            raise GroundingError(
-                f"{candidate_id}: selected receipt conflicts with durable binding {evidence_id}"
+                evidence = selected_evidence[evidence_id]
+                try:
+                    original = verify_selected_resolution_ledger(
+                        args.resolved, evidence=evidence, native_reference=native_reference_for(evidence),
+                    )
+                    approval = selected_approval_receipt(
+                        args.approved, args.selected_approval_sha256, original
+                    )
+                except (OSError, ValueError) as exc:
+                    raise GroundingError(str(exc)) from exc
+                if (
+                    original["candidate_id"] != row["selected_candidate_id"]
+                    or original["resolution_digest"] != row.get("selected_resolution_digest")
+                    or derive_candidate_id({**original, "uniprot_release": row["uniprot_release"]})
+                    != candidate_id
+                ):
+                    raise GroundingError(
+                        "binding differs from the pinned selected resolution or its installed identity"
+                    )
+                if approval["row_sha256"] != _value_digest(approvals.get(original["candidate_id"])):
+                    raise GroundingError("approval ledger changed after native promotion preflight")
+            receipt = _qualified_record_binding(
+                evidence_id=evidence_id,
+                candidate_id=candidate_id,
+                trait_id=str(row["trait_id"]),
+                record_path=path,
+                record_sha256=prospective_sha256[path],
+                content_gate_projection=projection,
+                selected_candidate_id=row.get("selected_candidate_id"),
+                selected_resolution_digest=row.get("selected_resolution_digest"),
+                selected_approval=approval,
             )
-        next_bindings[evidence_id] = receipt
+            previous = next_bindings.get(evidence_id)
+            if previous is not None and previous != receipt:
+                raise GroundingError(
+                    f"{candidate_id}: selected receipt conflicts with durable binding {evidence_id}"
+                )
+            next_bindings[evidence_id] = receipt
 
     if stale:
         raise GroundingError(
@@ -5022,7 +5290,7 @@ def _install_promotion_transaction(
     ]
     targets = [path for path, _payload in planned]
     targets.extend(path for path, _text, _expected in trait_writes)
-    if len(targets) != len(set(targets)):
+    if len(targets) != len({_physical_path_key(path) for path in targets}):
         raise GroundingError("promotion transaction contains duplicate output paths")
     guarded_traits = {path: text for path, text, expected in trait_writes if expected is not None}
     snapshots = {path: path.read_bytes() if path.is_file() else None for path in targets}
@@ -5118,11 +5386,35 @@ def promote(args: argparse.Namespace) -> int:
         )
     candidates_by_record: dict[tuple[str, str], set[str]] = defaultdict(set)
     approved_by_record: dict[tuple[str, str], set[str]] = defaultdict(set)
+    # Reject divergent spellings before review coverage or grouping by record path.
+    record_paths: dict[tuple[Any, ...], str] = {}
     for candidate_id, row in by_id.items():
         record_key = _review_record_key(row)
+        try:
+            path = _safe_record_path(row.get("record_path"), args.traits)
+        except GroundingError:
+            # Rejected candidates may lack a record. Selected rows must pass preflight.
+            pass
+        else:
+            previous = record_paths.setdefault(_physical_path_key(path), record_key[1])
+            if previous != record_key[1]:
+                raise GroundingError(f"aliased record paths: {previous} and {record_key[1]}")
         candidates_by_record[record_key].add(candidate_id)
         if candidate_id in approved:
             approved_by_record[record_key].add(candidate_id)
+    multiply_approved = {
+        record_key: candidate_ids
+        for record_key, candidate_ids in approved_by_record.items()
+        if len(candidate_ids) > 1
+    }
+    if args.enrich_existing_examples:
+        for record_key, candidate_ids in sorted(multiply_approved.items()):
+            proteins = [_clean_text(by_id[key].get("protein_id")) for key in candidate_ids]
+            if len(proteins) != len(set(proteins)):
+                raise GroundingError(
+                    "review protocol approves multiple alternatives for one trait/protein pair: "
+                    + _review_record_label(record_key)
+                )
     undecided_approved_alternatives: dict[tuple[str, str], list[str]] = {}
     for record_key in approved_by_record:
         undecided = sorted(
@@ -5383,11 +5675,33 @@ def promote(args: argparse.Namespace) -> int:
         original_text = path.read_text(encoding="utf-8")
         try:
             record = yaml.safe_load(original_text)
-        except yaml.YAMLError as exc:
+        except (yaml.YAMLError, RecursionError) as exc:
             raise GroundingError(f"{path}: invalid YAML: {exc}") from exc
         if not isinstance(record, dict):
             raise GroundingError(f"{path}: record is not a mapping")
         original_sha = _text_digest(original_text)
+        if args.enrich_existing_examples:
+            examples = record.get("canonical_examples") or []
+            if not isinstance(examples, list):
+                raise GroundingError("invalid:canonical_examples_not_a_list")
+            existing_ids = Counter(
+                example["protein_id"] for example in examples
+                if isinstance(example, dict) and isinstance(example.get("protein_id"), str)
+            )
+            selected_ids: set[str] = set()
+            for row in grouped[path]:
+                protein_id = row["protein_id"]
+                if protein_id in selected_ids:
+                    raise GroundingError(
+                        "review protocol approves multiple alternatives for one trait/protein "
+                        f"pair: {_display_path(path)} {protein_id}"
+                    )
+                selected_ids.add(protein_id)
+                if existing_ids[protein_id] != 1:
+                    raise GroundingError(
+                        f"{row['candidate_id']}: --enrich-existing-examples requires exactly "
+                        f"one existing {protein_id} example; found {existing_ids[protein_id]}"
+                    )
         changed = False
         for row in sorted(grouped[path], key=lambda item: item["candidate_id"]):
             if record.get("identifier") != row.get("trait_id"):
@@ -5550,6 +5864,20 @@ def promote(args: argparse.Namespace) -> int:
         artifact_updates.append((args.durable_evidence_registry, evidence_text))
     if bindings_changed:
         artifact_updates.append((args.durable_qualified_record_bindings, bindings_text))
+    if any(item.get("evidence_source") == "IEDB" for item in evidence_registry.values()):
+        from iedb_peptide_grounding import assert_source_unchanged
+
+        try:
+            assert_source_unchanged()
+        except (OSError, ValueError) as exc:
+            raise GroundingError(f"IEDB source changed during promotion preflight: {exc}") from exc
+    if any(item.get("evidence_source") == "M-CSA" for item in evidence_registry.values()):
+        from mcsa_native_grounding import assert_source_unchanged
+
+        try:
+            assert_source_unchanged()
+        except (OSError, ValueError) as exc:
+            raise GroundingError(f"M-CSA source changed during promotion preflight: {exc}") from exc
     _install_promotion_transaction(
         artifact_updates,
         {path: candidate_text for path, (_sha, candidate_text) in candidates_to_write.items()},
@@ -5560,6 +5888,56 @@ def promote(args: argparse.Namespace) -> int:
         "artifact(s) before trait mutation"
     )
     print(f"WROTE {len(candidates_to_write):,} validated trait record(s)")
+    return 0
+
+
+def prepare_iedb_source(args: argparse.Namespace) -> int:
+    """Install reviewed immutable provider input, independently of trait promotion."""
+    from iedb_peptide_grounding import SOURCE_PINS, SOURCE_SHA256, source_path
+    from iedb_peptide_snapshot import verify_snapshot
+
+    try:
+        raw = args.snapshot.read_bytes()
+        verified = verify_snapshot(raw, SOURCE_SHA256, SOURCE_PINS)
+        destination = source_path()
+        if destination.is_symlink():
+            raise GroundingError("IEDB source destination cannot be a symlink")
+        if destination.exists():
+            if destination.read_bytes() != raw:
+                raise GroundingError("IEDB source destination already contains different bytes")
+            print(f"UNCHANGED: {len(verified.facts):,} reviewed IEDB source facts already installed")
+            return 0
+        print(f"{'APPLY' if args.apply else 'DRY-RUN'}: {len(verified.facts):,} reviewed IEDB "
+              "source facts; no trait, protein, evidence or qualification writes")
+        if args.apply:
+            _atomic_bytes(destination, raw, create_only=True)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise GroundingError(f"IEDB source preparation rejected: {exc}") from exc
+    return 0
+
+
+def prepare_mcsa_source(args: argparse.Namespace) -> int:
+    """Install only the reviewed immutable native source input; never qualify traits."""
+    from mcsa_native_grounding import SOURCE_PINS, SOURCE_SHA256, source_path
+    from mcsa_native_snapshot import verify_snapshot
+
+    try:
+        raw = args.snapshot.read_bytes()
+        verified = verify_snapshot(raw, SOURCE_SHA256, SOURCE_PINS)
+        destination = source_path()
+        if destination.is_symlink():
+            raise GroundingError("M-CSA source destination cannot be a symlink")
+        if destination.exists():
+            if destination.read_bytes() != raw:
+                raise GroundingError("M-CSA source destination already contains different bytes")
+            print(f"UNCHANGED: {len(verified.facts):,} reviewed M-CSA source facts already installed")
+            return 0
+        print(f"{'APPLY' if args.apply else 'DRY-RUN'}: {len(verified.facts):,} reviewed M-CSA "
+              "source facts; no trait, protein, evidence or qualification writes")
+        if args.apply:
+            _atomic_bytes(destination, raw, create_only=True)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise GroundingError(f"M-CSA source preparation rejected: {exc}") from exc
     return 0
 
 
@@ -5849,6 +6227,15 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     promoter.add_argument(
+        "--enrich-existing-examples",
+        action="store_true",
+        help=(
+            "allow reviewed distinct existing proteins on the same trait; every selected "
+            "protein must already occur exactly once, with at most one approval per "
+            "trait/protein pair; retains the candidate cap and all evidence/review gates"
+        ),
+    )
+    promoter.add_argument(
         "--apply",
         action="store_true",
         help="atomically install durable registries, then write validated trait records",
@@ -5857,6 +6244,18 @@ def _parser() -> argparse.ArgumentParser:
     from elife_metallophore_grounding import add_subcommands
 
     add_subcommands(subparsers)
+    iedb = subparsers.add_parser(
+        "iedb-prepare-source", help="prepare a reviewed immutable IEDB source input",
+    )
+    iedb.add_argument("--snapshot", type=Path, required=True)
+    iedb.add_argument("--apply", action="store_true")
+    iedb.set_defaults(func=prepare_iedb_source)
+    mcsa = subparsers.add_parser(
+        "mcsa-prepare-source", help="prepare a reviewed immutable M-CSA native source input",
+    )
+    mcsa.add_argument("--snapshot", type=Path, required=True)
+    mcsa.add_argument("--apply", action="store_true")
+    mcsa.set_defaults(func=prepare_mcsa_source)
     return parser
 
 
