@@ -138,7 +138,11 @@ def test_coordinate_source_links_to_the_accession(page, source, url):
     assert href == url
 
 
+BLOB_REFERENCE = "https://api.github.com/repos/example/project/git/blobs/" + "a" * 40
+
+
 @pytest.mark.parametrize(("reference", "url"), [
+    (BLOB_REFERENCE, BLOB_REFERENCE),
     ("https://example.org/receipt?a=1&b=2", "https://example.org/receipt?a=1&b=2"),
     ("DOI:10.1234/test", "https://doi.org/10.1234/test"),
     ("PMID:12345", "https://pubmed.ncbi.nlm.nih.gov/12345"),
@@ -151,6 +155,11 @@ def test_example_citation_is_safe_and_visible_without_sequence(page, reference, 
     page.goto(SITE + "browse.html#record=test%3AAlpha")
     card = page.locator(".ex-item")
     assert "Example reference" in card.inner_text()
+    if reference == BLOB_REFERENCE:
+        assert "GitHub API" in card.locator("a").inner_text()
+        assert "Base64" in card.locator("a").inner_text()
+    else:
+        assert "Base64" not in card.inner_text()
     assert card.locator("a").evaluate_all("links => links.map(a => a.href)") == ([url] if url else [])
     assert card.locator("script").count() == 0
 

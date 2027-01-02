@@ -141,6 +141,9 @@ def clean_abstract(el) -> str:
 
 def build_yaml(ipr: str, name: str, definition: str, axis: str, category: str,
                parent: str | None, go_xrefs: list[str]) -> str:
+    # InterPro 111.0 corrected the spelling present in release 109.0.
+    if ipr == "IPR061984" and name == "LRC39, N-terminal domin":
+        name = "LRC39, N-terminal domain"
     lines = [f"identifier: InterPro:{ipr}", f"label: {yaml_escape(name)}"]
     f = folded(definition or name)
     lines.append(f"definition: {f[0]}")
@@ -219,7 +222,9 @@ def main() -> int:
             if go_xrefs:
                 stats["with_go"] += 1
 
-            path = TRAITS_DIR / subdir / f"{slugify(name)}-{ipr.lower()}.yaml"
+            # Both versions of the name must reach the published record.
+            slug = "lrc39-n-terminal-domin" if ipr == "IPR061984" else slugify(name)
+            path = TRAITS_DIR / subdir / f"{slug}-{ipr.lower()}.yaml"
             stats["by_cat"][category] = stats["by_cat"].get(category, 0) + 1
             processed += 1
             el.clear()
