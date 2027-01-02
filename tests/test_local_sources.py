@@ -10,11 +10,11 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 
 
-def _recipe(tmp_path, recipe):
+def _recipe(tmp_path, recipe, *args):
     return subprocess.run(
         [
             "just", "--no-dotenv", "--justfile", str(REPO / "justfile"),
-            "--working-directory", str(tmp_path), recipe,
+            "--working-directory", str(tmp_path), recipe, *args,
         ],
         capture_output=True,
         text=True,
@@ -23,6 +23,7 @@ def _recipe(tmp_path, recipe):
 
 def test_trait_catalog_is_explicit(tmp_path, monkeypatch):
     monkeypatch.delenv("TRAITONTOMAP_CATALOG", raising=False)
+    monkeypatch.delenv("TRAIT_ONTO_MAP", raising=False)
     missing = _recipe(tmp_path, "fetch-traitontomap")
     assert missing.returncode != 0
     assert "TRAITONTOMAP_CATALOG" in missing.stderr
@@ -73,3 +74,21 @@ def test_alignment_requires_a_root_and_prefers_the_flag(tmp_path, monkeypatch, c
     monkeypatch.setattr(sys, "argv", ["seed_cofactor_alignment.py", "--mg-root", str(root)])
     assert align.main() == 0
     assert "MG=1 curated" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("source", ["argument", "environment", "sibling"])
+def test_trait_catalog_checkout(tmp_path, monkeypatch, source):
+    monkeypatch.delenv("TRAITONTOMAP_CATALOG", raising=False)
+    monkeypatch.delenv("TRAIT_ONTO_MAP", raising=False)
+    work = tmp_path / "Mechs/ProteinTraitsMech"
+    work.mkdir(parents=True)
+    root = tmp_path / ("ENIGMA/trait-onto-map" if source == "sibling" else "source (local)")
+    catalog = root / "data/catalog/trait_catalog.tsv"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_bytes(b"id\tlabel\n1\tfixture\n")
+    if source == "environment":
+        monkeypatch.setenv("TRAIT_ONTO_MAP", str(root))
+    args = [str(root)] if source == "argument" else []
+    result = _recipe(work, "fetch-traitontomap", *args)
+    assert result.returncode == 0, result.stderr
+    assert (work / "data/raw/traitontomap/trait_catalog.tsv").read_bytes() == catalog.read_bytes()

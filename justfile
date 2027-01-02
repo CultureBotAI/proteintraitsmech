@@ -1326,12 +1326,17 @@ fetch-pfam:
 seed-pfam *args:
     python3 scripts/seed_pfam.py {{args}}
 
-# Set TRAITONTOMAP_CATALOG to the local trait-onto-map data/catalog/trait_catalog.tsv.
-fetch-traitontomap:
-    @test -f "${TRAITONTOMAP_CATALOG:-}" || { echo 'Set TRAITONTOMAP_CATALOG to the local trait-onto-map data/catalog/trait_catalog.tsv file' >&2; exit 1; }
+# Pass the trait-onto-map checkout or set TRAIT_ONTO_MAP. With neither,
+# use TRAITONTOMAP_CATALOG (a file) or the sibling ENIGMA checkout.
+fetch-traitontomap source=env_var_or_default("TRAIT_ONTO_MAP", ""):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    catalog="${TRAITONTOMAP_CATALOG:-../../ENIGMA/trait-onto-map/data/catalog/trait_catalog.tsv}"
+    if [[ -n "$1" ]]; then catalog="$1/data/catalog/trait_catalog.tsv"; fi
+    [[ -f "$catalog" ]] || { echo 'Pass a trait-onto-map folder or set TRAITONTOMAP_CATALOG to trait_catalog.tsv' >&2; exit 1; }
     mkdir -p data/raw/traitontomap
-    cp "$TRAITONTOMAP_CATALOG" data/raw/traitontomap/trait_catalog.tsv
-    @ls -la data/raw/traitontomap/
+    cp "$catalog" data/raw/traitontomap/trait_catalog.tsv
+    ls -la data/raw/traitontomap/
 
 # Seed data/traits/function/enzymatic_activity/traitontomap/ from the ENIGMA
 # trait-onto-map catalogue — EC-grounded enzyme activities only. Requires
