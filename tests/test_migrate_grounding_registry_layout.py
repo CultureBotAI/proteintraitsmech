@@ -358,6 +358,28 @@ def test_flat_change_between_plan_and_apply_is_refused(
     assert not report.exists()
 
 
+def test_shard_directory_appearing_after_planning_is_preserved(
+    root: Path, report: Path, capsys, monkeypatch
+) -> None:
+    before = tree(root)
+    late = root / f"{BINDINGS}.jsonl.d"
+    manifest = layout.build_manifest_text({}).encode()
+    real_lock = layout.registry_lock
+
+    @contextmanager
+    def lock_with_new_directory(directory):
+        with real_lock(directory) as held:
+            late.mkdir()
+            (late / layout.MANIFEST_NAME).write_bytes(manifest)
+            yield held
+
+    monkeypatch.setattr(layout, "registry_lock", lock_with_new_directory)
+    assert run(root, report, "--apply") == 2
+    assert f"{late} appeared since the plan was made" in capsys.readouterr().err
+    assert tree(root) == before | {late.name: None, f"{late.name}/manifest.json": manifest}
+    assert not report.exists()
+
+
 def test_apply_refuses_while_another_writer_holds_the_lock(
     root: Path, report: Path, capsys
 ) -> None:

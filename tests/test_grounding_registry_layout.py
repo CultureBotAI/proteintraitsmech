@@ -379,6 +379,23 @@ def test_unexpected_entries_are_refused(registry: Path, name, make, fragment: st
         layout.plan_sharded_write(registry, BASE_TEXT)
 
 
+@pytest.mark.parametrize("kind", ["symlink", "subdirectory"])
+def test_manifest_must_be_a_regular_file(registry: Path, tmp_path: Path, kind: str) -> None:
+    manifest = registry / layout.MANIFEST_NAME
+    original = manifest.rename(tmp_path / "valid.json")
+    if kind == "symlink":
+        manifest.symlink_to(original)  # Following the link would yield a valid manifest.
+    else:
+        manifest.mkdir()
+
+    image = layout.read_registry(registry)
+    assert codes(image) == ["registry_shard_unexpected", "registry_manifest_missing"]
+    assert image.issues[0].file == manifest and kind in image.issues[0].message
+    assert image.manifest is None
+    with pytest.raises(RegistryLayoutError, match=kind):
+        layout.plan_sharded_write(registry, BASE_TEXT)
+
+
 def test_missing_manifest_still_yields_lines(registry: Path) -> None:
     (registry / "manifest.json").unlink()
     image = layout.read_registry(registry)
