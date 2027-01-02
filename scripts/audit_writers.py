@@ -143,6 +143,7 @@ BYPASS = {
 # explicit review gate.  The audit verifies the call structurally and rejects stale or
 # overlapping entries.
 VALIDATED_WRITERS = {
+    "refresh_aac_assertions": "replay ARO source attribution for AAC evidence only (#464)",
     "repair_example_taxa": "refresh merged legacy taxon IDs with source aliases (#1234)",
     "plant_registry_link_apply": "attaches verified sequence identity fields to existing legacy model-organism "
                                  "examples, with an immutable citation for separately dated API evidence",
