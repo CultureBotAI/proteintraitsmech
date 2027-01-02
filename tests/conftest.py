@@ -28,7 +28,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import sys
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -184,6 +186,17 @@ def production_pins():
                            probe_dirty_grounding_files=_probe_dirty_grounding_files,
                            parse_porcelain_z=parse_porcelain_z,
                            KNOWN_STALE_PINS=KNOWN_STALE_PINS, REPO_ROOT=REPO_ROOT)
+
+
+def pytest_sessionstart(session):
+    """Catch a stale console launcher when uv has selected a project environment."""
+    selected = os.environ.get("VIRTUAL_ENV")
+    if os.environ.get("UV_RUN_RECURSION_DEPTH") and selected:
+        if Path(sys.prefix).resolve() != Path(selected).resolve():
+            raise pytest.UsageError(
+                f"test interpreter uses {sys.prefix}, but uv selected {selected}. "
+                "Recreate the moved environment with uv sync --extra dev."
+            )
 
 
 @pytest.hookimpl(hookwrapper=True)

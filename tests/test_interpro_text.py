@@ -149,3 +149,17 @@ def test_a_parenthesised_xref_survives_as_a_readable_reference():
     assert clean_abstract(raw) == (
         "contains an N-terminal BRCA2 repeat-like region (InterPro:IPR063564) "
         "that mediates interaction")
+
+
+@pytest.mark.parametrize("cleaner", ["release", "api"])
+def test_asymmetric_inline_references_keep_their_accessions(cleaner):
+    from interpro_text import clean_api_description
+
+    raw = ("({swissprot:D4GXU1]), {interpro:IPR028204] and {ec:3.2.1.-]. "
+           "Keep {note:example], [a:b], {x:y} and {ec:bad].")
+    expected = ("(UniProtKB:D4GXU1), InterPro:IPR028204 and EC:3.2.1.-. "
+                "Keep {note:example], [a:b], {x:y} and {ec:bad].")
+    if cleaner == "api":
+        assert clean_api_description([{"text": raw}]) == expected
+    else:
+        assert clean_abstract(raw) == expected

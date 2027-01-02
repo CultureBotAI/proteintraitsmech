@@ -178,20 +178,17 @@ def audit(terms: dict, names: dict, aro_dir: Path):
     return rows, counts, claims
 
 
-def baseline_key(bucket: str, ident: str, path: Path) -> str:
+def baseline_key(bucket: str, ident: str) -> str:
     """One key per drifted record. The BUCKET is in the key deliberately: a record moving
     from `description` to `structure` is a new fact, not the same one."""
-    try:
-        rel = str(path.relative_to(ROOT))
-    except ValueError:
-        rel = str(path)
-    return f"{bucket}|{ident}|{rel}"
+    return f"{bucket}|{ident}"
 
 
 def diff_baseline(current: dict, known: dict) -> tuple[list, list]:
     """(fixed, new) by key. Same shape as `audit_snippets.diff_baseline`."""
-    return (sorted(k for k in known if k not in current),
-            sorted(k for k in current if k not in known))
+    # Older pins appended the path. A filename is only a display hint.
+    known_ids = {"|".join(key.split("|", 2)[:2]) for key in known}
+    return sorted(known_ids - current.keys()), sorted(current.keys() - known_ids)
 
 
 
@@ -249,8 +246,9 @@ def main() -> int:
         for b, ident, path in [r for r in rows if r[0] == bucket][:args.show]:
             print(f"  {b:<12} {ident}  {path.name}")
 
-    current = {baseline_key(b, i, p): 1 for b, i, p in rows
-               if b in ("description", "evidence", "structure")}
+    paths = {baseline_key(b, i): p.relative_to(ROOT) if p.is_relative_to(ROOT) else p
+             for b, i, p in rows if b in ("description", "evidence", "structure")}
+    current = dict.fromkeys(paths, 1)
     rc = 0
     if counts["failed"]:
         # Never expected, and gated apart from the ceiling on purpose: a crash must not be
@@ -276,7 +274,7 @@ def main() -> int:
             print(f"\nbaseline: {len(was):,} -> {len(current):,}  "
                   f"({len(fixed):,} FIXED, {len(new):,} NEW)")
             for k in new[:args.show]:
-                print(f"  NEW    {k}")
+                print(f"  NEW    {k}  {paths[k]}")
             bpath.parent.mkdir(parents=True, exist_ok=True)
             bpath.write_text(json.dumps(current, indent=1, sort_keys=True) + "\n",
                              encoding="utf-8")
@@ -292,7 +290,7 @@ def main() -> int:
         fixed, new = diff_baseline(current, known)
         print(f"\nbaseline: {len(known):,} known · {len(fixed):,} FIXED · {len(new):,} NEW")
         for k in new[:args.show]:
-            print(f"  NEW    {k}")
+            print(f"  NEW    {k}  {paths[k]}")
         if new:
             print(f"\nFAIL: {len(new)} record(s) newly differ from the config that claims "
                   f"them. Re-promote them, or bless them with --update-baseline and say "

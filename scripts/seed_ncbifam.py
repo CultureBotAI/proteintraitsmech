@@ -33,7 +33,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import grounding_registry_layout as layout  # noqa: E402
-from record_io import decode_record_snapshot, merge_on_reseed, ncbifam_writer_lock, write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, decode_record_snapshot, merge_on_reseed, ncbifam_writer_lock, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
 
 # The definition composer is shared with enrich_ncbifam_definitions.py so a fresh
@@ -243,7 +243,7 @@ def checked_seed_batch(pending: list[PlannedSeed], apply: bool) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     args = ap.parse_args()
     if not RAW.exists():
         print("missing data/raw/ncbifam/hmm_PGAP.tsv; run `just fetch-ncbifam`",

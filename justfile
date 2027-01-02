@@ -87,7 +87,7 @@ check-record-reviews:
 
 # Check native routes and the shared synthetic save/validation contract.
 test-record-reviews:
-    uv run pytest tests/test_record_review_contract.py -q
+    uv run --extra dev python -m pytest tests/test_record_review_contract.py -q
 
 # Deterministic machine-readable corpus + generated-site metrics. Does not depend on a
 # current Pages build; missing docs/data artifacts are reported as zero.
@@ -134,11 +134,9 @@ build-slc10-docs *args:
 consume-molecular-evidence *args:
     uv run --extra molecular python scripts/consume_molecular_evidence.py {{args}}
 
-# Validate one ProteinTraitRecord in strict closed mode. One worker reduces the
-# multiprocess startup cost to a single child rather than avoiding it -- the pool is
-# still built and the schema still parsed there. Semantics are identical to validate-all.
+# Stream single-record diagnostics without replacing the full validation report.
 validate file:
-    uv run python scripts/validate_strict.py --workers 1 {{quote(file)}}
+    uv run python scripts/validate_strict.py --workers 1 --out - {{quote(file)}}
 
 # Reference LinkML CLI diagnostics (OPEN mode: not the data gate; unknown slots may pass).
 validate-reference file:
@@ -303,10 +301,11 @@ audit-schema:
 # Unit tests for the pure helpers (scripts/record_io.py and friends). These do NOT
 # touch data/traits - `validate-all` and `audit-graphs` are the data gates.
 # Run the unit tests
-# -rx prints why a test was an expected failure (e.g. a stage pin tracked in an issue),
+# -rfEx lists every failed test by name at the end (#500), and prints why a test was
+# an expected failure (e.g. a stage pin tracked in an issue),
 # which plain -q reduces to an "x".
 test *args:
-    uv run --extra molecular pytest tests/ -rx {{args}}
+    uv run --extra dev --extra molecular python -m pytest tests/ -rfEx {{args}}
 
 # Static checks over the Python. Gated at ZERO rather than ratcheted from a baseline:
 # the 63 pre-existing errors were all trivial (semicolons, `l` as a variable name,
@@ -718,6 +717,7 @@ build-chebi:
 # Then align with the sibling projects' cofactor vocabularies (MicroGrowAgents +
 # PFAS) and write data/mappings/cofactor_crosswalk.tsv. Dry-run by default.
 seed-cofactor *args:
+    @: "${MICROGROWAGENTS_ROOT:?Set MICROGROWAGENTS_ROOT to the MicroGrowAgents checkout containing data/references/cofactors_*.tsv}"
     python3 scripts/seed_chebi_cofactor.py {{args}}
     python3 scripts/seed_cofactor_alignment.py {{args}}
 
@@ -1302,11 +1302,11 @@ fetch-pfam:
 seed-pfam *args:
     python3 scripts/seed_pfam.py {{args}}
 
-# Copy the ENIGMA trait-onto-map catalogue into data/raw/ (gitignored). The
-# source is a local sibling repo — adjust the path for your machine.
+# Set TRAITONTOMAP_CATALOG to the local trait-onto-map data/catalog/trait_catalog.tsv.
 fetch-traitontomap:
+    @test -f "${TRAITONTOMAP_CATALOG:-}" || { echo 'Set TRAITONTOMAP_CATALOG to the local trait-onto-map data/catalog/trait_catalog.tsv file' >&2; exit 1; }
     mkdir -p data/raw/traitontomap
-    cp /Users/marcin/Documents/VIMSS/ontology/ENIGMA/trait-onto-map/data/catalog/trait_catalog.tsv data/raw/traitontomap/
+    cp "$TRAITONTOMAP_CATALOG" data/raw/traitontomap/trait_catalog.tsv
     @ls -la data/raw/traitontomap/
 
 # Seed data/traits/function/enzymatic_activity/traitontomap/ from the ENIGMA
