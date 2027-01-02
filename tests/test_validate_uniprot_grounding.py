@@ -2734,6 +2734,29 @@ def _sharded_cli_defaults(tmp_path: Path, monkeypatch) -> tuple[Path, Path, Path
     )
 
 
+@pytest.mark.parametrize("external", [False, True])
+def test_validation_summary_is_portable_across_checkouts(
+    tmp_path, monkeypatch, capsys, external
+):
+    relative = Path("reports/uniprot-grounding/validation.tsv")
+    captures = []
+    for root in (tmp_path / "first", tmp_path / "second"):
+        evidence, bindings, legacy = _sharded_cli_defaults(root, monkeypatch)
+        _write_sharded_registry(evidence, [])
+        _write_sharded_registry(bindings, [])
+        monkeypatch.setattr(V, "ROOT", root)
+        monkeypatch.setattr(V, "DEFAULT_REPORT", root / relative)
+        output = tmp_path / f"{root.name}-output" / "custom.tsv" if external else root / relative
+        args = ["--out", str(output)] if external else []
+        assert V.main([str(legacy), *args]) == 0
+        captures.append((capsys.readouterr().err, output.read_bytes()))
+
+    assert captures[0] == captures[1]
+    expected = "custom.tsv (external output)" if external else relative
+    assert f"TSV: {expected}\n" in captures[0][0]
+    assert "semantic findings: 0\n" in captures[0][0]
+
+
 def _finding_codes(output: Path) -> set[str]:
     rows = output.read_text(encoding="utf-8").splitlines()[1:]
     return {row.split("\t")[5] for row in rows}
