@@ -278,9 +278,8 @@ PENDING_PROVIDER_LOCKS = (
         key="mcsa",
         code="mcsa_provider_receipt_required",
         message=(
-            "M-CSA evidence cannot qualify until an exact source occurrence and the "
-            "exemplar protein's complete catalytic-residue SIFTS receipt are represented "
-            "and verified by the grounding boundary"
+            "Outside the verified native route, M-CSA requires an exact source occurrence and the "
+            "exemplar protein's verified catalytic-residue SIFTS receipt"
         ),
         evidence_sources=frozenset({"M-CSA", "MCSA"}),
         namespaces=frozenset({"M-CSA", "MCSA"}),
@@ -781,6 +780,17 @@ def _provider_contract_errors(evidence: Mapping[str, Any]) -> list[tuple[str, st
         from elife_metallophore_grounding import contract_errors
 
         errors.extend(contract_errors(dict(evidence)))
+
+    # M-CSA publishes exact UniProt-frame reference residues separately from
+    # PDB-chain numbering. Only a complete replay of the independently pinned
+    # native source may use that frame; other M-CSA assertions keep their lock.
+    mcsa_native_verified = False
+    if method == "SOURCE_NATIVE_COORDINATES" and any(lock.key == "mcsa" for lock in pending_locks):
+        from mcsa_native_grounding import contract_errors
+
+        native_errors = contract_errors(dict(evidence))
+        errors.extend(native_errors)
+        mcsa_native_verified = not native_errors
 
     allowed_kinds = {
         "UNIPROT_FEATURE": {"UNIPROT"},
@@ -1303,6 +1313,8 @@ def _provider_contract_errors(evidence: Mapping[str, Any]) -> list[tuple[str, st
         )
 
     for lock in pending_locks:
+        if lock.key == "mcsa" and mcsa_native_verified:
+            continue
         errors.append((lock.code, lock.message))
 
     detailed_lock_matched = any(
@@ -1392,7 +1404,7 @@ def _provider_contract_errors(evidence: Mapping[str, Any]) -> list[tuple[str, st
         bool(namespaces & STRUCTURE_DERIVED_NAMESPACES)
         or evidence.get("structure_id") is not None
         or ("CATH" in namespaces and method != "INTERPRO_MATCH")
-    )
+    ) and not mcsa_native_verified
     if structure_derived and method != "SIFTS_RESIDUE_MAPPING":
         errors.append(
             (
@@ -3472,6 +3484,12 @@ def _validate_occurrence(
     if reference is None:
         return findings
     evidence = occurrence_evidence(occurrence, evidence_registry)
+    if (_namespace(trait_id) in {"MCSA", "M-CSA"}
+            and occurrence.get("mapping_method") == "SOURCE_NATIVE_COORDINATES"):
+        from mcsa_native_grounding import record_errors
+
+        findings.extend(_finding(code, message, **context) for code, message in
+                        record_errors(dict(record), dict(reference), dict(evidence)))
     if isinstance(trait_id, str) and trait_id.startswith("proteintraitsmech:ELIFE109154_"):
         from elife_metallophore_grounding import record_errors
 

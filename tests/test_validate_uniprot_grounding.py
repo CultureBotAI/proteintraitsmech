@@ -2432,9 +2432,11 @@ def test_pdb_derived_occurrence_cannot_bypass_sifts():
 
 
 @pytest.mark.parametrize("bad_id", [["bad"], {"id": "bad"}])
-@pytest.mark.parametrize("trait_id", ["Pfam:PF00001", "proteintraitsmech:ELIFE109154_1"])
+@pytest.mark.parametrize("trait_id", ["Pfam:PF00001", "MCSA:1", "proteintraitsmech:ELIFE109154_1"])
 def test_malformed_occurrence_id_is_a_finding(bad_id, trait_id):
     claim = occurrence(trait_id=trait_id, source_trait_id=trait_id)
+    if trait_id == "MCSA:1":
+        claim["mapping_method"] = "SOURCE_NATIVE_COORDINATES"
     claim["source_evidence_id"] = bad_id
     doc = record(identifier=trait_id, canonical_examples=[example(trait_occurrences=[claim])])
     findings = V.validate_record(doc, {"UniProtKB:P12345": reference()}, evidence_registry={})
