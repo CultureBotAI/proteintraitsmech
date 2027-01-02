@@ -28,7 +28,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from interpro_native_capture import (
     ACCESSION, BASE, CATALOG_URL, ResponseCapture, discover_capture_bundle,
-    read_capture, read_response, url_key,
+    read_capture, read_response, strict_json, url_key,
 )
 from interpro_native_groups import NativeCaptureError, digest, require
 from validate_uniprot_grounding import validate_protein_reference
@@ -47,20 +47,6 @@ def sha256(raw: bytes) -> str:
 
 def json_bytes(value) -> bytes:
     return (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
-
-
-def strict_json(raw: bytes):
-    def unique(pairs):
-        value = {}
-        for key, item in pairs:
-            require(key not in value, "duplicate JSON key")
-            value[key] = item
-        return value
-
-    def constant(value):
-        raise NativeCaptureError(f"nonfinite JSON value: {value}")
-
-    return json.loads(raw, object_pairs_hook=unique, parse_constant=constant)
 
 
 def selected_reference(registry: Path, protein_id: str) -> tuple[dict, str]:
@@ -134,14 +120,21 @@ def get_response(url: str, *, attempts: int, timeout: int, opener=None,
         })
         try:
             with opener.open(request, timeout=timeout) as response:
-                return read_response(request, response), errors
+                capture = read_response(request, response)
+                # A bounded read can return early at EOF without raising IncompleteRead.
+                length = response.headers.get("Content-Length", "").strip()
+                if re.fullmatch(r"[0-9]+", length):
+                    missing = int(length) - len(capture.body)
+                    if missing > 0:
+                        raise http.client.IncompleteRead(capture.body, missing)
+                return capture, errors
         except HTTPError as exc:
             status = exc.code
             exc.close()
             if status not in RETRY_STATUS:
                 raise
             errors.append({"attempt": attempt + 1, "http_status": status})
-        except (URLError, TimeoutError, ConnectionError, http.client.IncompleteRead) as exc:
+        except (URLError, TimeoutError, ConnectionError, http.client.HTTPException) as exc:
             errors.append({"attempt": attempt + 1, "error_type": type(exc).__name__,
                            "message": str(exc)})
         if attempt + 1 < attempts:
@@ -311,7 +304,7 @@ def main(argv=None) -> int:
         else:
             require(args.request_plan is None, "--request-plan is only used with --apply")
             print(json.dumps(plan, indent=2))
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException, RecursionError) as exc:
         parser.exit(1, f"Native InterPro capture refused: {exc}\n")
     return 0
 
