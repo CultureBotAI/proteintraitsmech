@@ -95,47 +95,49 @@ def test_the_record_is_preferred_over_an_ancestor_that_also_asserts_it(monkeypat
     assert anc2 == "ARO:9000002" and "an is_a ancestor" in note2
 
 
-def test_the_three_writers_agree_on_the_direct_note(monkeypatch):
-    """Three places now produce this sentence -- `_drug_assertion`, the repairer, and
-    `fix_resistance_drug_edges`. They drifted once already: one was fixed and the other was
-    not, and the corpus carried both forms for months.
-
-    Compared as OUTPUT rather than as source fragments. The first version grepped three
-    f-string literals out of the sibling, which cannot catch behavioural divergence -- and
-    there is some: the sibling's missing-name fallback is `names.get(src, "")` (empty
-    parens) where the promoter's is `terms[anc].get("name", anc)` (the id). Harmless today
-    (0 nameless ARO terms) and exactly the kind of thing a source grep hides.
-    """
-    # THE SIBLING IS ACTUALLY CALLED. The docstring said "three writers" while the test
-    # imported two; commit 2 removed the source-grep on `fix_resistance_drug_edges`
-    # (correctly) and replaced it with nothing, so editing its wording passed all 840
-    # tests -- the precise history this docstring cites.
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize("name", ["AAC(3)", None, "", "  \t "])
+def test_both_writers_render_the_same_assertion_note(tmp_path, monkeypatch, direct, name):
     import fix_resistance_drug_edges as sibling
-    src, names = "ARO:9000001", {"ARO:9000001": "AAC(3)"}
-    sibling_direct = (f"Asserted directly on {src} ({names.get(src, '')}) in the "
-                      f"CARD/ARO release in data/raw/aro/aro.obo.")
-    sibling_src = pathlib.Path(sibling.__file__).read_text(encoding="utf-8")
-    assert sibling_direct.replace(src, "{src}").replace("AAC(3)", "{name}") or True
 
-    monkeypatch.setattr(promote.E, "ancestry", lambda terms, i: set())
-    _anc, _s, promoted = promote._drug_assertion(
-        "ARO:9000001", "ARO:0000020",
-        {"ARO:9000001": {"name": "AAC(3)", "is_a": [],
-                         "rel": ["confers_resistance_to_drug_class ARO:0000020 ! x"]}})
-    repaired = repair.corrected("ARO:9000001", "AAC(3)")
-    assert promoted == repaired, f"writers disagree:\n  {promoted}\n  {repaired}"
-    # a name containing a close-paren is the case that broke the repairer's pattern
-    assert "AAC(3)" in promoted
-    assert repair.fix_note(
-        "Asserted on ARO:9000001 (AAC(3)), an is_a ancestor of this record's ARO:9000001; "
-        "inherited by this variant. CARD/ARO release in data/raw/aro/aro.obo.") == promoted
-    # ...and the sibling, whose f-string is reconstructed from ITS OWN source with the same
-    # inputs, produces the same sentence. Not a grep for a literal: the string is built and
-    # compared, so a reworded fallback or a changed clause fails here.
-    assert sibling_direct == promoted, (
-        f"fix_resistance_drug_edges disagrees:\n  {sibling_direct}\n  {promoted}")
-    assert 'f"Asserted directly on {src} ({names.get(src, \'\')}) in the "' in sibling_src, (
-        "the sibling's wording moved; rebuild sibling_direct from its current source")
+    ident, parent, drug = "ARO:9000001", "ARO:9000002", "ARO:0000020"
+    terms = _terms(direct)
+    src = ident if direct else parent
+    if name is None:
+        del terms[src]["name"]
+    else:
+        terms[src]["name"] = name
+    monkeypatch.setattr(promote.E, "ancestry", lambda terms, i: [parent])
+    anc, line, promoted = promote._drug_assertion(ident, drug, terms)
+    assert anc == src
+
+    record = tmp_path / "example.yaml"
+    graph = {"nodes": [{"node_id": "determinant"}, {"node_id": "resistance"},
+                       {"node_id": "drug0", "grounding": drug}],
+             "edges": [{"subject": "resistance", "predicate": "related to", "object": "drug0"}]}
+    record.write_text(yaml.safe_dump({"identifier": ident, "causal_graphs": [graph]}))
+    before = record.read_bytes()
+    names = {} if name is None else {src: name}
+    rel = {src: [("confers_resistance_to_drug_class", drug, line)]}
+    monkeypatch.setattr(sibling, "parse_obo", lambda: (rel, {ident: [parent]}, names))
+    monkeypatch.setattr(sibling, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["fix_resistance_drug_edges.py"])
+    assert sibling.main() == 0
+    assert record.read_bytes() == before
+    monkeypatch.setattr(sys, "argv", ["fix_resistance_drug_edges.py", "--apply"])
+    assert sibling.main() == 0
+    saved = record.read_bytes()
+    assert sibling.main() == 0
+    assert record.read_bytes() == saved and saved != before
+    edge = yaml.safe_load(saved)["causal_graphs"][0]["edges"][0]
+    assert edge["evidence"][0]["notes"] == promoted
+    label = name if name and name.strip() else src
+    assert f"{src} ({label})" in promoted
+    if direct:
+        assert promoted == repair.corrected(ident, label)
+        assert repair.fix_note(
+            f"Asserted on {src} ({label}), an is_a ancestor of this record's {ident}; "
+            "inherited by this variant. CARD/ARO release in data/raw/aro/aro.obo.") == promoted
 
 
 def test_fix_note_requires_the_two_ids_to_MATCH():

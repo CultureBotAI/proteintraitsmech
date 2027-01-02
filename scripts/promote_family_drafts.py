@@ -31,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import draft_aro_causal_graphs as D            # parse_relations, obo_names, _yq, MAX_DRUGS
+from aro_assertion import assertion_note
 import enrich_aro_resistance as E              # ancestry, parse_obo
 import record_io as RIO                        # replace_block, shared splice rules
 
@@ -8076,20 +8077,12 @@ def _drug_assertion(ident: str, did: str, terms: dict):
     drifted records: 74 of them differ from their config for exactly this reason, with the
     RECORD right and the CONFIG wrong.
 
-    The wording of both branches is copied from `fix_resistance_drug_edges` so the two
-    writers agree byte for byte; `test_the_two_writers_agree_on_both_note_forms` pins that.
+    Both writers call assertion_note so direct and inherited labels agree.
     """
     for anc in [ident] + [a for a in E.ancestry(terms, ident) if a != ident]:
         for rel in terms.get(anc, {}).get("rel", []):
             if rel.startswith("confers_resistance_to_drug_class") and did in rel:
-                name = terms[anc].get("name", anc)
-                if anc == ident:
-                    note = (f"Asserted directly on {anc} ({name}) in the CARD/ARO release "
-                            f"in data/raw/aro/aro.obo.")
-                else:
-                    note = (f"Asserted on {anc} ({name}), an is_a ancestor of this "
-                            f"record's {ident}; inherited by this variant. CARD/ARO "
-                            f"release in data/raw/aro/aro.obo.")
+                note = assertion_note(ident, anc, terms[anc].get("name"))
                 return (anc, f"relationship: {rel}", note)
     return None
 
