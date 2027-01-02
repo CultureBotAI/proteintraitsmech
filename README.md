@@ -369,8 +369,10 @@ supports them, and can also be added by curators:
   #    Promotion requires reviewer/date/notes, >=25 decided
   #    records per promoted source (or every available record when fewer exist), every
   #    flagged special case decided, every alternative decided for a promoted record,
-  #    at most one approved exemplar per record, and <=1,000 records. Preflight first;
-  #    only the second command installs durable registry rows and validated trait changes.
+  #    and at most 1,000 approvals. One record can have several approved proteins.
+  #    With --enrich-existing-examples approve at most one alternative per existing
+  #    trait/protein pair. Review changes to protein and taxon labels. Preflight first.
+  #    Only the second command installs durable registry rows and validated trait changes.
   just promote-uniprot-review-batch "$batch"
   just promote-uniprot-review-batch "$batch" --apply
   ```

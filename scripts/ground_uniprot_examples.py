@@ -6527,7 +6527,8 @@ def _parser() -> argparse.ArgumentParser:
         help=(
             "allow reviewed distinct existing proteins on the same trait; every selected "
             "protein must already occur exactly once, with at most one approval per "
-            "trait/protein pair; retains the candidate cap and all evidence/review gates"
+            "trait/protein pair. Updates protein and taxon labels to the UniProt values. "
+            "The candidate cap and all evidence and review checks still apply."
         ),
     )
     promoter.add_argument(

@@ -211,14 +211,17 @@ publication license. Preserve member-database provenance and missing license
 fields, complete source-specific review, and resolve release blockers before
 publication.
 
-To add coordinates to several proteins already listed on one trait, use the central
-promoter's optional `--enrich-existing-examples` flag. Each approved protein must
-already occur exactly once in the current record, and only one source alternative
-may be approved for each trait/protein pair. Every alternative still needs an
-explicit review decision. Without this flag, the existing multi-example promotion rules apply (#923).
-Enrichment preserves example order and generic features, keeps the 1,000-approved-
-candidate cap, and replays the same sequence, source, schema, evidence and record
-checks before its transaction. It cannot append a new example protein.
+Promotion accepts several approved proteins on one trait. Use
+`--enrich-existing-examples` to restrict it to proteins already listed exactly
+once. Approve at most one alternative per trait/protein pair in this mode.
+Enrichment preserves order and generic features but updates protein and taxon
+labels to the UniProt values. The 1,000-approval limit and validation checks apply.
+
+Decide every alternative on each promoted record. The finalizer and selector
+accept multiple approvals in one decision set. For the finalizer, set
+`primary_review_candidate_id` on every row in the group to the first approved
+candidate ID in lexical order. The default audit skips already qualified records
+when looking for candidates. Use `--include-taxon` for taxon completion.
 
 Prepare the reviewed IEDB input with
 `just prepare-iedb-peptide-source <snapshot.json>`; add `--apply` after inspecting the
