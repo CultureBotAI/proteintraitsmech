@@ -594,3 +594,23 @@ def test_repair_notes_do_not_repeat_the_two_unverified_population_claims():
                         pathlib.Path(ABSTRACTS.__file__).read_text().splitlines()
                         if line.lstrip().startswith("#"))
     assert "every wrapped definition in the corpus" not in comments
+
+
+def test_abstract_repair_refuses_ambiguous_scalar(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "duplicated.yaml"
+    path.write_text(_abstract_record("Alpha beta.") + '"definition": Reviewer edit.\n')
+    for flags in ([], ["--apply"]):
+        rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, *flags)
+        assert rc == 1 and "STRANDED duplicated.yaml" in report
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_abstract_repair_changes_only_the_definition(tmp_path, monkeypatch, newline):
+    path = tmp_path / "record.yaml"
+    text = _abstract_record("Alpha beta.") + 'label: "Alpha beta."\n'
+    path.write_bytes(text.replace("\n", newline).encode())
+    monkeypatch.setattr(ABSTRACTS, "interpro_abstracts", lambda: {"IPR000001": _RAW_ABSTRACT})
+    monkeypatch.setattr(sys, "argv", ["repair_interpro_abstracts.py", str(tmp_path), "--apply"])
+    assert ABSTRACTS.main() == 0
+    expected = text.replace("Alpha beta.", ABSTRACTS.clean_abstract(_RAW_ABSTRACT), 1)
+    assert path.read_bytes() == expected.replace("\n", newline).encode()

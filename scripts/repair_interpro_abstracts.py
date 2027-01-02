@@ -37,6 +37,8 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from interpro_text import clean_abstract  # noqa: E402
@@ -47,14 +49,14 @@ TRAITS = REPO_ROOT / "data" / "traits"
 DEF_CAP = 1800
 
 _IPR_IN_SOURCE = re.compile(r"(IPR\d{6})")
-_DEF = re.compile(r"^definition: >-\n  (.*)$", re.M)
+_DEF = re.compile(r"^definition: >-\r?\n  ([^\r\n]*)\r?$", re.M)
 # The detector recognizes more block styles than the single-line rewrite.
 # Only report a wrapped definition after identifying its InterPro source,
 # finding the raw abstract and matching repairable old output. A curator's
 # revised text and definitions already correct are outside this check.
 _DEF_MULTILINE = re.compile(
-    r"^definition:[ \t]*[|>][-+]?[ \t]*(?:#[^\n]*)?\n"
-    r"(?:(?:[ \t]*\n)* +\S.*(?:\n|$)){2,}", re.M)
+    r"^definition:[ \t]*[|>][-+]?[ \t]*(?:#[^\n]*)?\r?\n"
+    r"(?:(?:[ \t]*\r?\n)*[ \t]+\S.*(?:\n|$)){2,}", re.M)
 _SRC = re.compile(r"^definition_source: (.*)$", re.M)
 _IDENT = re.compile(r"^identifier: (\S+)", re.M)
 
@@ -153,7 +155,7 @@ def main() -> int:
     paths = sorted(Path(args.path).rglob("*.yaml"))
     limited = False
     for index, path in enumerate(paths, 1):
-        text = path.read_text(encoding="utf-8")
+        text = path.read_bytes().decode("utf-8")
         sm, dm = _SRC.search(text), _DEF.search(text)
         wrapped = _DEF_MULTILINE.search(text)
         if not sm or not (dm or wrapped):
@@ -208,13 +210,17 @@ def main() -> int:
             print(f"  STRANDED {path.name}: cannot rewrite a wrapped definition safely")
             continue
 
-        out = text.replace(current, capped_new)
-        if out == text:
-            skipped += 1
+        # A title, quotation or history entry can contain the same words.
+        # Check uniqueness only for files that would actually be rewritten.
+        root = yaml.compose(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        if sum(k.value == "definition" for k, _ in root.value) != 1:
+            stranded += 1
+            print(f"  STRANDED {path.name}: ambiguous definition")
             continue
+        out = text[:dm.start(1)] + capped_new + text[dm.end(1):]
         if args.apply:
             # In-place edit, not a re-seed: merge_on_reseed would revert it (#148).
-            path.write_text(out, encoding="utf-8")
+            path.write_bytes(out.encode("utf-8"))
         repaired += 1
         restored += len(re.findall(r'<db_xref\s', raw))
         if args.limit and repaired >= args.limit and index < len(paths):
@@ -232,7 +238,7 @@ def main() -> int:
         print(f"  PARTIAL: stopped at --limit {args.limit}. The remaining files are unscanned."
               " Re-run without --limit for a complete stranded-record check.")
     if stranded:
-        print(f"FAIL: {stranded:,} eligible wrapped definition(s) require manual repair.")
+        print(f"FAIL: {stranded:,} eligible definition(s) require manual repair.")
     if not args.apply:
         print("dry run -- pass --apply to write")
     if limited:
