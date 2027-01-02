@@ -26,13 +26,23 @@ EVIDENCE = "occurrence_evidence.jsonl"
 MEMBERSHIP = "uniprot_memberships.jsonl"
 REVIEW = "review.tsv"
 
+# Immutable scientific observation from #2049. Its recommendation is not
+# an approval. No other review, even an identical copy elsewhere, is covered.
+REVIEW_ID = "20270102T030233Z-o22527-rhea19605"
+REVIEWED_CANDIDATE = "ug-bfab41aa045809675b412d5be8608b04ef4793415e85c470f22057676c8c191f"
+REVIEWED_RESOLUTION = "a3dcefcd15e532a546bcd9b38fdca922cf3ceee6a58c6fa58f3bded09d514837"
+REVIEW_FILES = {
+    "review.yaml": "aaae9d5c6db61f30e100f89ddb064644bc3bd90fa4763b7f87a41dc8db7d3cc6",
+    "review.md": "b41882e1a45d1e4a40007eb6875610b31c03bf5efd51dd3be4ed1a02a86bbcd6",
+}
+
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
 
 
-def check_history(root, candidate):
+def check_history(root, candidate, acknowledgement=None):
     """Check local decisions, including ignored review batches. Never edit them."""
     common = subprocess.run(
         ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -43,6 +53,30 @@ def check_history(root, candidate):
             "archive history must come from the primary PTM checkout")
     needles = [candidate[key].encode() for key in ("candidate_id", "trait_id")]
     batches = root / "reports/uniprot-grounding/review-batches"
+    reviewed = candidate["candidate_id"] == REVIEWED_CANDIDATE
+    expected = {}
+    if reviewed or acknowledgement is not None:
+        require(reviewed and acknowledgement == REVIEW_ID,
+                "acknowledge only the exact archived Rhea review with --acknowledge-archive-review")
+        require(native.derive_candidate_id(candidate) == REVIEWED_CANDIDATE,
+                "reviewed candidate changed")
+        if "resolution_digest" in candidate:
+            require(candidate["resolution_digest"] == REVIEWED_RESOLUTION
+                    and native._resolution_digest(candidate) == REVIEWED_RESOLUTION,
+                    "reviewed resolution changed")
+        expected = {root / "reviews/structured" / REVIEW_ID / name: sha
+                    for name, sha in REVIEW_FILES.items()}
+        # A sparse checkout or a local deletion can hide a committed conflict
+        # from os.walk. Check both snapshots, including binary-looking files.
+        matches = subprocess.run(
+            ["git", "--no-replace-objects", "grep", "--no-textconv", "-l", "-a", "-z", "-F",
+             "-e", candidate["candidate_id"], "-e", candidate["trait_id"],
+             "HEAD", "--", "reviews/structured"],
+            cwd=root, capture_output=True,
+        )
+        allowed = {b"HEAD:" + path.relative_to(root).as_posix().encode() for path in expected}
+        require(matches.returncode == 0 and set(matches.stdout.split(b"\0")) == allowed | {b""},
+                "reconcile committed review history before staging")
 
     def fail(error):
         raise error
@@ -60,11 +94,22 @@ def check_history(root, candidate):
                 require(path.is_file() and not path.is_symlink(), "unsafe review input")
                 data = path.read_bytes()
                 seen |= bool(data) and (directory != batches or name.endswith(".approved.tsv"))
+                if path in expected:
+                    committed = subprocess.run(
+                        ["git", "--no-replace-objects", "show", "HEAD:" + path.relative_to(root).as_posix()],
+                        cwd=root, capture_output=True,
+                    )
+                    require(committed.returncode == 0 and committed.stdout == data
+                            and hashlib.sha256(data).hexdigest() == expected[path],
+                            "archive review changed or uncommitted")
+                    del expected[path]
+                    continue
                 require(not any(key in data for key in needles), "reconcile prior review before staging")
         require(seen, "missing decision history")
+    require(not expected, "incomplete archive review")
 
 
-def build(receipt, entry, history, directory):
+def build(receipt, entry, history, directory, acknowledgement=None):
     """Reconstruct, never import, the reviewed selection and all its provider links."""
     obs, fact = membership.archive_control(receipt)
     snapshot = membership.dump_memberships([fact]).encode()
@@ -72,7 +117,7 @@ def build(receipt, entry, history, directory):
     pid = candidate["protein_id"]
     require(hashlib.sha256(entry).hexdigest() == obs["dat_record_sha256"],
             "DAT entry differs from pinned control")
-    check_history(history, candidate)
+    check_history(history, candidate, acknowledgement)
     path = native.REPO_ROOT / candidate["record_path"]
     require(path.resolve() == path and path.is_relative_to(native.DEFAULT_TRAITS), "unsafe trait path")
     data = path.read_bytes()
@@ -103,6 +148,8 @@ def build(receipt, entry, history, directory):
     ))
     row["archive_control"] = fact["database_cross_reference"]["archive"]
     row["resolution_digest"] = native._resolution_digest(row)
+    if acknowledgement is not None:
+        require(row["resolution_digest"] == REVIEWED_RESOLUTION, "reviewed resolution changed")
     evidence = row["grounding_evidence"]
     native._assert_exact_staging_projection([row], {pid: ref}, {evidence["evidence_id"]: evidence})
     return {
@@ -149,7 +196,7 @@ def verify(args, selected, approval):
             and all(path.resolve() == directory / name for name, path in paths.items()),
             "expected private archive staging directory")
     files = build(args.archived_rhea_control.read_bytes(), (directory / ENTRY).read_bytes(),
-                  args.archive_history, directory)
+                  args.archive_history, directory, args.acknowledge_archive_review)
     verify_form(files[REVIEW], approval)
     for name, expected in files.items():
         path = directory / name
