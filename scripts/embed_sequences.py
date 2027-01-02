@@ -118,10 +118,7 @@ def load_proteins(files: list[str]) -> list[dict]:
     this was written; a conflict is reported rather than silently resolved).
     """
     import yaml
-    try:
-        from yaml import CSafeLoader as Loader
-    except ImportError:  # pragma: no cover - libyaml missing
-        from yaml import SafeLoader as Loader
+    from trait_yaml import YAML_LOADER as Loader
 
     rows: dict[str, dict] = {}
     conflicts = 0

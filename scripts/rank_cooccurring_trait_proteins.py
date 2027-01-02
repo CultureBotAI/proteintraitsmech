@@ -27,6 +27,8 @@ from pathlib import Path
 
 import yaml
 
+from trait_yaml import YAML_ERRORS, YAML_LOADER
+
 import validate_uniprot_grounding as validator
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,12 +71,11 @@ def read_rows(path):
 
 def catalog(root):
     result = {}
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     for path in sorted((root / "data/traits").rglob("*.yaml")):
         # Only root metadata governs coverage; prose can contain key-like lines.
         try:
-            document = yaml.load(path.read_text(), Loader=loader)
-        except yaml.YAMLError as exc:
+            document = yaml.load(path.read_text(), Loader=YAML_LOADER)
+        except YAML_ERRORS as exc:
             raise ValueError(f"invalid YAML document: {path}: {exc}") from exc
         if not isinstance(document, dict):
             raise ValueError(f"expected YAML mapping: {path}")
@@ -138,7 +139,7 @@ def qualified_snapshot(
             raw = path.read_bytes()
             if hashlib.sha256(raw).hexdigest() != binding["record_sha256"]:
                 raise ValueError(f"record changed during snapshot: {path}")
-            records[path] = yaml.load(raw, Loader=yaml.CSafeLoader)
+            records[path] = yaml.load(raw, Loader=YAML_LOADER)
         record = records[path]
         matches = [(example, occurrence)
                    for example in record.get("canonical_examples", [])

@@ -14,6 +14,8 @@ from pathlib import Path
 
 import yaml
 
+from trait_yaml import YAML_ERRORS, YAML_LOADER
+
 import grounding_registry_layout as layout
 from adhoc.tigrfams_record_receipts import plan_receipts, preserve_binding_preimage
 from ground_uniprot_examples import _install_promotion_transaction
@@ -68,7 +70,7 @@ def corrected(text: str, new_license: str = NEW_LICENSE, credit: str = CREDIT) -
     if new_license == "license: CC0-1.0":
         # A quoted key or YAML merge can supply an existing curator credit
         # without a literal source_attribution: line. Never write over it.
-        document = yaml.compose(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        document = yaml.compose(text, Loader=YAML_LOADER)
         keys = [key.value for key, _ in document.value] if isinstance(document, yaml.MappingNode) else []
         if ("<<" in keys or keys.count("license") != len(licenses)
                 or keys.count("source_attribution") != len(credits)):
@@ -176,7 +178,7 @@ def main() -> int:
         if not binding_count and ROOT / "data/grounding/qualified_record_bindings.jsonl.d" in receipts:
             print("Binding registry manifest " + ("corrected." if args.apply else "requires correction."))
         return int(args.check and bool(changes or receipts))
-    except (OSError, ValueError, yaml.YAMLError) as error:
+    except (OSError, ValueError, *YAML_ERRORS) as error:
         parser.exit(1, f"{error}\n")
 
 

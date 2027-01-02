@@ -30,14 +30,9 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
-from interpro_text import clean_abstract_element
+from trait_yaml import YAML_ERRORS, YAML_LOADER as _YAML_LOADER
 
-# ``yaml.safe_load`` selects PyYAML's pure-Python SafeLoader.  A full candidate
-# replay currently reads tens of thousands of already-validated trait records, so
-# parser dispatch dominates the gate even though each document is small.  LibYAML's
-# CSafeLoader implements the same safe schema in C; retain SafeLoader as the portable
-# fallback for environments whose PyYAML wheel was built without LibYAML.
-_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+from interpro_text import clean_abstract_element
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_INTERPRO_XML = REPO_ROOT / "data" / "raw" / "interpro" / "interpro.xml.gz"
@@ -1428,7 +1423,7 @@ def main(argv: list[str] | None = None) -> int:
                 panther_classifications_sha256=args.panther_classifications_sha256,
             ),
         )
-    except (ContentGateError, OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+    except (ContentGateError, OSError, UnicodeDecodeError, *YAML_ERRORS) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(summary, indent=2, sort_keys=True))

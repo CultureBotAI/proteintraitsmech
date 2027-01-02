@@ -82,6 +82,8 @@ from typing import Any
 
 import yaml
 
+from trait_yaml import YAML_ERRORS, YAML_LOADER as Loader
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAITS_ROOT = REPO_ROOT / "data" / "traits"
 SNAPSHOT_DIR = REPO_ROOT / "data" / "cross_mech"
@@ -965,9 +967,6 @@ class ScanResult:
     mechs: list[dict[str, Any]] = field(default_factory=list)
 
 
-Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
 def scan_mech(target: MechTarget, repo: Path, ref: str) -> tuple[list[dict[str, Any]], dict]:
     commit = _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
     blobs = list_records(repo, commit, target.record_globs)
@@ -978,7 +977,7 @@ def scan_mech(target: MechTarget, repo: Path, ref: str) -> tuple[list[dict[str, 
             continue  # sound: every recognised protein value matches the prefilter
         try:
             document = yaml.load(data.decode("utf-8"), Loader=Loader)  # noqa: S506 - safe loader
-        except (UnicodeDecodeError, yaml.YAMLError) as error:
+        except (UnicodeDecodeError, *YAML_ERRORS) as error:
             raise CrossMechError(f"{target.key}:{path} is not readable YAML: {error}") from error
         record_rows = mention_rows(target.key, path, document)
         if record_rows:

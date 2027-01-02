@@ -40,6 +40,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from trait_yaml import YAML_LOADER  # noqa: E402
 
 from interpro_text import clean_abstract  # noqa: E402
 
@@ -219,7 +220,7 @@ def main() -> int:
 
         # A title, quotation or history entry can contain the same words.
         # Check uniqueness only for files that would actually be rewritten.
-        root = yaml.compose(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        root = yaml.compose(text, Loader=YAML_LOADER)
         if sum(k.value == "definition" for k, _ in root.value) != 1:
             stranded += 1
             print(f"  STRANDED {path.name}: ambiguous definition")
