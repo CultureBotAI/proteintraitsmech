@@ -39,6 +39,21 @@ def test_the_repo_passes_today():
     assert "OK: every writer of a trait record" in out.stdout
 
 
+def test_panther_comments_do_not_hide_unregistered_writes(tmp_path, monkeypatch, capsys):
+    writers = ("repair_panther_definitions", "enrich_panther_from_subfamilies")
+    for name in (*writers, "seed_panther"):  # Both writers import OUT_DIR from the seeder.
+        (tmp_path / f"{name}.py").write_bytes((A.SCRIPTS / f"{name}.py").read_bytes())
+    monkeypatch.setattr(A, "SCRIPTS", tmp_path)
+    monkeypatch.setattr(A, "BYPASS", {})
+    monkeypatch.setattr(A, "VALIDATED_WRITERS", {})
+    monkeypatch.setattr(A, "registered_editors", set)
+    monkeypatch.setattr(sys, "argv", ["audit_writers.py"])
+    assert A.main() == 1
+    report = capsys.readouterr().out
+    for name in writers:
+        assert f"{name}: writes trait records in place" in report
+
+
 def test_the_registry_is_READ_from_the_guard_test_not_copied():
     """Two lists of the same thing is how slugify reached 31 copies (#110). A script added
     to one and not the other would otherwise pass both checks."""
@@ -67,8 +82,14 @@ def test_every_validated_writer_carries_a_reason_and_uses_the_route():
         source = (REPO / "scripts" / f"{name}.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         assert A.calls_validated_route(tree, allow_transaction=name == "repair_tigrfams_attribution"), name
-        assert "write_record(" not in source
+        assert not A.calls_write_record(tree)
         assert not A.writes_trait_records(tree), name
+
+
+def test_only_calls_count_as_using_write_record():
+    assert A.calls_write_record(ast.parse("write_record(path, record)"))
+    assert A.calls_write_record(ast.parse("record_io.write_record(path, record)"))
+    assert not A.calls_write_record(ast.parse('message = "write_record()"'))
 
 
 def test_only_the_imported_grounding_transaction_counts_as_an_indirect_validated_route():
@@ -245,3 +266,53 @@ def test_registered_validated_writer_without_validated_write_fails(tmp_path, mon
     monkeypatch.setattr(sys, "argv", ["audit_writers.py"])
 
     assert mod.main() == 1
+
+
+def test_report_writers_do_not_hide_record_writes(tmp_path, monkeypatch, capsys):
+    names = {
+        "build_docs_index": "TRAITS_DIR",
+        "build_sequence_structure_alignment": "TRAITS",
+        "validate_uniprot_grounding": "DEFAULT_TRAITS",
+    }
+    for name, root in names.items():
+        source = (A.SCRIPTS / f"{name}.py").read_text(encoding="utf-8")
+        assert not _writes(source), name
+        write = f'for record in {root}.rglob("*.yaml"):\n    record.write_text("x")\n'
+        assert _writes(source + "\n" + write), name
+        # Exercise main's dispatch under the same filenames as the real modules.
+        (tmp_path / f"{name}.py").write_text(f'{root} = ROOT / "data" / "traits"\n' + write)
+
+    monkeypatch.setattr(A, "SCRIPTS", tmp_path)
+    monkeypatch.setattr(A, "BYPASS", {})
+    monkeypatch.setattr(A, "VALIDATED_WRITERS", {})
+    monkeypatch.setattr(A, "registered_editors", lambda: set())
+    monkeypatch.setattr(sys, "argv", ["audit_writers.py"])
+    assert A.main() == 1
+    report = capsys.readouterr().out
+    for name in names:
+        assert f"{name}: writes trait records" in report
+
+
+def test_a_helper_can_write_the_record_passed_to_it():
+    assert _writes('TRAITS = ROOT / "data" / "traits"\n'
+                   'def save(path):\n    path.write_text("x")\n'
+                   'for path in TRAITS.glob("*.yaml"):\n    save(path)\n')
+
+
+def test_literal_rows_keep_the_record_column_visible():
+    source = ('TRAITS = ROOT / "data" / "traits"\n'
+              'REPORT = ROOT / "reports" / "out.tsv"\n'
+              'for p in TRAITS.glob("*.yaml"):\n'
+              '    for out, record in ((REPORT, p),):\n')
+    assert not _writes(source + '        out.write_text("x")\n')
+    assert _writes(source + '        record.write_text("x")\n')
+
+
+def test_redirecting_an_existing_output_to_traits_is_detected():
+    for name, output in [
+        ("build_docs_index", 'REPO_ROOT / "docs" / "data"'),
+        ("build_sequence_structure_alignment", 'REPO_ROOT / "data" / "equivalence"'),
+    ]:
+        src = (A.SCRIPTS / f"{name}.py").read_text(encoding="utf-8")
+        assert output in src
+        assert _writes(src.replace(output, 'REPO_ROOT / "data" / "traits"', 1)), name

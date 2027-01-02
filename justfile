@@ -293,12 +293,10 @@ validate-internal-id-labels *args:
 audit-writers *args:
     uv run python scripts/audit_writers.py {{args}}
 
-# Programmatic schema-quality probes (#496): unreachable classes, rules that cannot fire,
-# category prefixes no axis rule covers, and unused enum values (reported, not gated).
-# Runs in CI -- it needs no data/raw. For the life of this repo this recipe pointed at a
-# script that was never written, and nothing was red because nothing ran it.
-audit-schema:
-    uv run python scripts/audit_schema.py
+# Check class reachability, axis rules and dangling ranges. Report possible
+# string typing issues and unused enum values across traits and profiles.
+audit-schema *args:
+    uv run python scripts/audit_schema.py "$@"
 
 # Unit tests for the pure helpers (scripts/record_io.py and friends). These do NOT
 # touch data/traits - `validate-all` and `audit-graphs` are the data gates.
@@ -1929,6 +1927,9 @@ audit-drafts:
 # shipped two corrupt snippets past every other gate (#424). It gets BOTH gates for
 # the same reason the data side does -- a ceiling masks a swap (#411, #428).
 #
+# --configs-only skips record graph checks. Resolving config citations still
+# searches data/traits. Use it without --path or record and archetype gates.
+#
 # --archetypes is a THIRD, different question (#425): the snippet is verbatim in the term
 # it cites and still wrong for the record, because that term is one gene in one organism
 # and this record is neither. No quote-checker can see that, which is why carO's
@@ -1946,12 +1947,14 @@ audit-drafts:
 # nothing, and --archetypes turns ITSELF off rather than reporting an empty queue as
 # progress (#432).
 audit-snippets *args:
-    uv run python scripts/audit_snippets.py --path function/resistance/aro \
-        --max 0 --baseline audit/snippet-mismatch-baseline.json \
-        --configs --max-configs 0 \
-        --config-baseline audit/config-literal-baseline.json \
-        --archetypes --max-archetypes 323 \
-        --archetype-baseline audit/archetype-baseline.json {{args}}
+    #!/usr/bin/env bash
+    records=(--path function/resistance/aro --max 0 --baseline audit/snippet-mismatch-baseline.json
+             --archetypes --max-archetypes 323 --archetype-baseline audit/archetype-baseline.json)
+    for arg in "$@"; do
+        if [[ "$arg" == --configs-only ]]; then records=(); fi
+    done
+    exec uv run python scripts/audit_snippets.py "${records[@]}" \
+        --configs --max-configs 0 --config-baseline audit/config-literal-baseline.json "$@"
 
 # Sequence biophysics: dry run unless --apply; exact registry sequences only.
 calculate-biophysical *args:

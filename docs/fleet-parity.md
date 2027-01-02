@@ -26,10 +26,28 @@ Capabilities this repo already had, which the issue does not mention:
 `just validate-strict` (closed-schema, in-process — #485), `just audit-graphs`,
 `just audit-snippets`, `just audit-reproducible`, `just audit-prose`, `just audit-text`.
 
-`just audit-schema` is listed in the justfile and in CLAUDE.md but its script does not
-exist, so the recipe dies with `can't open file`. Pre-existing, not touched here, and
-filed as #496 — but named rather than counted, since listing a broken recipe among
-this repo's capabilities is the kind of paper parity this document is supposed to expose.
+## What `just audit-schema` checks
+
+ProteinTraitsMech runs [the schema audit](../scripts/audit_schema.py) in CI.
+It fails on unreachable classes, stale exemptions, category rules that cannot
+fire, uncovered categories, incorrect axis bindings and dangling ranges.
+An attribute range can name a class, enum or type declared locally or in an
+import, including LinkML types and the shared discussion module.
+
+Two reports are advisory. Names such as `sample_status` or `term_id` with an
+explicit `range: string` prompt review for a more precise type. A name alone
+cannot establish that the type is wrong. The second report lists permissible
+enum values unused in trait and profile YAML. It follows each field's owning
+class so a free-text field with the same name cannot count as an enum use.
+Local runs and pushes to main include both reports. Pull requests and merge
+groups check for a trait YAML file and run `just audit-schema --schema-only`,
+which skips the record scan.
+
+[TraitMech's audit](https://github.com/CultureBotAI/TraitMech/blob/84fa53a5f9af1c6f656e239c14072f6298ff8e69/scripts/audit_schema.py)
+uses the same command. It reports undefined ranges and possible string typing
+issues, and also checks identifier slots and enum references in the schema.
+ProteinTraitsMech checks enum usage in records and enforces the axis rules
+specific to this repository.
 
 ## Two places this deliberately diverges from the issue
 

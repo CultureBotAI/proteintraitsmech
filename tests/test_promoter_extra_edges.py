@@ -3754,7 +3754,7 @@ def test_the_committed_baseline_matches_the_key_shape_the_audit_writes():
         audit.archetype_key("r", "g", "d", "m0", "ARO:1", "a b")
 
     for k in known:
-        parts = k.split("|")
+        parts = k.split("|", 4)
         assert len(parts) == 5, f"archetype key shape changed: {k[:80]}"
         assert parts[0].startswith("data/traits/"), parts[0]
         assert "->" in parts[2], parts[2]
@@ -3862,7 +3862,7 @@ def test_audit_snippets_exit_code_is_actually_1_on_a_new_mismatch():
             encoding="utf-8")
         out = _run_audit(root, obo, "--baseline", str(base))
         assert out.returncode == 1, f"identity gate did not fail on a NEW mismatch:\n{out.stdout}"
-        assert "1 NEW" in out.stdout
+        assert re.search(r"\b1 NEW\b", out.stdout)
 
     # and --max is enforced independently of the baseline
     with tempfile.TemporaryDirectory() as d:
@@ -3962,16 +3962,7 @@ def test_no_new_config_literal_cites_a_source_that_does_not_contain_it():
     if not (pathlib.Path(promote.__file__).resolve().parent.parent
             / "data" / "raw" / "aro" / "aro.obo").exists():
         pytest.skip("data/raw/aro/aro.obo absent (gitignored); run `just fetch-aro`")
-    sys.path.insert(0, str(pathlib.Path(promote.__file__).resolve().parent))
-    import audit_snippets as audit
-
-    items = list(audit.iter_config_snippets())
-    assert len(items) > 1000, f"only walked {len(items)} literals; the sweep is not covering"
-    # every field kind must be reached, or a whole class of literal is unchecked
-    fields = {f for _fam, f, _r, _s in items}
-    assert {"mech", "mech_res", "det_res", "res_drug", "extra_edges"} <= fields, fields
-    assert any(f.startswith("protein_traits[") for f in fields), fields
-
+    # Per-field coverage runs without the OBO in test_audit_snippets.py.
     # TWO subprocess calls, not four: each walks the corpus and the first version took
     # 4 minutes for one test. Call one with an IMPOSSIBLE ceiling -- it must FAIL and it
     # reports the real count; call two with that count -- it must PASS. Together they pin
@@ -4149,7 +4140,7 @@ def test_the_committed_archetype_baseline_blesses_no_caro_and_no_iron_clause():
         assert not any(g in rec for g in kinases), (
             f"basR's definition is still on a sensor kinase: {rec}")
     # and the snippet really is in the key, or all three checks above are vacuous
-    assert all(len(k.split("|")) == 5 and k.split("|")[4] for k in known)
+    assert all(len(k.split("|", 4)) == 5 and k.split("|", 4)[4] for k in known)
 
 
 def test_only_refuses_an_id_outside_the_family():
@@ -4244,7 +4235,7 @@ def test_the_archetype_gate_and_the_config_baseline_really_exit_1(tmp_path):
     empty.write_text("{}", encoding="utf-8")
     swap = _run("--max-archetypes", "99", "--archetype-baseline", str(empty))
     assert swap.returncode == 1, f"identity gate missed a new item:\n{swap.stdout[-800:]}"
-    assert "1 NEW" in swap.stdout
+    assert re.search(r"\b1 NEW\b", swap.stdout)
 
     # 4. and it exits 0 once that item is blessed
     blessed = tmp_path / "ab2.json"
