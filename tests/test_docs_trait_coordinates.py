@@ -69,6 +69,18 @@ def test_build_docs_index_uses_safe_yaml_loader():
     assert BUILD.SAFE_YAML_LOADER in (yaml.SafeLoader, getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 
+def test_load_record_rejects_python_tags_at_the_read_site(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(BUILD, "REPO_ROOT", tmp_path)
+    path = tmp_path / "example.yaml"
+    path.write_text("identifier: IEDB:123\nxrefs: [example]\n", encoding="utf-8")
+    assert BUILD.load_record(path)["xr"] == ["example"]
+
+    # A tuple is inert, but only a Python-aware loader will construct one.
+    path.write_text("identifier: IEDB:123\nxrefs: !!python/tuple [example]\n", encoding="utf-8")
+    assert BUILD.load_record(path) is None
+    assert "python/tuple" in capsys.readouterr().err
+
+
 def test_projection_preserves_disjoint_locations_and_existing_feature_track(example, seq_registry):
     original = copy.deepcopy(example)
     projected = BUILD._project_example(example, "IEDB:123", protein_sequences=seq_registry)
@@ -152,6 +164,19 @@ def test_browser_renders_locations_without_a_sequence_and_escapes_source_text(ex
     projected.pop("seq")
     projected["occ"][0]["source_release"] = '<img src=x onerror="bad()">'
 
+    profile = {**example, "source": "SWISSPROT_PROFILE"}
+    whole = {**profile, "trait_occurrences": [{
+        "trait_id": "IEDB:123",
+        "protein_id": profile["protein_id"],
+        "qualification_status": "QUALIFIED",
+        "scope": "WHOLE_PROTEIN",
+    }]}
+    profiles = [
+        BUILD._project_example(profile, "IEDB:123", protein_sequences=seq_registry),
+        BUILD._project_example({**profile, "qualification_status": "LEGACY_UNVERIFIED"}, "IEDB:123"),
+        BUILD._project_example(whole, "IEDB:123", protein_sequences=seq_registry),
+    ]
+
     fixture2 = {
         "id": "UniProtKB:P99999",
         "sv": 1,
@@ -173,7 +198,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(process.argv[1], 'utf8');
 assert.match(source, /\nboot\(\);\s*$/);
-const context = {window: {}, BrowseShards: {createLoader: () => ({loaded: new Set()})}};
+const context = {window: {}, document: {documentElement: {dataset: {theme: 'light'}}},
+                 BrowseShards: {createLoader: () => ({loaded: new Set()})}};
 vm.createContext(context);
 vm.runInContext(source.replace(/\nboot\(\);\s*$/, '\n'), context);
 
@@ -181,7 +207,20 @@ vm.runInContext(source.replace(/\nboot\(\);\s*$/, '\n'), context);
 context.example1 = JSON.parse(process.argv[2]);
 const html1 = vm.runInContext('renderExample(example1, false)', context);
 assert.match(html1, /Trait coordinates/);
-assert.match(html1, /Trait coordinates available/);
+assert.match(html1, /Trait coordinates · qualified/);
+assert.match(html1, /UniProt grounding/);
+
+context.profiles = JSON.parse(process.argv[4]);
+const [located, suggestion, whole] = vm.runInContext(
+  'profiles.map(e => renderExample(e, false))', context);
+assert.match(located, /Swiss-Prot profile/);
+assert.match(located, /Trait coordinates · qualified/);
+assert.doesNotMatch(located, /suggested/);
+assert.match(suggestion, /Swiss-Prot profile · suggested/);
+assert.doesNotMatch(suggestion, /qualified|1-based/);
+assert.match(whole, /Protein association · no trait coordinates/);
+assert.match(whole, /Swiss-Prot profile/);
+assert.doesNotMatch(whole, /qualified|suggested|1-based/);
 assert.equal(vm.runInContext('exampleCoordinateStatus(example1)', context), "WITH_COORDINATES");
 assert.equal(vm.runInContext('exampleCoordinateStatus({occ: [{positions: [3]}]})', context), "WITH_COORDINATES");
 assert.equal(vm.runInContext('exampleCoordinateStatus({len: 9, feats: [[1,9]]})', context), "WITHOUT_COORDINATES");
@@ -221,7 +260,8 @@ assert.doesNotMatch(html3, /·/);
 assert.doesNotMatch(html3, /ex-location-source/);
 """
     result = subprocess.run(
-        ["node", "-e", program, str(ROOT / "docs/browse.js"), json.dumps(projected), json.dumps(fixture2)],
+        ["node", "-e", program, str(ROOT / "docs/browse.js"), json.dumps(projected),
+         json.dumps(fixture2), json.dumps(profiles)],
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr

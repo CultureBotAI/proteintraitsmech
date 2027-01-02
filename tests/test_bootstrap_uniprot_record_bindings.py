@@ -445,7 +445,7 @@ def test_missing_pinned_input_fails_before_any_output(tmp_path, monkeypatch, cap
     case["staging_evidence"].unlink()
 
     assert bootstrap.main(_args(case, write=True)) == 2
-    assert "required input artifact does not exist" in capsys.readouterr().err
+    assert f"required input artifact does not exist: {case['staging_evidence']}" in capsys.readouterr().err
     assert not any(case[key].exists() for key in ("clean", "blocked", "manifest"))
 
 
@@ -583,76 +583,31 @@ def test_unapproved_historical_sfld_evidence_remains_candidate_only(tmp_path, mo
         )
 
 
-def test_real_batch001_dry_run_when_ignored_fixture_is_available(capsys):
-    batch = REPO / "reports" / "uniprot-grounding" / "review-batches"
-    required = {
-        "resolved": batch / "ready-local-review-001.resolved.jsonl",
-        "decisions": batch / "ready-local-review-001.review-decisions.digest-bound.jsonl",
-        "staging_proteins": batch / "ready-local-review-001.protein_registry.jsonl",
-        "staging_evidence": batch / "ready-local-review-001.occurrence_evidence.jsonl",
-        "durable_proteins": REPO / "data" / "grounding" / "protein_registry.jsonl",
-        "durable_evidence": REPO / "data" / "grounding" / "occurrence_evidence.jsonl",
-    }
-    if not all(path.is_file() for path in required.values()):
-        pytest.skip("ignored Batch-001 migration fixture is unavailable")
+def test_batch001_refuses_migrated_evidence_before_replaying_pinned_inputs(tmp_path, monkeypatch, capsys):
+    """The historical bootstrap is pinned to the flat Batch-001 image."""
+    import grounding_registry_layout as layout
 
-    # This replays a PRE-promotion dry run, and the tool reads each record's
-    # historical preimage from the current Git HEAD (_head_text). That makes the
-    # replay possible only while the promotion is uncommitted: once Batch-001 is
-    # committed, HEAD returns the promoted record, its sha256 no longer matches
-    # the reviewed preimage, and the tool reports staleness rather than the
-    # counts below. The assertion is about the pre-promotion state, so say so and
-    # skip instead of failing on a state change that is not a regression.
-    # The HEAD coupling itself is filed separately.
-    preimage_row = json.loads(required["resolved"].read_text(encoding="utf-8").splitlines()[0])
-    already_promoted = (
-        bootstrap._sha256_text(bootstrap._head_text(str(preimage_row["record_path"])))
-        != preimage_row["record_sha256"]
-    )
+    case = _case(tmp_path, monkeypatch)
+    flat = case["durable_evidence"]
+    shards = flat.parent / "occurrence_evidence.jsonl.d"
+    shards.mkdir()
+    for path, content in layout.plan_sharded_write(shards, flat.read_text(encoding="utf-8")):
+        path.write_bytes(content)
+    flat.unlink()
+    assert layout.sharded_digest(shards) == bootstrap.EXPECTED_PROFILE.input_sha256["durable_evidence"]
 
-    clean = batch / "pytest-batch001.receipts-incomplete-clean.jsonl"
-    blocked = batch / "pytest-batch001.receipts-blocked.jsonl"
-    manifest = batch / "pytest-batch001.receipts-manifest.json"
-    assert not any(path.exists() for path in (clean, blocked, manifest))
-    args = [
-        "--resolved",
-        str(required["resolved"]),
-        "--decisions",
-        str(required["decisions"]),
-        "--staging-protein-registry",
-        str(required["staging_proteins"]),
-        "--staging-evidence-registry",
-        str(required["staging_evidence"]),
-        "--durable-protein-registry",
-        str(required["durable_proteins"]),
-        "--durable-evidence-registry",
-        str(required["durable_evidence"]),
-        "--traits",
-        str(REPO / "data" / "traits"),
-        "--clean-out",
-        str(clean),
-        "--blocked-out",
-        str(blocked),
-        "--manifest-out",
-        str(manifest),
-    ]
+    assert bootstrap.main(_args(case)) == 2
+    assert f"registry migrated to {shards}" in capsys.readouterr().err
+    assert not any(case[key].exists() for key in ("clean", "blocked", "manifest"))
 
-    if already_promoted:
-        # Batch-001 is committed, so the pre-promotion replay is impossible. That
-        # is a state, not a fault, and the tool now says so with its own exit
-        # code instead of reporting a stale preimage, which read like data
-        # corruption (#607). Asserting it beats skipping: this is the state the
-        # repository is actually in after #608, so it is the branch that runs.
-        assert bootstrap.main(args) == bootstrap.ALREADY_INSTALLED_EXIT
-        assert "already promoted and committed" in capsys.readouterr().err
-        assert not any(path.exists() for path in (clean, blocked, manifest))
-        return
 
-    assert bootstrap.main(args) == bootstrap.INCOMPLETE_EXIT
-    output = capsys.readouterr().out
-    assert "120 gate-clean incomplete receipt(s), 7 hard-blocked claim(s)" in output
-    assert "bbac03ec6d82e3e8e43a07b5fcd4b887c3ceee5f8537517ea41fb98e304416e9" in output
-    assert not any(path.exists() for path in (clean, blocked, manifest))
+def test_batch001_reports_an_already_promoted_record(tmp_path, monkeypatch, capsys):
+    case = _case(tmp_path, monkeypatch)
+    monkeypatch.setattr(bootstrap, "_head_text", lambda _: case["record"].read_text(encoding="utf-8"))
+
+    assert bootstrap.main(_args(case)) == bootstrap.ALREADY_INSTALLED_EXIT
+    assert "already promoted and committed" in capsys.readouterr().err
+    assert not any(case[key].exists() for key in ("clean", "blocked", "manifest"))
 
 
 def test_carries_evidence_is_structural_not_a_substring_search():

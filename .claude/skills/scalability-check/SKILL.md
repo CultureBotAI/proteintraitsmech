@@ -22,9 +22,12 @@ git rev-list --objects --all | git cat-file --batch-check='%(objecttype) %(objec
   | awk '/^blob/{print $3,$4}' | sort -rn | head
 # Pages / browser load (uses the checked-in budgets)
 just audit-pages --site docs
-ls -la docs/data/records.*.json                      # sum = bytes the browser fetches+parses
-python3 -c "import json,glob;print(sum(len(json.load(open(f))) for f in glob.glob('docs/data/records.*.json')),'records loaded in-memory')"
 ```
+
+Check the largest browse shard and largest detail bucket separately. The totals
+measure deployment size. An individual visit fetches only the shards selected
+by the filters and the detail buckets the reader opens. The table uses decimal
+MB from `conf/pages_budgets.json` and the audit's default 80% warning threshold.
 
 ## 2. Thresholds & verdicts
 
@@ -35,7 +38,8 @@ python3 -c "import json,glob;print(sum(len(json.load(open(f))) for f in glob.glo
 | **.git size / history** | small, stable | growing each commit from regenerable blobs | large + still committing generated data |
 | Pages site (`docs/`) | < 1 GB | — | > 1 GB (Pages hard limit) |
 | Pages deploy files | 10s–100s | 1000s (slow) | ~4000+ (deploy timeout — bucket them) |
-| **Browser load (Σ shards)** | < 20 MB / < 50k recs | 20–66 MB / 50–150k | > ~66 MB / > ~150k (load-everything wall) |
+| Largest browse shard (`largest_browse_shard_bytes`) | < 20 MB | 20–25 MB | > 25 MB |
+| Largest detail bucket (`largest_detail_bucket_bytes`) | < 0.8 MB | 0.8–1 MB | > 1 MB |
 | Single git file | < 50 MB | 50–100 MB (git warns) | > 100 MB (git rejects) |
 
 ## 3. Strategy adjustments (apply the ones the measurements trigger)
@@ -50,9 +54,9 @@ over the deploy (fixes flaky branch-based Pages).
 
 **B. Lean index + lazy detail (browser scalability).** This is the current design:
 `browse.js` selects lean record shards from active axis, category, source, and status
-filters, and opens full record data from bucketed detail sidecars. Measure the largest
-shard and detail bucket with `just audit-pages`; if either breaches the adopted budget,
-reduce `MAX_SHARD_RECORDS` or the detail-bucket target. Keep global facet counts in
+filters, and opens full record data from bucketed detail sidecars. If the largest
+shard exceeds its limit, reduce `MAX_SHARD_RECORDS`. If the largest detail bucket
+exceeds its limit, reduce the detail-bucket target. Keep global facet counts in
 `facets.json` so the landing page does not need to fetch record shards.
 
 **C. Shard sizing.** Keep every `records.<AXIS>.<CATEGORY>[.NN].json` below the

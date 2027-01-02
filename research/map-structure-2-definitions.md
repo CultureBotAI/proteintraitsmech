@@ -1,5 +1,10 @@
 # Does `corpus_map_definitions.json` show trait axis, or source database?
 
+> **Rechecked for #751 on 2027-01-01.** With the definition embeddings and seed 42,
+> dropping the first neighbour left 1,008 of the 40,000 points in their own
+> embedding lists and 2,662 in their own 2-D lists. Removing self by row index
+> left zero in either space. All results below agree at the precision shown.
+
 40,000 records sampled of 344,797 joined to the embedding (344,797 on the map, all matched); 5 axes, 28 source namespaces; k=25 neighbours.
 
 | space | label | purity | chance | lift |

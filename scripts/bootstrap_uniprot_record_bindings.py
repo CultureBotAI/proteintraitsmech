@@ -36,6 +36,7 @@ from finalize_uniprot_review_batch import (
     _read_jsonl,
     _record_path,
 )
+from grounding_registry_layout import legacy_twin
 from validate_uniprot_grounding import OCCURRENCE_EVIDENCE_FIELDS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -175,6 +176,10 @@ def _validate_paths(args: argparse.Namespace) -> dict[str, Path]:
         raise BootstrapError(
             f"--durable-protein-registry must be exactly {DURABLE_PROTEIN_REGISTRY}"
         )
+    # Diagnose the migrated layout before unrelated historical SHA pins can fail.
+    shards = legacy_twin(DURABLE_EVIDENCE_REGISTRY)
+    if shards is not None and shards.is_dir():
+        raise BootstrapError(f"Batch-001 requires flat evidence, registry migrated to {shards}")
     if inputs["durable_evidence"] != DURABLE_EVIDENCE_REGISTRY.resolve():
         raise BootstrapError(
             f"--durable-evidence-registry must be exactly {DURABLE_EVIDENCE_REGISTRY}"
