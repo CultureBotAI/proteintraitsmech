@@ -14,7 +14,9 @@ SPEC = importlib.util.spec_from_file_location(
 assert SPEC and SPEC.loader
 rpt = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = rpt
-SPEC.loader.exec_module(rpt)
+with pytest.MonkeyPatch.context() as patch:
+    patch.syspath_prepend(str(REPO_ROOT / "scripts"))
+    SPEC.loader.exec_module(rpt)
 
 
 def _write_record(path: Path, identifier: str, label: str, trait_axis: str = "STRUCTURE") -> Path:
@@ -216,3 +218,34 @@ def test_main_resolves_by_label_against_monkeypatched_traits_dir(monkeypatch, tm
     monkeypatch.setattr(rpt.subprocess, "run", _guarded_run)
     rc = rpt.main(["--provider", "falcon", "--target", "binding pocket"])
     assert rc == 0
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_apply_runs_cborg_in_repo_and_propagates_failure(monkeypatch, tmp_path, fails):
+    traits = tmp_path / "traits"
+    path = _write_record(traits / "pocket.yaml", "proteintraitsmech:POCKET", "binding pocket")
+    monkeypatch.setattr(rpt, "TRAITS_DIR", traits)
+    output = tmp_path / "reports" / "traits" / "pocket-deep-research-cborg.md"
+    monkeypatch.setattr(rpt.os, "environ", {"EDISON_PLATFORM_API_KEY": "test-only"})
+    calls = []
+
+    def run(command, *, check, cwd, env):
+        assert output.parent.is_dir()
+        assert command[:2] == ["deep-research-client", "research"]
+        assert command[-3:] == ["--use-cborg", "--output", str(output.resolve())]
+        assert "--provider" not in command
+        assert check is True and cwd == REPO_ROOT
+        assert env["EDISON_API_KEY"] == "test-only"
+        calls.append(command)
+        if fails:
+            raise rpt.subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(rpt.subprocess, "run", run)
+    args = ["--apply", "--target", str(path), "--provider", "cborg",
+            "--research-dir", str(tmp_path / "reports")]
+    if fails:
+        with pytest.raises(rpt.subprocess.CalledProcessError):
+            rpt.main(args)
+    else:
+        assert rpt.main(args) == 0
+    assert len(calls) == 1

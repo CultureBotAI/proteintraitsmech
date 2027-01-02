@@ -574,3 +574,47 @@ def test_all_negative_scores_keep_their_relative_order():
     rows = drp.rank_stage(config, focus_name, stage_name)
     assert all(row["fit"] == 0 for row in rows)
     assert [row["provider"] for row in rows] == expected
+
+
+def test_list_focuses_marks_the_default():
+    config = drp.load_config(CONFIG_PATH)
+    lines = _run_text(["--list-focuses"]).splitlines()
+    assert [line.split(":")[0] for line in lines] == [
+        name + (" (default)" if name == config["default_focus"] else "")
+        for name in config["focuses"]
+    ]
+
+
+@pytest.mark.parametrize("option", ["focus", "provider"])
+def test_unknown_cli_choice_names_the_bad_argument(option):
+    with pytest.raises(ValueError, match=f"Unknown {option} 'missing'"):
+        _run_text([f"--{option}", "missing"])
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_local_provider_detection(monkeypatch, installed):
+    monkeypatch.setattr(drp.shutil, "which", lambda name: "cli" if installed and name == "claude" else None)
+    monkeypatch.setattr(drp.importlib.util, "find_spec",
+                        lambda name: object() if installed and name == "cyberian" else None)
+    expected = "available" if installed else "unavailable"
+    assert drp.provider_status("claude_code", {})[0] == expected
+    assert drp.credential_status("cyberian", {})[0] == expected
+    assert drp.provider_status("cyberian", {})[0] == "blocked"
+
+
+def test_no_provider_and_second_available_provider(monkeypatch):
+    monkeypatch.setattr(drp.os, "environ", {})
+    monkeypatch.setattr(drp.shutil, "which", lambda name: None)
+    for stage in _run_json([])["stages"]:
+        assert stage["recommended_available"] is None
+        assert stage["fallback_available"] is None
+    assert "no real provider is currently available" in _run_text([])
+
+    monkeypatch.setenv("ASTA_API_KEY", "test-only")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    text = _run_text([])
+    for stage in _run_json([])["stages"]:
+        primary = stage["recommended_available"]["provider"]
+        fallback = stage["fallback_available"]["provider"]
+        assert {primary, fallback} == {"asta", "openai"}
+        assert f"cross-check/fallback: {fallback}" in text
