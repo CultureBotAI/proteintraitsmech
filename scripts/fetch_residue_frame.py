@@ -143,6 +143,23 @@ def corpus_exemplars_missing(frame: dict, absent: set | None = None) -> list:
     return sorted(want)
 
 
+def _result_count(value: object) -> int | None:
+    """Accept non-negative integer counts, including decimal HTTP headers."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+        try:
+            return int(value)
+        except ValueError:  # longer than Python's integer conversion limit
+            return None
+    if type(value) is int and value >= 0:
+        return value
+    return None
+
+
+def _has_accession(row) -> bool:
+    accession = row.get("primaryAccession") if isinstance(row, dict) else None
+    return isinstance(accession, str) and bool(accession.strip())
+
+
 _dropped: list = []
 
 
@@ -163,10 +180,18 @@ def fetch_accessions(accs, batch: int = 100, sleep: float = 0.15):
         url = ("https://rest.uniprot.org/uniprotkb/accessions?"
                + urllib.parse.urlencode({"accessions": ",".join(chunk),
                                          "fields": FIELDS, "format": "json"}))
-        data, _ = _get(url)
-        if data is not None:
-            yield from (data.get("results") if isinstance(data, dict) else data) or []
-            return
+        data, link = _get(url)
+        rows = data.get("results") if isinstance(data, dict) else data
+        total = data.get("total") if isinstance(data, dict) else None
+        # Only a terminal singleton can establish absence. Split a short or
+        # inconsistent batch before trusting any of its returned identities.
+        if (isinstance(rows, list) and all(map(_has_accession, rows)) and not link
+                and (total is None or _result_count(total) == len(rows))):
+            if not rows and len(chunk) == 1:
+                return
+            if sorted(row["primaryAccession"] for row in rows) == sorted(chunk):
+                yield from rows
+                return
         if len(chunk) == 1:
             # A failed request cannot distinguish an invalid accession (#54)
             # from a transient outage. Leave it eligible for the next top-up.
@@ -191,10 +216,20 @@ def _get(url: str, tries: int = 4):
                               "User-Agent": "ProteinTraitsMech-residue-frame/1.0"})
             with urllib.request.urlopen(req, timeout=90) as r:
                 data = json.loads(r.read().decode("utf-8"))
-                total = r.headers.get("X-Total-Results", "")
-                if isinstance(data, dict) and total.isdecimal():
-                    data["total"] = int(total)
-                return data, r.headers.get("Link", "")
+                if getattr(r.headers, "defects", ()):
+                    return None, ""
+                totals = [_result_count(v) for k, v in r.headers.items()
+                          if k.lower() == "x-total-results"]
+                if isinstance(data, dict) and data.get("total") is not None:
+                    totals.append(_result_count(data["total"]))
+                known = set(totals) - {None}
+                if len(known) > 1 or ("accessions?" in url and None in totals):
+                    return None, ""
+                if isinstance(data, list):
+                    data = {"results": data}
+                if isinstance(data, dict) and known:
+                    data["total"] = known.pop()
+                return data, ", ".join(v for k, v in r.headers.items() if k.lower() == "link")
         except Exception as e:                       # noqa: BLE001
             if i == tries - 1:
                 print(f"  fetch failed: {e}", file=sys.stderr)
@@ -308,7 +343,7 @@ def main() -> int:
             return 2
         print(f"loaded {len(frame):,} proteins from {outp_existing.name} "
               f"(release {meta.get('release')})", file=sys.stderr)
-    elif not queries:
+    elif not queries and not args.top_up:
         queries = ["reviewed:true AND organism_id:9606"]
 
     n_ft = 0
@@ -320,11 +355,11 @@ def main() -> int:
         for q in queries:
             print(f"    {q}")
         if args.top_up:
-            absent = set(meta.get("absent") or []) if args.top_up else set()
-        missing = corpus_exemplars_missing(frame, absent)
-        if absent:
-            print(f"skipping {len(absent):,} accessions previously confirmed "
-                  f"absent from UniProt", file=sys.stderr)
+            absent = set(meta.get("absent") or [])
+            missing = corpus_exemplars_missing(frame, absent)
+            if absent:
+                print(f"skipping {len(absent):,} accessions previously confirmed "
+                      f"absent from UniProt", file=sys.stderr)
             print(f"top-up would fetch {len(missing):,} exemplar accessions "
                   f"not yet in the frame")
         print(f"frame currently holds {len(frame):,} proteins")
@@ -374,10 +409,7 @@ def main() -> int:
             frame[acc] = {"seq": ((entry.get("sequence") or {}).get("value")) or "",
                           "ft": ft}
             got += 1
-        # An accession that came back empty from a SUCCESSFUL batch is not a
-        # transient failure — UniProt does not serve it (withdrawn, demerged).
-        # Recording that stops the next top-up re-requesting ~10,000 dead
-        # accessions forever, which it did on every run until now.
+        # Only a confirmed singleton miss is cached as absent.
         failed = set(_dropped) - frame.keys()
         still_missing = set(missing) - frame.keys() - failed
         absent |= still_missing

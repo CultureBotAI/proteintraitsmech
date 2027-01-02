@@ -170,3 +170,46 @@ def test_top_up_alone_inherits_the_stamp_and_keeps_unstamped_frames_unstamped(
         assert meta["completeness"]["queries"] == ["q"]
         assert meta["completeness"]["truncated_queries"] == previous["truncated_queries"]
     assert meta["absent"] == ["Q99999"]
+
+
+@pytest.mark.parametrize("reply,link", [
+    ({}, ""), ({"results": None}, ""), ({"results": [{}]}, ""),
+    ({"results": [ENTRIES[2]]}, ""), ({"results": [], "total": 1}, ""),
+    ({"results": []}, '<https://example.invalid/p2>; rel="next"'),
+])
+def test_unconfirmed_accessions_remain_retryable(tmp_path, monkeypatch, reply, link):
+    out = tmp_path / "frame.json"
+    monkeypatch.setattr(R, "corpus_exemplars_missing", lambda *_: ["P00001"])
+    monkeypatch.setattr(R.sidecar, "uniprot_release", lambda: "2026_03")
+    monkeypatch.setattr(R.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--out", str(out), "--top-up", "--apply",
+                                      "--query", "q"])
+    monkeypatch.setattr(R, "_get", lambda url: (reply, link) if "accessions?" in url
+                        else ({"results": []}, ""))
+    assert R.main() == 0
+    saved = json.loads(out.read_text())
+    assert saved["proteins"] == {} and not saved["_meta"].get("absent")
+    assert not _stamp(out)["complete"] and _stamp(out)["failed_accessions"] == ["P00001"]
+
+
+def test_short_batch_rechecks_each_accession(monkeypatch):
+    replies = iter([[ENTRIES[0]], [ENTRIES[0]], [ENTRIES[1]]])
+    monkeypatch.setattr(R, "_get", lambda url: ({"results": next(replies)}, ""))
+    assert list(R.fetch_accessions(["P00000", "P00001"], sleep=0)) == ENTRIES[:2]
+
+
+def test_top_up_without_a_frame_never_starts_or_certifies_a_query(tmp_path, monkeypatch):
+    out = tmp_path / "new.json"
+    monkeypatch.setattr(R.sidecar, "uniprot_release", lambda: "2026_03")
+    monkeypatch.setattr(R, "corpus_exemplars_missing", lambda frame, absent: ["Q00001"])
+    monkeypatch.setattr(R.time, "sleep", lambda *_: None)
+
+    def get(url):
+        assert "accessions?" in url
+        return None, ""
+
+    monkeypatch.setattr(R, "_get", get)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--out", str(out), "--apply", "--top-up"])
+    assert R.main() == 0
+    meta = json.loads(out.read_text())["_meta"]
+    assert "completeness" not in meta and "absent" not in meta
