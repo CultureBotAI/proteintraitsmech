@@ -1400,8 +1400,11 @@ function renderExample(e, lazyPending) {
   const idLink = e.id ? curieLink(e.id) : "";
   const tax = e.tax ? `<div class="ex-tax">${escapeHTML(e.tax)}</div>` : "";
 
+  const referenceLabel = /^https?:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/git\/blobs\//i.test(e.ref)
+    ? "Example reference (GitHub API, Base64-encoded file in JSON)"
+    : "Example reference";
   const citation = !e.ref ? "" : /^https?:\/\//i.test(e.ref)
-    ? `<a href="${escapeAttr(e.ref)}" target="_blank" rel="noopener">Example reference ↗</a>`
+    ? `<a href="${escapeAttr(e.ref)}" target="_blank" rel="noopener">${referenceLabel} ↗</a>`
     : `Example reference · ${curieLink(e.ref)}`;
   const sequenceHtml = e.seq
     ? renderSequenceViewer(e.seq, e.feats || [])
