@@ -85,6 +85,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("control", "inventory", "directions", "dat", "fasta", "history"):
         parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--acknowledge-archive-review", metavar="REVIEW_ID",
+                        help="acknowledge the exact saved observation without granting approval")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--out", type=Path)
@@ -96,7 +98,7 @@ def main():
     check(preview.choose(proof) == [obs], "selector mismatch")
     candidate = obs["candidate"]
     pid, tid = candidate["protein_id"], candidate["trait_id"]
-    control.check_history(args.history, candidate)
+    control.check_history(args.history, candidate, args.acknowledge_archive_review)
     directions, pin = archive.load_rhea_directions(args.directions)
     check(pin == archive.RHEA_DIRECTIONS_SHA256, "unexpected directions")
     pairs, _ = archive.cohort(args.inventory)
@@ -116,7 +118,7 @@ def main():
     path = native.REPO_ROOT / candidate["record_path"]
     observed = archive.assess(pair, raw, ref, rebuilt, path, directions)
     check(encode(observed) == encode(obs), "original assertion did not replay")
-    files = control.build(receipt, entry, args.history, directory.resolve())
+    files = control.build(receipt, entry, args.history, directory.resolve(), args.acknowledge_archive_review)
     check(args.control.read_bytes() == receipt, "control changed during replay")
     if args.out:
         preview.publish(directory, files)

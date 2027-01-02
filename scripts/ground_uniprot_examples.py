@@ -5153,6 +5153,7 @@ def promote(args: argparse.Namespace) -> int:
         except (KeyError, ValueError, OSError) as exc:
             raise GroundingError(f"invalid archive control: {exc}") from exc
     elif (getattr(args, "archive_history", None) or getattr(args, "archive_owner_cleared", False)
+          or getattr(args, "acknowledge_archive_review", None) is not None
           or any("archive_control" in row or "archive_review_only" in row for row in selected)):
         raise GroundingError("archive evidence requires explicit --archived-rhea-control replay")
     traits_root = args.traits.resolve()
@@ -5526,7 +5527,7 @@ def promote(args: argparse.Namespace) -> int:
         from archived_rhea_control import check_history
 
         try:
-            check_history(args.archive_history, selected[0])
+            check_history(args.archive_history, selected[0], args.acknowledge_archive_review)
             if args.approved.read_bytes() != approval_bytes:
                 raise GroundingError("archive approval changed before installation")
         except (ValueError, OSError) as exc:
@@ -5766,6 +5767,8 @@ def _parser() -> argparse.ArgumentParser:
                           help="original pinned #2007 control receipt for archive-only replay")
     promoter.add_argument("--archive-history", type=Path,
                           help="PTM checkout holding prior review batches and structured reviews")
+    promoter.add_argument("--acknowledge-archive-review", metavar="REVIEW_ID",
+                          help="acknowledge a pinned archive observation, separate from approval")
     promoter.add_argument("--archive-owner-cleared", action="store_true",
                           help="attest separate owner clearance for the exact archive approval digest")
     promoter.add_argument(

@@ -32,13 +32,15 @@ part of this change.
   decision on a separate private copy using the native review protocol.
   Only decision, reviewer, reviewed date and notes may differ. Every
   displayed selection field and the complete original header must match.
-* Check local structured reviews and batch TSVs and decision files, including
-  ignored files, for the candidate or trait. Stop on a match for reconciliation.
-  Use the primary checkout on each host. The promoter repeats this check
-  before installation and refuses even a formatting change to the protein
-  registry. These checks
-  cannot detect decisions held elsewhere. Reconcile external reservations
-  and decisions with the owner before any installation.
+* Check the primary checkout on each host for matching reviews and decisions,
+  including ignored files. The only observation that can be acknowledged
+  here is the [scientific review of this candidate](../reviews/structured/20270102T030233Z-o22527-rhea19605/review.md).
+  Both saved files must match their committed bytes and pinned hashes. All
+  other matching observations stop the run, including copies at other paths
+  and committed matches missing from the local files.
+  The promoter checks history again before installation and refuses even
+  a formatting change to the protein registry. Reconcile decisions held
+  outside the checkout separately with the owner.
 * Public validation uses the pinned projection, exact registry row and
   reconstructed candidate ID alongside normal occurrence, evidence and
   qualified-record binding checks. It does not require publishing the raw
@@ -50,22 +52,29 @@ part of this change.
 Use the original discovery inventory, archived control receipt from
 [the first replay](archived-function-replay.md), pinned Rhea directions
 and compressed Swiss-Prot members. Set `HISTORY` to the primary PTM checkout
-with the review batches. Choose a new directory under a private parent
-outside the checkout for `STAGE`. Run from the repository root.
+with the review batches and the committed scientific review. Read the
+review and confirm its scope before supplying its exact ID. For the
+original control, use the private `STAGE` directory that the review
+inspected. Its paths participate in the resolution digest. Moving the
+stage or changing a provider requires a new review. Run from the
+repository root.
 
 ```bash
 set -euo pipefail
 umask 077
 export PYTHONPATH=scripts
+REVIEW_ID=20270102T030233Z-o22527-rhea19605
 tool=(uv run python -B scripts/adhoc/stage_archived_rhea_control.py
   --control "$CONTROL" --inventory "$INVENTORY" --history "$HISTORY"
+  --acknowledge-archive-review "$REVIEW_ID"
   --dat "$DAT" --fasta "$FASTA" --directions "$DIRECTIONS")
 "${tool[@]}" --plan
-"${tool[@]}" --out "$STAGE"
 "${tool[@]}" --verify "$STAGE"
 ```
 
-A successful run reopens seven files, exercises the merged membership,
+The plan checks the selector and history. Verification reconstructs
+the exact reviewed resolution from the source bytes. It reopens seven
+files, exercises the merged membership,
 evidence, actual YAML splice and candidate binding in memory, then
 confirms that the normal promoter refuses a blank decision. Only an
 isolated synthetic test exercises an approved write and independent
@@ -74,11 +83,14 @@ readback. The real control still needs a reviewed promotion dry run.
 ## Decision boundary
 
 The registered `ground_uniprot_examples.py promote` command takes
-`--archived-rhea-control "$CONTROL" --archive-history "$HISTORY"` alongside
+`--archived-rhea-control "$CONTROL" --archive-history "$HISTORY"` and
+`--acknowledge-archive-review "$REVIEW_ID"` alongside
 `--resolved "$STAGE/resolved.jsonl"`, a separately reviewed `--approved`
 TSV and its independently supplied `--approved-sha256`. Supply the usual
 pinned sources and historical proof inputs for existing durable bindings.
-Do not combine archive and REST inputs. The canonical PTM targets and
+The review ID only identifies the observation being reconciled. It gives
+no permission to write and cannot supply either decision. Do not combine
+archive and REST inputs. The canonical PTM targets and
 single selection are mandatory. Review the dry run before seeking explicit
 owner authorization for that exact approval digest. The additional
 `--archive-owner-cleared` switch records an operator attestation at apply
