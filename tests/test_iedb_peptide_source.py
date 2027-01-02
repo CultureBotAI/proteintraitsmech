@@ -87,7 +87,8 @@ def _export(tmp_path, native_rows=None, *, header=None, trailing_row=None):
     return archive, receipt, pins
 
 
-def test_verified_export_binds_complete_member_and_raw_rows(tmp_path):
+def test_verified_export_binds_complete_member_and_raw_rows(tmp_path, monkeypatch):
+    monkeypatch.delattr(hashlib, "file_digest", raising=False)  # Python 3.10
     first = _change_row(_native(), 9, "Protein with comma, newline\nand α character")
     second = _change_row(_native(), 0, "https://www.iedb.org/epitope/11")
     archive, receipt, pins = _export(tmp_path, [first, second])

@@ -34,7 +34,8 @@ def installed_source(tmp_path, monkeypatch):
     provider._load.cache_clear()
 
 
-def test_exact_native_site_uses_discontinuous_uniprot_positions(installed_source):
+def test_exact_native_site_uses_discontinuous_uniprot_positions(installed_source, monkeypatch):
+    monkeypatch.delattr(hashlib, "file_digest", raising=False)  # Python 3.10
     path, record, reference, _ = installed_source
     before = copy.deepcopy((record, reference))
     fact, occurrence, evidence = provider.resolve_occurrence(record, reference, path)

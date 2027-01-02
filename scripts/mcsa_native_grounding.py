@@ -7,10 +7,10 @@ source byte pin is independent of candidate input, evidence and snapshot metadat
 from __future__ import annotations
 
 import copy
-import hashlib
 from functools import lru_cache
 from pathlib import Path
 
+from grounding_fetch_receipt import file_sha256
 from mcsa_native_snapshot import record_semantics, verify_snapshot
 from mcsa_native_source import McsaSourceError, SourcePins, locate_existing_site
 from validate_uniprot_grounding import ROOT, build_grounding_evidence
@@ -61,8 +61,7 @@ def assert_source_unchanged() -> None:
     before = _state(path)
     if path.is_symlink():
         raise McsaSourceError("M-CSA source snapshot must be a regular fixed-path file")
-    with path.open("rb") as handle:
-        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    digest = file_sha256(path)
     if digest != SOURCE_SHA256 or _state(path) != before:
         raise McsaSourceError("M-CSA source snapshot changed before installation")
 

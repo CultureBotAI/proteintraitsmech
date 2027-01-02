@@ -37,7 +37,8 @@ def installed_source(native_inputs, tmp_path, monkeypatch):
     provider._load.cache_clear()
 
 
-def test_recomputed_occurrence_locates_this_peptide_on_the_existing_parent(installed_source):
+def test_recomputed_occurrence_locates_this_peptide_on_the_existing_parent(installed_source, monkeypatch):
+    monkeypatch.delattr(hashlib, "file_digest", raising=False)  # Python 3.10
     path, record, reference, _ = installed_source
     before = copy.deepcopy((record, reference))
     fact, occurrence, evidence = provider.resolve_occurrence(record, reference, path)

@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from grounding_fetch_receipt import valid_receipt_fields
+from grounding_fetch_receipt import file_sha256, valid_receipt_fields
 from validate_uniprot_grounding import UNIPROT_RE, validate_protein_reference
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -42,11 +42,6 @@ _POSITION = re.compile(r"[1-9][0-9]*")
 
 class IedbSourceError(ValueError):
     """A source, identity, sequence, or coordinate requirement failed."""
-
-
-def _sha256(path: Path) -> str:
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def value_sha256(value: object) -> str:
@@ -138,7 +133,7 @@ def read_verified_export(
     """
     if any(not isinstance(item, str) or not _TRAIT_ID.fullmatch(item) for item in wanted):
         raise IedbSourceError("requested traits must be exact IEDB identifiers")
-    if _sha256(receipt_path) != pins.receipt_sha256:
+    if file_sha256(receipt_path) != pins.receipt_sha256:
         raise IedbSourceError("fetch receipt checksum mismatch")
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     if not valid_receipt_fields(receipt):
@@ -156,7 +151,7 @@ def read_verified_export(
             raise ValueError("timestamp lacks a timezone")
     except (TypeError, ValueError) as exc:
         raise IedbSourceError("invalid fetch timestamp") from exc
-    if _sha256(archive_path) != pins.archive_sha256:
+    if file_sha256(archive_path) != pins.archive_sha256:
         raise IedbSourceError("archive checksum mismatch")
     selected: dict[str, list[NativeRow]] = {}
     scanned = 0
@@ -182,7 +177,7 @@ def read_verified_export(
                     trait_id = _trait_id(row[0])
                     if trait_id in wanted:
                         selected.setdefault(trait_id, []).append(NativeRow(scanned, tuple(row)))
-    if _sha256(archive_path) != pins.archive_sha256 or _sha256(receipt_path) != pins.receipt_sha256:
+    if file_sha256(archive_path) != pins.archive_sha256 or file_sha256(receipt_path) != pins.receipt_sha256:
         raise IedbSourceError("source inputs changed while replaying the export")
     return VerifiedExport(
         pins, {key: tuple(value) for key, value in selected.items()}, scanned,
