@@ -254,19 +254,20 @@ def test_source_preparation_requires_registered_bytes_and_is_dry_and_idempotent(
     assert path.read_text() == "different existing source"
 
 
-def test_source_change_during_preflight_is_caught_before_any_write(pipeline, monkeypatch):
+def test_source_change_during_preflight_is_caught_before_any_write(pipeline, monkeypatch, capsys):
     resolve(pipeline)
     approve(pipeline)
-    original = ground._promotion_qualified_record_preflight
+    original = ground._strict_errors_for_text
     before = pipeline["record"].read_bytes()
 
-    def change(**kwargs):
-        result = original(**kwargs)
+    def change(text):
+        result = original(text)
         provider.source_path(pipeline["source"]).write_text("{}")
         return result
 
-    monkeypatch.setattr(ground, "_promotion_qualified_record_preflight", change)
+    monkeypatch.setattr(ground, "_strict_errors_for_text", change)
     assert ground.main(pipeline["promote_args"] + ["--apply"]) != 0
+    assert "native InterPro source changed during promotion" in capsys.readouterr().err
     assert pipeline["record"].read_bytes() == before
     assert not pipeline["durable_registry"].exists()
 
@@ -289,13 +290,14 @@ def test_transaction_failure_restores_all_member_evidence_and_bindings(pipeline,
     assert all(not pipeline["durable_" + key].exists() for key in ("registry", "evidence", "bindings"))
 
 
-def test_durable_outputs_cannot_replace_the_registered_native_source(pipeline):
+def test_durable_outputs_cannot_replace_the_registered_native_source(pipeline, capsys):
     resolve(pipeline)
     approve(pipeline)
     path = provider.source_path(pipeline["source"])
     before = path.read_bytes()
     args = pipeline["promote_args"] + ["--durable-evidence-registry", str(path), "--apply"]
     assert ground.main(args) != 0 and path.read_bytes() == before
+    assert "durable registry output must differ from staging/review input" in capsys.readouterr().err
     assert not pipeline["durable_registry"].exists()
 
 

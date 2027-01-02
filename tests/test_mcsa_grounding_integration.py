@@ -213,19 +213,20 @@ def test_unidentified_candidate_receives_its_id_after_coordinate_resolution(pipe
     assert ground.main(pipeline["promote_args"]) == 0
 
 
-def test_source_change_during_promotion_preflight_is_rejected_before_writes(pipeline, monkeypatch):
+def test_source_change_during_promotion_preflight_is_rejected_before_writes(pipeline, monkeypatch, capsys):
     assert ground.main(pipeline["resolve_args"]) == 0
     _approve(pipeline)
     before = pipeline["record"].read_bytes()
-    original = ground._promotion_qualified_record_preflight
+    original = ground._strict_errors_for_text
 
-    def changed_source(**kwargs):
-        result = original(**kwargs)
+    def changed_source(text):
+        result = original(text)
         provider.source_path().write_text("{}")
         return result
 
-    monkeypatch.setattr(ground, "_promotion_qualified_record_preflight", changed_source)
+    monkeypatch.setattr(ground, "_strict_errors_for_text", changed_source)
     assert ground.main(pipeline["promote_args"] + ["--apply"]) != 0
+    assert "M-CSA source changed during promotion preflight" in capsys.readouterr().err
     assert pipeline["record"].read_bytes() == before
     assert not pipeline["durable_registry"].exists()
     assert not pipeline["durable_evidence"].exists()
@@ -395,3 +396,19 @@ def test_source_preparation_preserves_concurrent_install(pipeline, monkeypatch, 
         assert "different bytes" in capsys.readouterr().err
     assert installed == [destination.stat().st_ino]
     assert destination.read_bytes() == concurrent
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_prepare_refuses_symlink_destination(pipeline, live, capsys):
+    destination = provider.source_path()
+    staged = pipeline["output"] / "source.json"
+    staged.write_bytes(destination.read_bytes())
+    destination.unlink()
+    target = pipeline["root"] / "target.json"
+    if live:
+        target.write_bytes(staged.read_bytes())
+    destination.symlink_to(target)
+    assert ground.main(["mcsa-prepare-source", "--snapshot", str(staged), "--apply"]) == 2
+    assert "source destination cannot be a symlink" in capsys.readouterr().err
+    assert destination.is_symlink()
+    assert target.exists() == live
