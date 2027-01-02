@@ -764,7 +764,7 @@ async function renderList() {
   const cards = slice.map(r => `
     <div class="card">
       <a class="card-main" href="#record=${encodeURIComponent(r.id)}">
-        <div class="cid">${escapeHTML(r.id)}</div>
+        <div class="cid">${identifierHTML(r.id)}</div>
         <h3>${escapeHTML(r.label)}</h3>
         ${contentView ? contentView.strip(r.cf) : ""}
         <p>${escapeHTML(r.def || "")}</p>
@@ -928,7 +928,7 @@ async function renderDetail(r) {
     <div class="detail">
       <div class="breadcrumb">${resultsBreadcrumb()}</div>
       <h1 id="record-title" tabindex="-1">${escapeHTML(r.label)}</h1>
-      <div class="cid">${escapeHTML(r.id)}</div>
+      <div class="cid">${identifierHTML(r.id)}</div>
       <p>${sourceEntry(r.id)}</p>
       ${!r._dl ? '<p role="alert">Record details could not be loaded. Evidence, examples and other supplemental fields are unavailable. <button onclick="_retrySupplement()">Retry details</button></p>' : ""}
       ${graphsFailed ? '<p role="alert">Causal graphs could not be loaded. <button onclick="_retrySupplement()">Retry graphs</button>, or use the repository YAML source below.</p>' : ""}
@@ -982,7 +982,7 @@ async function renderDetail(r) {
         ${row("Detection methods", `<dd id="method-list">${METHODS ? (methodsHtml(r) || "<em>—</em>") : "<em>loading…</em>"}</dd>`, true)}
         ${(r.cg || []).length ? row("Causal graphs", `<dd>${recordCausalGraphs(r)}</dd>`, true) : ""}
         ${(r.history || []).length ? row("Curation history", `<dd>${structuredData(r.history)}</dd>`, true) : ""}
-        ${r.path ? row("Repository YAML source", `<dd><a href="${escapeAttr(rawYamlLink)}" target="_blank" rel="noopener"><code>${escapeHTML(r.path)}</code></a></dd>`, true) : ""}
+        ${r.path ? row("Repository YAML source", `<dd><a href="${escapeAttr(rawYamlLink)}" target="_blank" rel="noopener"><code>${identifierHTML(r.path)}</code></a></dd>`, true) : ""}
       </dl>
     </div>`;
   document.title = r.label + " — ProteinTraitsMech";
@@ -1143,10 +1143,15 @@ function sourceUrl(curie) {
   if (prefix === "DOI") return PREFIXES.DOI + encodeURIComponent(local).replaceAll("%2F", "/");
   return PREFIXES[prefix] ? PREFIXES[prefix] + encodeURIComponent(local) : null;
 }
+// Break only at ID and path separators. Copying still gives the original text.
+function identifierHTML(id) {
+  return escapeHTML(id).replace(/[:_/]/g, "$&<wbr>");
+}
+
 function sourceEntry(id) {
   const url = sourceUrl(id);
-  return url ? `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">Source database entry: ${escapeHTML(id)} ↗</a>`
-    : `<span class="map-src">Source entry link unavailable for ${escapeHTML(id)}${id.startsWith("SCOP:") ? " (legacy SCOPe identifier)" : ""}.</span>`;
+  return url ? `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">Source database entry: ${identifierHTML(id)} ↗</a>`
+    : `<span class="map-src">Source entry link unavailable for ${identifierHTML(id)}${id.startsWith("SCOP:") ? " (legacy SCOPe identifier)" : ""}.</span>`;
 }
 
 // Methods catalogue (data/methods.json): how a trait is detected/predicted,

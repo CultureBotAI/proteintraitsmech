@@ -153,3 +153,39 @@ def test_example_citation_is_safe_and_visible_without_sequence(page, reference, 
     assert "Example reference" in card.inner_text()
     assert card.locator("a").evaluate_all("links => links.map(a => a.href)") == ([url] if url else [])
     assert card.locator("script").count() == 0
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_record_ids_and_search_hint_fit(page, width):
+    """#2042: preserve the exact ID and wrap only between its components."""
+    page.set_viewport_size({"width": width, "height": 800})
+    ident = "proteintraitsmech:EVO_POSITIVELY_SELECTED_DIVERSIFYING"
+    record = {"id": ident, "label": "Positively selected diversifying protein"}
+    page.route("**/records.json", lambda route: route.fulfill(json=[record]))
+    page.route("**/lookup/0000.json", lambda route: route.fulfill(json={ident: "records.json"}))
+    page.goto(SITE + "browse.html#record=" + ident.replace(":", "%3A"))
+    assert page.locator(".detail .cid").text_content() == ident
+    for selector in (".detail .cid", ".detail .map-src"):
+        element = page.locator(selector).first
+        assert ident in element.text_content()
+        assert element.evaluate(r"""el => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const range = new Range();
+          while (walker.nextNode()) {
+            const text = walker.currentNode;
+            for (const m of text.data.matchAll(/[a-z]+/gi)) {
+              range.setStart(text, m.index);
+              range.setEnd(text, m.index + m[0].length);
+              if (range.getClientRects().length > 1) return false;
+            }
+          }
+          return el.scrollWidth <= el.clientWidth;
+        }""")
+    assert page.locator("#q").evaluate("""input => {
+      const style = getComputedStyle(input);
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.font = style.font;
+      return input.placeholder && ctx.measureText(input.placeholder).width <=
+        input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    }""")
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
