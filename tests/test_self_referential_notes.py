@@ -30,6 +30,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 import promote_family_drafts as promote  # noqa: E402
 import repair_self_referential_notes as repair  # noqa: E402
+from trait_yaml import load_trait_yaml  # noqa: E402
 
 ARO_DIR = REPO / "data" / "traits" / "function" / "resistance" / "aro"
 
@@ -175,7 +176,7 @@ def test_no_self_referential_note_remains_in_the_corpus():
         if span is None:
             continue
         block = "".join(text.splitlines(keepends=True)[span[0]:span[1]])
-        for graph in (yaml.safe_load(block) or {}).get("causal_graphs") or []:
+        for graph in (load_trait_yaml(block) or {}).get("causal_graphs") or []:
             for edge in graph.get("edges") or []:
                 for ev in edge.get("evidence") or []:
                     # DETECTED independently of the rewrite pattern. The first version
