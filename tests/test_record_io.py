@@ -1779,3 +1779,30 @@ def test_ambiguous_seed_never_reaches_disk(tmp_path, monkeypatch, existing, refr
     with pytest.raises(DuplicateKeyError, match="definition_source"):
         write_record(path, seed)
     assert (path.read_text() if path.exists() else None) == existing
+
+
+def test_curated_panther_reseed_only_suppresses_the_superseded_name_stub():
+    from seed_panther import COMPOSED_SOURCE, SUBFAMILY_SOURCE, compose_definition
+
+    stub = compose_definition("PTHR99999", "Example", dict(classes=[], mf=[], bp=[], cc=[]))
+    full = stub + " Additional shared subfamily annotations."
+
+    def entry(text, source):
+        return dict(kind="GENERAL", method="GENERATED", text=text, source=source)
+
+    common = {"identifier": "PANTHER:PTHR99999", "mapping_status": "SEEDED"}
+    original = dict(common, definition=full, definition_source=SUBFAMILY_SOURCE,
+                    definitions=[entry(full, SUBFAMILY_SOURCE)], curation_history=[{"action": "edit"}])
+    extra = entry("Independent annotation", "Another source")
+    fresh = dict(common, definition=stub, definition_source=COMPOSED_SOURCE,
+                 definitions=[entry(stub, COMPOSED_SOURCE), extra])
+
+    def merge():
+        return yaml.safe_load(merge_on_reseed(yaml.safe_dump(original), yaml.safe_dump(fresh)))
+
+    result = merge()
+    assert result["definition"] == full
+    assert result["curation_history"] == original["curation_history"]
+    assert result["definitions"] == original["definitions"] + [extra]
+    fresh["definitions"][0]["text"] += " New family annotations."
+    assert merge()["definitions"] == original["definitions"] + fresh["definitions"]

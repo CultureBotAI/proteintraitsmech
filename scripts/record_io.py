@@ -732,9 +732,22 @@ def _merge_definitions(old_block: str, new_block: str) -> str | None:
     seen = {norm(d.get("text")) for d in old if isinstance(d, dict)}
     seen_sources = {norm(d.get("source")) for d in old if isinstance(d, dict)}
     seen_sources.discard("")
+
+    def superseded_stub(entry):
+        # The subfamily enrichment retains the entire name-only sentence and
+        # changes its source. An annotated family entry is still new information.
+        text, source = norm(entry.get("text")), norm(entry.get("source"))
+        if not (entry.get("method") == "GENERATED" and source.startswith("PANTHER ")
+                and source.endswith("(composed from the family name and its GO / protein-class annotations)")
+                and re.search(r" profile HMM PTHR\d+\.$", text)):
+            return False
+        enriched = source.replace("and its GO", "and the GO")[:-1] + " shared by all of its annotated subfamilies)"
+        return any(isinstance(d, dict) and norm(d.get("source")) == enriched
+                   and norm(d.get("text")).startswith(text + " ") for d in old)
+
     extra = [d for d in new
              if isinstance(d, dict) and norm(d.get("text")) not in seen
-             and norm(d.get("source")) not in seen_sources]
+             and norm(d.get("source")) not in seen_sources and not superseded_stub(d)]
     if not extra:
         return old_block
     tail = yaml.safe_dump({"definitions": extra}, sort_keys=False, allow_unicode=True, width=100)
