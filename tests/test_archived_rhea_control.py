@@ -209,8 +209,8 @@ def test_shadow_and_late_decisions(batch, monkeypatch, tmp_path, capsys):
     assert "primary PTM checkout" in capsys.readouterr().err
     verify = control.check_history
 
-    def late(root, candidate):
-        verify(root, candidate)
+    def late(root, candidate, acknowledgement):
+        verify(root, candidate, acknowledgement)
         (root / "reviews/structured/late.yaml").write_text(candidate["candidate_id"])
 
     monkeypatch.setattr(control, "check_history", late)
@@ -218,4 +218,125 @@ def test_shadow_and_late_decisions(batch, monkeypatch, tmp_path, capsys):
     assert native.main(cli + ["--apply", "--archive-owner-cleared"]) == 2
     assert "decision recheck failed" in capsys.readouterr().err
     assert record.read_bytes() == before
+    assert not native.DEFAULT_DURABLE_MEMBERSHIP_REGISTRY.read_bytes()
+
+
+def commit_observation(root, contents):
+    """Put a review pair on a private test branch. No remotes or PTM writes."""
+    bundle = root / "reviews/structured" / control.REVIEW_ID
+    bundle.mkdir(parents=True)
+    for name, data in contents.items():
+        (bundle / name).write_bytes(data)
+    subprocess.run(["git", "switch", "-q", "-c", "test-observation"], cwd=root, check=True)
+    subprocess.run(["git", "add", "--", str(bundle)], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "-c", "commit.gpgSign=false", "commit", "-qm", "Test observation"], cwd=root, check=True)
+    return bundle
+
+
+def test_committed_scientific_observation_only(tmp_path, monkeypatch):
+    """Reconstruct the reviewed identity from public bytes. No approval here."""
+    folder = native.REPO_ROOT / "reviews/structured" / control.REVIEW_ID
+    contents = {name: (folder / name).read_bytes() for name in ("review.yaml", "review.md")}
+    review = yaml.safe_load(contents["review.yaml"])
+    target, = review["targets"]
+    assert review["review_id"] == control.REVIEW_ID
+    assert review["native_verdict"] == "RECOMMEND_PROTEIN_ASSOCIATION_ONLY"
+    assert target["semantic_digest"]["sha256"] == control.REVIEWED_RESOLUTION
+    assert target["selector"].endswith(control.REVIEWED_CANDIDATE)
+    with native.DEFAULT_DURABLE_PROTEIN_REGISTRY.open("rb") as stream:
+        ref, = [json.loads(line) for line in stream if b'"UniProtKB:O22527"' in line]
+    candidate = stage.archive.candidate(
+        dict(trait=target["target_id"], path=target["path"], source="RHEA",
+             protein=ref["protein_id"], taxon=ref["taxon_id"]),
+        yaml.safe_load((native.REPO_ROOT / target["path"]).read_bytes()), ref,
+    )
+    assert candidate["candidate_id"] == control.REVIEWED_CANDIDATE
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    batches = tmp_path / "reports/uniprot-grounding/review-batches"
+    batches.mkdir(parents=True)
+    (batches / "prior.approved.tsv").write_text("unrelated\n")
+    commit_observation(tmp_path, contents)
+    monkeypatch.setattr(native, "REPO_ROOT", tmp_path)
+    control.check_history(tmp_path, candidate, control.REVIEW_ID)
+    with pytest.raises(ValueError, match="acknowledge"):
+        control.check_history(tmp_path, candidate)
+    with pytest.raises(ValueError, match="candidate changed"):
+        control.check_history(tmp_path, dict(candidate, protein_id="UniProtKB:Q9M7I7"), control.REVIEW_ID)
+    with pytest.raises(ValueError, match="resolution changed"):
+        control.check_history(tmp_path, dict(candidate, resolution_digest=control.REVIEWED_RESOLUTION),
+                              control.REVIEW_ID)
+
+
+@pytest.fixture
+def acknowledged(batch, monkeypatch):
+    cli, directory, _, record = batch
+    row = json.loads((directory / control.RESOLVED).read_bytes())
+    contents = {"review.yaml": encode({"candidate": row["candidate_id"]}),
+                "review.md": row["trait_id"].encode()}
+    bundle = commit_observation(native.REPO_ROOT, contents)
+    monkeypatch.setattr(control, "REVIEW_FILES", {k: digest(v) for k, v in contents.items()})
+    monkeypatch.setattr(control, "REVIEWED_CANDIDATE", row["candidate_id"])
+    monkeypatch.setattr(control, "REVIEWED_RESOLUTION", row["resolution_digest"])
+    return cli + ["--acknowledge-archive-review", control.REVIEW_ID], bundle, directory, record
+
+
+def test_acknowledgement_never_supplies_either_approval(acknowledged, capsys):
+    cli, _, directory, record = acknowledged
+    original = record.read_bytes()
+    assert native.main(cli) == 0, capsys.readouterr().err
+    assert native.main(cli + ["--apply"]) == 2
+    assert "owner clearance" in capsys.readouterr().err
+    blank = directory / control.REVIEW
+    cli[cli.index("--approved") + 1] = str(blank)
+    cli[cli.index("--approved-sha256") + 1] = digest(blank.read_bytes())
+    assert native.main(cli + ["--apply", "--archive-owner-cleared"]) == 2
+    assert "no decision=APPROVED" in capsys.readouterr().err
+    assert original == record.read_bytes()
+
+
+@pytest.mark.parametrize("mutation", ["wrong-id", "markdown", "yaml", "missing", "copy",
+                                     "extra", "hidden", "resolution", "uncommitted"])
+def test_acknowledgement_is_exact(acknowledged, monkeypatch, mutation, capsys):
+    cli, bundle, _, record = acknowledged
+    original = record.read_bytes()
+    md = bundle / "review.md"
+    if mutation == "wrong-id":
+        cli[-1] += "-other"
+    elif mutation in {"markdown", "yaml"}:
+        path = md if mutation == "markdown" else bundle / "review.yaml"
+        path.write_bytes(path.read_bytes() + b" ")
+    elif mutation == "missing":
+        md.rename(bundle / "moved.md")
+    elif mutation == "copy":
+        (bundle.parent / "copy.md").write_bytes(md.read_bytes())
+    elif mutation == "extra":
+        (bundle / "other.md").write_bytes(md.read_bytes())
+    elif mutation == "hidden":
+        (native.REPO_ROOT / "reports/uniprot-grounding/review-batches/.late.tsv").write_text(
+            control.REVIEWED_CANDIDATE)
+    elif mutation == "resolution":
+        monkeypatch.setattr(control, "REVIEWED_RESOLUTION", "f" * 64)
+    elif mutation == "uncommitted":
+        md.write_bytes(md.read_bytes() + b"!")
+        monkeypatch.setitem(control.REVIEW_FILES, "review.md", digest(md.read_bytes()))
+    assert native.main(cli + ["--apply", "--archive-owner-cleared"]) == 2
+    assert "invalid archive control" in capsys.readouterr().err
+    assert record.read_bytes() == original
+    assert not native.DEFAULT_DURABLE_MEMBERSHIP_REGISTRY.read_bytes()
+
+
+def test_observation_rechecked_before_transaction(acknowledged, monkeypatch, capsys):
+    cli, bundle, _, record = acknowledged
+    original = record.read_bytes()
+    verify = control.check_history
+
+    def replace_after_read(*args):
+        verify(*args)
+        (bundle / "review.yaml").write_text("changed")
+
+    monkeypatch.setattr(control, "check_history", replace_after_read)
+    assert native.main(cli + ["--apply", "--archive-owner-cleared"]) == 2
+    assert "decision recheck failed" in capsys.readouterr().err
+    assert original == record.read_bytes()
     assert not native.DEFAULT_DURABLE_MEMBERSHIP_REGISTRY.read_bytes()
