@@ -58,7 +58,7 @@ and panel receipts. To regenerate the latter, run the historical
 in that revision's checkout. Its direct helper pins deliberately reject a
 later membership implementation.
 
-Run from the preview checkout, with Git history and the Rhea trait
+Run from the [pinned preview checkout](https://github.com/CultureBotAI/proteintraitsmech/tree/e38176acac50ec69ce37a6732e1e970f6b551de5), with Git history and the Rhea trait
 directory available. Use an existing, private `OUT` directory outside
 the checkout. Output subdirectories must be new. Keep the original
 receipt and output paths stable since the native evidence includes its source paths.
@@ -91,8 +91,6 @@ independently reproduced the same files.
 The preview status `QUALIFIED` is the result of an in-memory test.
 It grants no scientific approval. Review the original catalytic
 assertion, chemistry and cited experiment on O22527 first.
-[Issue #2006](https://github.com/CultureBotAI/proteintraitsmech/issues/2006)
-remains open for a production route. That work must preserve prior
-decisions, replay the exact source through promotion and installed
-evidence validation, and obtain curator and owner approval. The normal
-REST registry readers and promotion requirements stay in force.
+The [separate control route](archived-rhea-control.md) replays the
+original evidence for O22527 only. It requires new curator review and
+owner clearance. These preview files remain ineligible for promotion.
