@@ -4209,20 +4209,28 @@ def test_default_keeps_multiple_approved_existing_examples(local_sources):
     assert ground.main(_promote_args(local_sources, approved, apply=True)) == 0
 
 
-@pytest.mark.parametrize("kind", ["missing", "duplicate"])
+@pytest.mark.parametrize("kind", ["missing", "duplicate", "single"])
 def test_enrich_existing_examples_cannot_append_or_choose_duplicate_examples(
     local_sources, capsys, kind,
 ):
-    _, _, approved = _prepare_existing_example_pair(
+    _, rows, approved = _prepare_existing_example_pair(
         local_sources,
-        omit="UniProtKB:P54321" if kind == "missing" else None,
+        omit="UniProtKB:P54321" if kind != "duplicate" else None,
         duplicate="UniProtKB:P12345" if kind == "duplicate" else None,
     )
+    if kind == "single":
+        _write_decisions(approved, [
+            (row, "APPROVED" if row["protein_id"] == "UniProtKB:P54321" else "REJECTED")
+            for row in rows
+        ])
     images = _promotion_images(local_sources)
     assert ground.main([
         *_promote_args(local_sources, approved, apply=True), "--enrich-existing-examples",
     ]) == 2
-    assert "requires exactly one existing" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "requires exactly one existing" in error
+    if kind == "single":
+        assert "UniProtKB:P54321 example; found 0" in error
     assert _promotion_images(local_sources) == images
 
 
