@@ -843,7 +843,7 @@ async function renderDetail(r) {
   const relatedHtml = (r._nb || []).length
     ? `<ul class="xref-list">
         ${r._nb.map(([nid, sc]) =>
-          `<li><a href="#record=${encodeURIComponent(nid)}">${escapeHTML(nid)}</a>${labelSuffix(nid)}`
+          `<li><a href="#record=${encodeURIComponent(nid)}">${identifierHTML(nid)}</a>${labelSuffix(nid)}`
           + ` <span class="map-src">${(sc).toFixed(2)}</span></li>`).join("")}
        </ul>`
     : "";
@@ -1133,7 +1133,7 @@ function causalGraphFigure(graph, index) {
 
 function localTraitLink(id) {
   const known = ID_INDEX.has(id) || (LABELS && Object.prototype.hasOwnProperty.call(LABELS, id));
-  return known ? `<a href="#record=${encodeURIComponent(id)}">${escapeHTML(id)}</a>${labelSuffix(id)}` : curieLink(id);
+  return known ? `<a href="#record=${encodeURIComponent(id)}">${identifierHTML(id)}</a>${labelSuffix(id)}` : curieLink(id);
 }
 function sourceUrl(curie) {
   const index = (curie || "").indexOf(":");
@@ -1588,8 +1588,9 @@ function renderLegend(featObjs) {
 /* ------------------------------------------------------------------ */
 
 function curieLink(curie) {
+  const display = identifierHTML(curie);
   const idx = curie.indexOf(":");
-  if (idx < 0) return `<span class="mono">${escapeHTML(curie)}</span>`;
+  if (idx < 0) return `<span class="mono">${display}</span>`;
   const prefix = curie.slice(0, idx);
   const local  = curie.slice(idx + 1);
   const base   = PREFIXES[prefix];
@@ -1597,13 +1598,13 @@ function curieLink(curie) {
   if (base === null) {
     // Internal CURIE (proteintraitsmech:*) — try to resolve to a record in the index.
     if (ID_INDEX.has(curie) || (LABELS && LABELS[curie])) {
-      return `<a href="#record=${encodeURIComponent(curie)}">${escapeHTML(curie)}</a>${suffix}`;
+      return `<a href="#record=${encodeURIComponent(curie)}">${display}</a>${suffix}`;
     }
-    return `<span class="mono">${escapeHTML(curie)}</span>${suffix}${prefix === "SCOP" ? ' <span class="map-src">(legacy SCOPe source entry unavailable)</span>' : ""}`;
+    return `<span class="mono">${display}</span>${suffix}${prefix === "SCOP" ? ' <span class="map-src">(legacy SCOPe source entry unavailable)</span>' : ""}`;
   }
   const url = sourceUrl(curie);
-  if (!url) return `<span class="mono">${escapeHTML(curie)}</span>${suffix}`;
-  return `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">${escapeHTML(curie)}</a>${suffix}`;
+  if (!url) return `<span class="mono">${display}</span>${suffix}`;
+  return `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">${display}</a>${suffix}`;
 }
 
 function escapeHTML(s) {

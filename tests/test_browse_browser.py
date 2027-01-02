@@ -189,3 +189,26 @@ def test_record_ids_and_search_hint_fit(page, width):
         input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     }""")
     assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+def test_long_record_fields_fit_phone(page):
+    """#2042: the ID, provenance and chemical name must all fit their rows."""
+    parent = "proteintraitsmech:SEED_SUBCLASS_Stress_Response_Defense_Virulence"
+    provenance = ("seq-struct-coord-overlap|UniProtKB:A0A1B0GTW7,UniProtKB:A0A286YEC0,"
+                  "UniProtKB:O62446,UniProtKB:Q8BMN4,UniProtKB:Q9VH19")
+    chemical = "Bis(dihydroxyphosphoryloxy)tridecacyclo[22.14.1.15,20.19,16.128,35.02,23]"
+    example = "ECU01_0070/ECU01_1540/ECU02_1570/ECU04_0080/ECU08_2100"
+    record = {"id": "test:Alpha", "label": "Alpha", "pt": [parent],
+              "ex": [{"id": "test:Beta", "label": example}],
+              "eq": [["test:Beta", "biolink:close_match", provenance]], "def": chemical}
+    page.route("**/records.json", lambda route: route.fulfill(json=[record]))
+    page.route("**/labels.json", lambda route: route.fulfill(json={parent: "Parent"}))
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(SITE + "browse.html#record=test%3AAlpha")
+    for value in (parent, provenance, chemical, example):
+        field = page.locator(".detail dd").filter(has_text=value)
+        assert field.evaluate("el => el.scrollWidth <= el.clientWidth"), value
+    link = page.locator(".detail .xref-list a").filter(has_text=parent)
+    assert link.text_content() == parent
+    assert link.locator("wbr").count() > 0
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390

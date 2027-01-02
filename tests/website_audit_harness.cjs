@@ -38,7 +38,7 @@ const run=code=>vm.runInContext(code,context);
  // An unnamed record must still be linked, without repeating the identifier as a name.
  run('LABELS={"OrthoDB:103089at2":"OrthoDB:103089at2","test:real":"A-B"}');
  assert.equal(run('localTraitLink("OrthoDB:103089at2")'),
-              '<a href="#record=OrthoDB%3A103089at2">OrthoDB:103089at2</a>');
+              '<a href="#record=OrthoDB%3A103089at2">OrthoDB:<wbr>103089at2</a>');
  assert.match(run('localTraitLink("test:real")'), /— A-B/);
  run('LABELS=null');
  assert.equal(run('sourceUrl("SCOP:63467")'),null);
