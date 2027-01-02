@@ -34,7 +34,7 @@ markup that renders as raw text) and where each is fixed (seeder / schema /
   `mapped_xrefs` (mapping-derived), `trait_relations` (typed edges), `evidence`
   (`EvidenceItem`: `reference` DOI:/PMID:/CURIE + snippet), `canonical_examples`.
 - **Index build** `scripts/build_docs_index.py` — the per-record projection
-  (`records.<AXIS>[.NN].json` main shards + `detail/NNN.json` sidecars +
+  (`records.<AXIS>[.NN].json` main shards + `detail/NNN.json.gz` sidecars (gzip-compressed JSON) +
   `facets.json`), including the recently-added `chem` (direct) / `chemx`
   (mapping-derived) chemical-name fields, and the sidecars `chebi.json`,
   `corpus_map.json`, `methods.json`, `neighbors/`.

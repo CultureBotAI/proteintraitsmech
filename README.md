@@ -4,6 +4,8 @@ Knowledge base of protein **sequence** and **structure** traits, curated one YAM
 
 Sibling to [dismech](https://github.com/monarch-initiative/dismech) (disease mechanisms), [TraitMech](../TraitMech) (microbial ecophysiological traits), CultureMech (growth media), and MediaIngredientMech (chemical ingredients). Same curation model: one YAML per record, LinkML-validated, provenance + audit trail, optional evidence-bearing causal mechanism graphs.
 
+The record browser and trait tree load full details on demand from `data/detail/NNN.json.gz`. Each bucket expands to a JSON object keyed by record ID. Opening a record requires a browser with gzip decompression support. Bookmarks use the record ID in `browse.html#record=…`. Related traits come from separate, uncompressed neighbour files.
+
 ## Scope
 
 ProteinTraitsMech covers traits along five axes:

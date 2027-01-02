@@ -13,7 +13,7 @@ Output:
                                   axis and category. The shard manifest lists
                                   filter coverage so the browser can fetch only
                                   intersecting shards.
-  docs/data/detail/NNN.json     — bucketed sidecars holding every field the
+  docs/data/detail/NNN.json.gz  — bucketed sidecars holding every field the
                                   list + facet views don't need: the full
                                   definition, source attribution, source license,
                                   path, parent_traits, xrefs,
@@ -26,7 +26,7 @@ Output:
                                   make Pages deployment scale with corpus size). Each
                                   bucket is `{record_id: detail}`; the record
                                   stores its bucket path in `"df"` (e.g.
-                                  "detail/023.json"). This keeps the upfront
+                                  "detail/023.json.gz"). This keeps the upfront
                                   list/facet payload ~5× smaller than inlining
                                   everything.
   docs/data/graphs/NNN.json.gz  — bounded, lossless causal-graph buckets, fetched only
@@ -101,6 +101,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 CONTENT_COMPONENT = Path(__file__).resolve().parents[1] / "docs" / "record-content"
 sys.path.insert(0, str(CONTENT_COMPONENT))
 from facets import Facets, verify as verify_content_component  # noqa: E402
+from docs_detail import NEIGHBOR_BUCKETS, detail_files  # noqa: E402
 from docs_protein_sequences import ProteinSequenceRegistry  # noqa: E402
 from example_coordinates import localized_occurrences  # noqa: E402
 
@@ -691,7 +692,7 @@ def detail_bucket_count(
 
 def write_detail(pairs: list[tuple[dict, dict]]) -> tuple[int, int, float, int]:
     """Write bucketed detail sidecars under docs/data/detail/, clearing stale
-    files first. Each record is hashed (stable md5 of its identifier) into a
+    plain and compressed files after writing their replacements. Each record is hashed (stable md5 of its identifier) into a
     dynamically calculated number of files; the record stores its bucket path in
     `rec["df"]` and each bucket is `{record_id: detail}`. Heavy
     example sequences ride along inside each detail's `ex`, so a detail view is
@@ -699,28 +700,28 @@ def write_detail(pairs: list[tuple[dict, dict]]) -> tuple[int, int, float, int]:
     # Validate and size the new layout before touching the previous usable build.
     bucket_count = detail_bucket_count(pairs)
     det_dir = OUT_DIR / "detail"
-    if det_dir.exists():
-        for old in det_dir.glob("*.json"):
-            old.unlink()
     det_dir.mkdir(parents=True, exist_ok=True)
 
     width = max(3, len(str(bucket_count - 1)))
     buckets: dict[str, dict[str, dict]] = {}
     for rec, detail in pairs:
         h = int(hashlib.md5(rec["id"].encode("utf-8")).hexdigest(), 16)
-        name = f"detail/{h % bucket_count:0{width}d}.json"
+        name = f"detail/{h % bucket_count:0{width}d}.json.gz"
         rec["df"] = name
+        rec["nb"] = h % NEIGHBOR_BUCKETS
         buckets.setdefault(name, {})[rec["id"]] = detail
 
     total = 0
     largest = 0
     for name, obj in buckets.items():
         path = OUT_DIR / name
-        with path.open("w", encoding="utf-8") as fh:
-            json.dump(obj, fh, separators=(",", ":"), ensure_ascii=False)
-        size = path.stat().st_size
+        raw = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        size = path.write_bytes(gzip.compress(raw, compresslevel=6, mtime=0))
         total += size
         largest = max(largest, size)
+    for old in detail_files(det_dir):
+        if old.relative_to(OUT_DIR).as_posix() not in buckets:
+            old.unlink()
     return len(pairs), len(buckets), total / (1024 * 1024), largest
 
 
@@ -808,7 +809,7 @@ def write_graphs(records: list[dict]) -> None:
     """Publish full existing causal assertions in bounded, lossless gzip sidecars.
 
     Graphs account for hundreds of MB of repeated evidence text. They are fetched
-    only for records with a populated graph; all other details stay ordinary JSON.
+    only for records with a populated graph, separately from the detail buckets.
     The compressed and expanded limits bound both network and browser memory use.
     """
     buckets: dict[str, dict] = {}
