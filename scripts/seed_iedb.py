@@ -4,9 +4,9 @@
 The IEDB epitope table (`epitope_full_v3.csv`) is one row per epitope (already
 aggregated across assays), so each row is close to a reusable trait class. To keep
 records class-native and groundable, we seed only **linear peptide** epitopes that
-carry a **UniProt source-antigen** (`Molecule Parent IRI`) and a clean amino-acid
+carry a **UniProt molecule parent** (`Molecule Parent IRI`) and a clean amino-acid
 sequence, capped by `--limit` (the export holds ~2M epitopes). Each epitope class
-carries its peptide as `sequence_pattern`, the antigen as an `xref` +
+carries its peptide as `sequence_pattern`, the parent as an `xref` +
 `canonical_example`. Discontinuous/conformational and modified epitopes are
 skipped (not a linear-sequence class).
 
@@ -62,8 +62,8 @@ def build_yaml(epid, seq, antigen, acc, organism):
             lines.append(f"    protein_label: {yaml_escape(antigen)}")
         if organism:
             lines.append(f"    taxon_label: {yaml_escape(organism)}")
-        lines += ["    note: IEDB source antigen for this epitope",
-                  "    source: CURATOR"]
+        # No ExampleSource value describes a parent imported from the export.
+        lines.append("    note: IEDB Molecule Parent for this epitope")
     lines.append(f"license: {yaml_escape(LICENSE)}")
     return "\n".join(lines) + "\n"
 

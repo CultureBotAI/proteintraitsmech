@@ -255,3 +255,14 @@ def test_export_and_snapshot_accept_fetch_headers_outside_root(tmp_path, monkeyp
     monkeypatch.chdir(tmp_path.parent)
     assert capsule._receipt(receipt.read_text(), pins) == row
     assert iedb.read_verified_export(archive, receipt, pins, {"IEDB:10"}).pins == pins
+
+
+def test_seeded_parent_is_not_a_curator_pick():
+    import yaml
+    import seed_iedb
+
+    record = yaml.safe_load(seed_iedb.build_yaml("10", "ACDEF", "Fixture parent", "P12345", "Fixture"))
+    example, = record["canonical_examples"]
+    assert example["protein_id"] == "UniProtKB:P12345"
+    assert "source" not in example
+    assert "IEDB Molecule Parent" in example["note"]
