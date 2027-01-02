@@ -1,6 +1,7 @@
 """Regression tests for the frozen #1886 post-install audit."""
 
 from pathlib import Path
+import shlex
 import sys
 
 import pytest
@@ -115,8 +116,12 @@ def test_patch_ignores_display_preferences_but_rejects_changed_bytes(tmp_path, m
 def test_registry_control_input_paths(tmp_path, monkeypatch, capsys):
     work = tmp_path / "archive root"
     profiles = tmp_path / "original profiles.jsonl"
-    argv = ["control", "--dry-run", "--work-root", str(work), "--profiles", str(profiles)]
-    monkeypatch.setattr(sys, "argv", argv)
+    guide = (yeast.ROOT / "research/model-organism-sequence-links.md").read_text(encoding="utf-8")
+    script = "scripts/adhoc/m5_registry_1884_control.py"
+    command, = (line for line in guide.replace("\\\n", "").splitlines()
+                if line.startswith("uv ") and script in line)
+    command = command.replace("$PTM_WORK_ROOT", str(work)).replace("$PTM_PROFILES", str(profiles))
+    monkeypatch.setattr(sys, "argv", shlex.split(command[command.index(script):]))
     calls = []
     monkeypatch.setattr(yeast, "write_receipt", lambda *paths: calls.append(paths))
     for option, create in [("--work-root", work.mkdir), ("--profiles", profiles.touch)]:

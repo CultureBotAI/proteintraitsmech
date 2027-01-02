@@ -9,6 +9,7 @@ PUBLIC = (
     "scripts", "src", "justfile", ".github", "workflow", ".claude", ".agents",
     "docs", "guides", "prompts", "templates", "conf", ".env.example", "download.yaml",
     "research/prompts", "research/uniprot-organism-protein-grounding-plan.md",
+    "research/model-organism-sequence-links.md",
     ":(glob)data/methods/*.md", ":(glob)data/**/README.md", ":(top,glob)*.md", ":(top,glob)*.rst",
     ":(exclude)docs/data", ":(exclude)data/grounding_snapshots",
 )
