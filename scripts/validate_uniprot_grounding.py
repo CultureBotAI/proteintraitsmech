@@ -51,6 +51,7 @@ import yaml
 import grounding_registry_layout as layout
 from example_coordinates import coordinate_status
 from go_true_path import DEFAULT_GO_EDGES, GoTruePathError, load_edges, union_index
+from trait_yaml import load_trait_yaml
 from uniprot_membership_snapshot import (
     SWISSPROT_ENTRY_TYPE,
     UNIPROT_FACT_METHODS,
@@ -2774,7 +2775,7 @@ def build_hierarchy_index(
     findings: list[Finding] = []
     for path in iter_yaml_files(paths):
         try:
-            value = yaml.safe_load(path.read_text(encoding="utf-8"))
+            value = load_trait_yaml(path.read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError) as error:
             findings.append(
                 _finding("hierarchy_yaml_error", str(error).splitlines()[0], file=str(path))
@@ -4000,7 +4001,7 @@ def _load_yaml_value(path: Path, text: str | None = None) -> tuple[object, Findi
         except OSError as error:
             return None, _finding("yaml_error", str(error).splitlines()[0], file=str(path))
     try:
-        return yaml.safe_load(text), None
+        return load_trait_yaml(text), None
     except yaml.YAMLError as error:
         return None, _finding("yaml_error", str(error).splitlines()[0], file=str(path))
 

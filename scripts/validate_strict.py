@@ -57,6 +57,7 @@ from sfld_release import (
     SFLD_4_SITES_SHA256,
     SFLD_4_SITES_SOURCE_ARTIFACT,
 )
+from trait_yaml import load_trait_yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = _REPO_ROOT / "src" / "proteintraitsmech" / "schema" / "proteintraitsmech.yaml"
@@ -649,7 +650,7 @@ def validate_one(path: Path) -> list[dict]:
     validator = _get_validator()
     try:
         with path.open() as f:
-            instance = yaml.safe_load(f)
+            instance = load_trait_yaml(f.read())
     except yaml.YAMLError as e:
         return [
             {

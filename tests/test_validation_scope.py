@@ -300,3 +300,4 @@ def test_both_dependency_declarations_are_in_scope():
     them together keeps the pair visible, so removing one is a deliberate act.
     """
     assert {"pyproject.toml", "uv.lock"} <= set(SCOPE.FULL_VALIDATION_PATHS)
+    assert SCOPE.choose_scope(["scripts/trait_yaml.py"]) == ("full", [])

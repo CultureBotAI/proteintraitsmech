@@ -32,3 +32,13 @@ def _select_reader():
 
 
 YAML_LOADER, YAML_ERRORS = _select_reader()
+
+
+def load_trait_yaml(text: str):
+    """Use the probed safe reader. Reparse failures for the original diagnostics."""
+    try:
+        return yaml.load(text, Loader=YAML_LOADER)
+    except YAML_ERRORS:
+        if YAML_LOADER is yaml.SafeLoader:
+            raise
+        return yaml.safe_load(text)

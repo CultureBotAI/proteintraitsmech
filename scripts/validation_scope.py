@@ -30,6 +30,7 @@ FULL_VALIDATION_PATHS = frozenset(
         "scripts/uniprot_record_content_gate.py",
         "scripts/validate_strict.py",
         "scripts/validate_uniprot_grounding.py",
+        "scripts/trait_yaml.py",
         # Native source replay can invalidate qualifications on unchanged records.
         "scripts/iedb_peptide_grounding.py",
         "scripts/iedb_peptide_snapshot.py",

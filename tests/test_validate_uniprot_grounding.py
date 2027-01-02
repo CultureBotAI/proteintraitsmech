@@ -1975,7 +1975,17 @@ def test_uniprot_feature_provider_release_must_equal_source_release():
     assert "uniprot_release_mismatch" in observed
 
 
-def test_hierarchy_index_is_built_from_exact_parent_edges(tmp_path):
+def test_hierarchy_index_is_built_from_exact_parent_edges(tmp_path, monkeypatch):
+    import trait_yaml
+
+    loads = []
+    load = yaml.load
+
+    def observe(text, Loader):
+        loads.append(Loader)
+        return load(text, Loader=Loader)
+
+    monkeypatch.setattr(yaml, "load", observe)
     child = tmp_path / "child.yaml"
     child.write_text(
         yaml.safe_dump(
@@ -1996,7 +2006,10 @@ def test_hierarchy_index_is_built_from_exact_parent_edges(tmp_path):
         ),
         encoding="utf-8",
     )
+    value, error = V._load_yaml_value(child)
+    assert error is None and value["identifier"] == "PROSITE:PS_CHILD"
     hierarchy, findings = V.build_hierarchy_index([tmp_path])
+    assert loads == [trait_yaml.YAML_LOADER] * 3
     assert findings == []
     assert hierarchy["PROSITE:PS_CHILD"] == frozenset({"PROSITE:PS00001"})
 

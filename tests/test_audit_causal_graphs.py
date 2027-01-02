@@ -10,6 +10,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "audit_causal_graphs.py"
+sys.path.insert(0, str(SCRIPT.parent))
 
 
 def _load():
