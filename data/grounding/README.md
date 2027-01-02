@@ -153,6 +153,17 @@ biophysical pilot pin are never hand-merged. When a branch conflicts under
 `data/grounding/`, take `origin/main`'s `data/grounding/` unchanged and replay the
 branch's promotions with the promoter from their retained staging ledgers.
 
+## Optional grounding providers
+
+To add coordinates to several proteins already listed on one trait, use the central
+promoter's optional `--enrich-existing-examples` flag. Each approved protein must
+already occur exactly once in the current record, and only one source alternative
+may be approved for each trait/protein pair. Every alternative still needs an
+explicit review decision. Without this flag, the existing multi-example promotion rules apply (#923).
+Enrichment preserves example order and generic features, keeps the 1,000-approved-
+candidate cap, and replays the same sequence, source, schema, evidence and record
+checks before its transaction. It cannot append a new example protein.
+
 The durable protein registry can contain proteins pinned to different UniProt releases.
 Execution contracts that require one release, including SFLD HMMER receipts, must receive
 a release-specific staging registry through `--registry`. The eLife ingest preserves the
