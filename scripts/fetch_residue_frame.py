@@ -250,28 +250,58 @@ def stream(query: str, limit: int, page: int = 200, status: dict | None = None):
     url = ("https://rest.uniprot.org/uniprotkb/search?"
            + urllib.parse.urlencode({"query": query, "fields": FIELDS,
                                      "format": "json", "size": min(page, 500)}))
-    got = 0
-    if status is not None:
-        status.update({"complete": True, "expected": None, "truncated": False})
-    while url and got < limit:
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    if status is None:
+        status = {}
+    status.update(complete=True, expected=None, truncated=False)
+    seen, requested = set(), set()
+    while url:
+        requested.add(url)
         data, link = _get(url)
-        if not data:
-            if status is not None:
+        rows = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(rows, list) or not all(map(_has_accession, rows)):
+            status["complete"] = False
+            return
+        total = _result_count(data.get("total"))
+        if total is not None:
+            if status["expected"] not in (None, total):
+                # Preserve usable rows under --allow-partial. A cap reached
+                # on this page is both a truncation and a count mismatch.
                 status["complete"] = False
-            break
-        if status is not None and status.get("expected") is None:
-            status["expected"] = data.get("total")
-        for e in data.get("results", []):
-            yield e
-            got += 1
-            if got >= limit:
-                if status is not None:
-                    # Stopped by the cap: complete only if the source says this was all.
-                    expected = status.get("expected")
-                    status["truncated"] = not (isinstance(expected, int) and expected <= got)
+            else:
+                status["expected"] = total
+        links = []
+        for target, quoted, bare in re.findall(
+                r'<([^<>]+)>[^<>]*?;\s*rel\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,;\s]+))',
+                link or "", re.I):
+            relations = re.sub(r"\\(.)", r"\1", quoted) if quoted else bare
+            if "next" in relations.lower().split():
+                links.append(target)
+        next_url = urllib.parse.urljoin(url, links[0]) if links else None
+        if len(links) > 1 or next_url in requested:
+            status["complete"] = False
+            return
+        for index, entry in enumerate(rows, 1):
+            acc = entry["primaryAccession"]
+            if acc in seen:
+                status["complete"] = False
                 return
-        m = re.search(r'<([^>]+)>;\s*rel="next"', link)
-        url = m.group(1) if m else None
+            seen.add(acc)
+            yield entry
+            if len(seen) == limit:
+                status["truncated"] = (not status["complete"] or status["expected"] != limit
+                                       or index < len(rows) or next_url is not None)
+                return
+        if not status["complete"]:
+            return
+        if not next_url:
+            if status["expected"] is None:
+                status["complete"] = len(rows) < min(page, 500)
+            else:
+                status["complete"] = len(seen) == status["expected"]
+            return
+        url = next_url
         time.sleep(0.15)
 
 
@@ -325,6 +355,8 @@ def main() -> int:
                     help="write even if a query's pagination aborted early")
     ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
+    if args.limit <= 0:
+        ap.error("--limit must be positive")
 
     queries = list(args.query or [])
     if args.organisms:
@@ -427,7 +459,7 @@ def main() -> int:
           f"with >=1 routed feature: {with_ft:,} | intervals: {n_ft:,}")
     if incomplete:
         print(f"\n{len(incomplete)} of {len(queries)} queries ended early "
-              f"(network failure after retries):", file=sys.stderr)
+              f"(failed or inconsistent result pages):", file=sys.stderr)
         for q in incomplete:
             print(f"    {q}", file=sys.stderr)
         if not args.allow_partial:

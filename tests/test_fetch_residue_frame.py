@@ -198,6 +198,35 @@ def test_short_batch_rechecks_each_accession(monkeypatch):
     assert list(R.fetch_accessions(["P00000", "P00001"], sleep=0)) == ENTRIES[:2]
 
 
+@pytest.mark.parametrize("total,rows,link,complete", [
+    (2, ENTRIES[1:2], "", True),
+    (3, ENTRIES[1:2], "", False),
+    (2, ENTRIES[:1], "", False),
+    (2, ENTRIES[1:2], '<https://example.invalid/p3>; rel="next"', False),
+    (2, ENTRIES[1:], "", False),
+])
+def test_exact_limit_requires_distinct_rows_and_consistent_pages(monkeypatch, total, rows, link,
+                                                                 complete):
+    pages = iter([({"results": ENTRIES[:1], "total": 2}, '<https://example.invalid/p2>; rel="next"'),
+                  ({"results": rows, "total": total}, link)])
+    monkeypatch.setattr(R, "_get", lambda url: next(pages))
+    monkeypatch.setattr(R.time, "sleep", lambda *_: None)
+    status = {}
+    list(R.stream("q", 2, status=status))
+    assert (status["complete"] and not status["truncated"]) is complete
+    if total != 2:
+        assert not status["complete"] and status["truncated"]
+
+
+@pytest.mark.parametrize("payload", [{}, {"results": None}, {"results": ENTRIES, "total": 4}])
+def test_a_short_or_malformed_page_cannot_finish_a_query(monkeypatch, payload):
+    monkeypatch.setattr(R, "_get", lambda url: (payload, ""))
+    monkeypatch.setattr(R.time, "sleep", lambda *_: None)
+    status = {}
+    list(R.stream("q", 10, status=status))
+    assert not status["complete"]
+
+
 def test_top_up_without_a_frame_never_starts_or_certifies_a_query(tmp_path, monkeypatch):
     out = tmp_path / "new.json"
     monkeypatch.setattr(R.sidecar, "uniprot_release", lambda: "2026_03")
@@ -213,3 +242,69 @@ def test_top_up_without_a_frame_never_starts_or_certifies_a_query(tmp_path, monk
     assert R.main() == 0
     meta = json.loads(out.read_text())["_meta"]
     assert "completeness" not in meta and "absent" not in meta
+
+
+@pytest.mark.parametrize("header,body,expected", [
+    ("2", None, 2), ("3", None, 3), (None, None, None),
+    ("unknown", 2, 2), (None, 2, 2), ("-1", None, None), ("", 3, 3),
+    ("2.0", False, None), (None, -1, None), ("bad", 2.5, None),
+])
+def test_total_header_controls_exact_limit(tmp_path, monkeypatch, header, body, expected):
+    import io
+
+    reply = io.BytesIO(json.dumps({"results": ENTRIES[:2], "total": body}).encode())
+    reply.headers = {} if header is None else {"X-Total-Results": header}
+    monkeypatch.setattr(R.urllib.request, "urlopen", lambda *a, **k: reply)
+    status = {}
+    assert list(R.stream("sample", 2, status=status)) == ENTRIES[:2]
+    assert status == {"complete": True, "expected": expected, "truncated": expected != 2}
+
+
+@pytest.mark.parametrize("first,last", [("2", None), ("bad", "2")])
+def test_total_header_survives_pagination(monkeypatch, first, last):
+    import io
+
+    responses = []
+    for i, total in enumerate((first, last)):
+        response = io.BytesIO(json.dumps({"results": [ENTRIES[i]]}).encode())
+        response.headers = {} if total is None else {"X-Total-Results": total}
+        if not i:
+            response.headers["Link"] = '<file:///next>; rel="next"'
+        responses.append(response)
+    monkeypatch.setattr(R.urllib.request, "urlopen", lambda *a, **k: responses.pop(0))
+    monkeypatch.setattr(R.time, "sleep", lambda *_: None)
+    status = {}
+    assert list(R.stream("sample", 2, status=status)) == ENTRIES[:2]
+    assert status == {"complete": True, "expected": 2, "truncated": False}
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_nonpositive_limit_fails_before_release_lookup_or_write(tmp_path, monkeypatch, limit):
+    out = tmp_path / "existing.json"
+    out.write_bytes(b"unchanged")
+    monkeypatch.setattr(R.sidecar, "uniprot_release", lambda: pytest.fail("release lookup"))
+    monkeypatch.setattr(R, "_get", lambda *a: pytest.fail("unexpected search"))
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--query", "q", "--limit", str(limit),
+                                     "--out", str(out), "--apply"])
+    with pytest.raises(SystemExit) as exc:
+        R.main()
+    assert exc.value.code == 2 and out.read_bytes() == b"unchanged"
+    with pytest.raises(ValueError, match="positive"):
+        list(R.stream("q", limit, status={}))
+
+
+def test_only_the_next_relation_continues_a_crawl(monkeypatch):
+    calls = []
+
+    def get(url):
+        calls.append(url)
+        if len(calls) == 1:
+            return {"results": ENTRIES[:1]}, '</p2>; type="application/json"; rel="last next"'
+        assert len(calls) == 2
+        return {"results": ENTRIES[1:]}, '</other>; rel="next-page"'
+
+    monkeypatch.setattr(R, "_get", get)
+    monkeypatch.setattr(R.time, "sleep", lambda *_: None)
+    status = {}
+    assert list(R.stream("q", 10, status=status)) == ENTRIES
+    assert calls[-1].endswith("/p2") and status["complete"]
