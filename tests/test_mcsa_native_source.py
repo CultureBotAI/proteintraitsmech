@@ -345,3 +345,9 @@ def test_native_fetch_receipt_allows_optional_response_headers(tmp_path, headers
 
     path, pins = capture(tmp_path, receipt_change=change)
     assert mcsa.read_verified_source(tmp_path, path, pins).pins == pins
+
+
+def test_nonreference_entry_cannot_locate_a_site_even_if_its_residues_match():
+    source = {**entry(), "is_reference_uniprot_id": False}
+    with pytest.raises(mcsa.McsaSourceError, match="not a reference entry"):
+        mcsa.locate_existing_site(record(), reference(), source)

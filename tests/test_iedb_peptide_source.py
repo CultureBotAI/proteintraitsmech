@@ -266,3 +266,13 @@ def test_seeded_parent_is_not_a_curator_pick():
     assert example["protein_id"] == "UniProtKB:P12345"
     assert "source" not in example
     assert "IEDB Molecule Parent" in example["note"]
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("trait_axis", "STRUCTURE"), ("trait_category", "SEQ_MOTIF"),
+    ("term_kind", "INSTANCE"), ("sequence_pattern", "ACD"),
+])
+def test_only_eligible_peptide_classes_are_localized(field, value):
+    record = {**_record(), field: value}
+    with pytest.raises(iedb.IedbSourceError, match="exact unmodified IEDB peptide class"):
+        iedb.locate_existing_peptide(record, _reference(), (_native(record["sequence_pattern"]),))
