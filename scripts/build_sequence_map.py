@@ -50,10 +50,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from build_protein_map import (  # noqa: E402
-    CATH_CLASS,
+    cath_class,
     DOMAIN_COLORS_DARK,
     DOMAIN_COLORS_LIGHT,
-    NO_FOLD,
+    NO_FOLD as NO_FOLD,
     rel,
 )
 
@@ -173,22 +173,6 @@ def cath_labels(proteins: list[dict], profiles: Path) -> dict[str, list[str]]:
                 if acc in want:
                     labels[acc].update(t for t in d.get("traits", ()) if t.startswith("CATH:"))
     return {k: sorted(v) for k, v in labels.items()}
-
-
-def cath_class(curies: list[str]) -> str:
-    """The CATH class most of a protein's CATH assignments fall in.
-
-    Not the first assignment in sorted order: 1,919 of the 6,246 CATH-labelled
-    example proteins span more than one class, and a lexical sort hands 70% of
-    those to class 1 ("Mainly alpha") whatever their composition. Ties break
-    toward the lower class number so the label stays deterministic.
-    """
-    if not curies:
-        return NO_FOLD
-    counts = collections.Counter(c.split(":")[1].split(".")[0] for c in curies)
-    top = max(counts.values())
-    digit = min(d for d, n in counts.items() if n == top)
-    return CATH_CLASS.get(digit, "Other class")
 
 
 def main() -> int:

@@ -76,6 +76,10 @@ DB_PREFIX: dict[str, str] = {
 }
 
 _DB_XREF = re.compile(r'<db_xref\s+[^>]*?db="([^"]+)"\s+dbkey="([^"]+)"[^>]*/>')
+# Three inline reference forms in release prose have an opening brace and closing bracket.
+ASYMMETRIC_XREF = re.compile(
+    r"\{(swissprot:[A-Z][0-9](?:[A-Z0-9]{3}|[A-Z0-9]{7})[0-9]"
+    r"|interpro:IPR[0-9]{6}|ec:(?:[0-9]+|-)(?:\.(?:[0-9]+|-)){3})\]", re.I)
 _CITE = re.compile(r"<cite\s+[^>]*/>")
 _TAG = re.compile(r"<[^>]+>")
 # A bracket pair left holding nothing, or nothing but commas, once <cite/> is
@@ -100,6 +104,10 @@ def render_xref(db: str, key: str) -> str:
     return f"{prefix}:{key}"
 
 
+def _clean_asymmetric_xrefs(text: str) -> str:
+    return ASYMMETRIC_XREF.sub(lambda match: render_xref(*match[1].split(":", 1)), text)
+
+
 def clean_abstract(raw: str) -> str:
     """InterPro abstract XML -> prose, with cross-references preserved as CURIEs.
 
@@ -111,7 +119,7 @@ def clean_abstract(raw: str) -> str:
     txt = _DB_XREF.sub(lambda m: render_xref(m.group(1), m.group(2)), raw)
     txt = _CITE.sub("", txt)
     txt = _TAG.sub(" ", txt)
-    txt = html.unescape(txt)
+    txt = _clean_asymmetric_xrefs(html.unescape(txt))
     txt = _EMPTY_BRACKETS.sub("", txt)
     txt = _PAD_OPEN.sub(r"\1", txt)
     txt = _PAD_CLOSE.sub(r"\1", txt)
@@ -135,6 +143,12 @@ def clean_abstract_element(el) -> str:
 # ---------------------------------------------------------------------------------------
 # WHICH InterPro entry integrates a member signature (#344)
 # ---------------------------------------------------------------------------------------
+
+def member_sources(prefix: str, accession: str, composed: str) -> re.Pattern[str]:
+    """Source forms a member seeder owns for this one signature (#473)."""
+    suffix = f" abstract ({prefix} {accession} is a member signature)"
+    return re.compile(re.escape(composed) + r"|InterPro:IPR[0-9]+" + re.escape(suffix))
+
 
 def iter_member_signatures(xml_gz):
     """Yield `(db, dbkey, interpro_id)` for every signature in every `member_list`.
@@ -268,7 +282,7 @@ def _clean_api_paragraph(raw: str) -> str:
     txt = _API_TIGHT_TAG.sub("", txt)       # chemistry closes up...
     txt = _API_SPACED_TAG.sub(" ", txt)     # ...unless a word follows
     txt = _TAG.sub(" ", txt)                # every other tag needs the space
-    txt = html.unescape(txt)
+    txt = _clean_asymmetric_xrefs(html.unescape(txt))
     txt = _EMPTY_BRACKETS.sub("", txt)
     txt = _API_ORPHAN_PUNCT.sub("", txt)
     txt = _SPACE_BEFORE_PUNCT.sub(r"\1", txt)

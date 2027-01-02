@@ -827,6 +827,44 @@ def test_count_contract_prevents_partial_or_silently_changed_scope(tmp_path: Pat
         _build(case)
 
 
+def _assert_frame_identity(result: stage.StageResult, residue: Path) -> str:
+    summary = result.summary
+    digest = hashlib.sha256(residue.read_bytes()).hexdigest()
+    snapshot = dict(summary["source_snapshot"])
+    for source in (summary, snapshot):
+        artifact = source["source_artifacts"][2]
+        assert artifact["sha256"] == digest
+        assert artifact["size_bytes"] == residue.stat().st_size
+    snapshot_id = snapshot.pop("source_snapshot_id")
+    assert snapshot_id == summary["source_snapshot_id"]
+    assert snapshot_id == "cath-local-source-snapshot:" + stage.value_sha256(snapshot)
+
+    for row in result.annotation_discoveries:
+        assert row["artifact_bindings"] == summary["source_artifacts"]
+        _assert_address(
+            row,
+            "annotation_discovery_id",
+            "cath-gene3d-annotation-discovery:",
+            "annotation_discovery_row_sha256",
+        )
+
+    rendered = ""
+    for key, rows in (
+        ("annotation_discovery", result.annotation_discoveries),
+        ("native_blocker", result.native_blockers),
+        ("protein_request", result.protein_requests),
+    ):
+        assert all(row["source_snapshot_id"] == snapshot_id for row in rows)
+        block = "".join(stage.canonical_json(row) + "\n" for row in rows)
+        assert summary[f"{key}_rows_sha256"] == hashlib.sha256(block.encode()).hexdigest()
+        rendered += block
+    combined = hashlib.sha256(rendered.encode()).hexdigest()
+    assert summary["combined_non_summary_rows_sha256"] == combined
+    _assert_address(summary, "stage_id", "cath-grounding-discovery-stage:", "summary_row_sha256")
+    assert stage.render_stage(result) == rendered + stage.canonical_json(summary) + "\n"
+    return digest
+
+
 def test_production_cath_snapshot_golden_when_private_frames_exist(
     production_registry_pin,
 ) -> None:
@@ -876,8 +914,18 @@ def test_production_cath_snapshot_golden_when_private_frames_exist(
     assert result.summary["grounding_evidence_emitted_count"] == 0
     assert result.summary["network_action_performed"] is False
     assert result.summary["write_action_performed"] is False
-    # Filled from an independent local replay; these pin the complete output
-    # projections, not just the headline counts.
+    assert result.summary["all_cath_trait_binding_rows_sha256"] == (
+        "0393f4b4a505c12698868594965877a119248cffb9266b3a4cf8114f1cd379c8"
+    )
+    assert result.summary["no_example_trait_binding_rows_sha256"] == (
+        "2ce522975ace7ded750f6218bc050d40a1cd16510ff19c416a78d3d82c43ac63"
+    )
+
+    # The replay below used the original frame bytes. A content-pinned rebuild
+    # has its own snapshot, row hashes and stage ID, all checked here.
+    digest = _assert_frame_identity(result, stage.DEFAULT_RESIDUE_FRAME)
+    if digest != stage.EXPECTED_RESIDUE_FRAME_SHA256:
+        return
     assert result.summary["annotation_discovery_rows_sha256"] == (
         "c77d0dee72b33b4899ca664b356cd8d886c622722d8ae69275e11bf9c60a8dba"
     )
@@ -889,12 +937,6 @@ def test_production_cath_snapshot_golden_when_private_frames_exist(
     )
     assert result.summary["combined_non_summary_rows_sha256"] == (
         "21ed55706accd783fad527e175080f0a74a768310fed504c08ba9654a2cbd3e9"
-    )
-    assert result.summary["all_cath_trait_binding_rows_sha256"] == (
-        "0393f4b4a505c12698868594965877a119248cffb9266b3a4cf8114f1cd379c8"
-    )
-    assert result.summary["no_example_trait_binding_rows_sha256"] == (
-        "2ce522975ace7ded750f6218bc050d40a1cd16510ff19c416a78d3d82c43ac63"
     )
     assert result.summary["stage_id"] == (
         "cath-grounding-discovery-stage:"
@@ -938,6 +980,7 @@ def test_a_rebuilt_residue_frame_binds_by_content_pin_not_by_bytes(tmp_path: Pat
     case = _case(tmp_path)
     content = stage.sidecar_content_sha256(json.loads(case["residue"].read_text()))
     original = _build(case)
+    original_digest = _assert_frame_identity(original, case["residue"])
     rebuilt = _rebuild_residue(
         case, built="2099-01-01", completeness={"complete": True, "basis": "crawl"}
     )
@@ -945,12 +988,23 @@ def test_a_rebuilt_residue_frame_binds_by_content_pin_not_by_bytes(tmp_path: Pat
     with pytest.raises(stage.CathStageError, match="residue frame sha256 mismatch"):
         _build_with_content_pins(case, frozenset())
     result = _build_with_content_pins(case, frozenset({content}))
-    assert result.summary["annotation_discovery_count"] == (
-        original.summary["annotation_discovery_count"]
-    )
-    # the bytes actually read are what the stage records, never the pin it matched
-    residue_artifact = result.summary["source_artifacts"][2]
-    assert residue_artifact["sha256"] == hashlib.sha256(case["residue"].read_bytes()).hexdigest()
+    assert _assert_frame_identity(result, case["residue"]) != original_digest
+    assert result.summary["stage_id"] != original.summary["stage_id"]
+
+    # Compare every discovery field except the checked byte bindings and their IDs.
+    def discoveries(run: stage.StageResult) -> list[dict[str, Any]]:
+        derived = {
+            "artifact_bindings",
+            "source_snapshot_id",
+            "annotation_discovery_id",
+            "annotation_discovery_row_sha256",
+        }
+        return [
+            {k: v for k, v in row.items() if k not in derived}
+            for row in run.annotation_discoveries
+        ]
+
+    assert discoveries(result) == discoveries(original)
 
 
 def test_a_content_pin_still_fails_closed_on_different_content(tmp_path: Path) -> None:

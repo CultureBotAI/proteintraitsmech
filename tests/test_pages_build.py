@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import importlib.util
 import hashlib
 import json
@@ -968,3 +969,89 @@ assert.match(filtered.note.short, /not the search text/);
 """
     out = subprocess.run(["node", "-e", program], capture_output=True, text=True)
     assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_compressed_detail_round_trip_and_stale_cleanup(tmp_path, monkeypatch):
+    monkeypatch.setattr(BUILD, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(BUILD, "MIN_DETAIL_BUCKETS", 779)
+    folder = tmp_path / "detail"
+    folder.mkdir()
+    (folder / "999.json.gz").write_bytes(b"obsolete")
+    (folder / "000.json").write_text("plain legacy bucket")
+    record = {"id": "T:1"}
+    detail = {"def": 'α with punctuation, quotes " and a newline\n'}
+    pairs = [(record, detail)]
+    digest = int(hashlib.md5(b"T:1").hexdigest(), 16)
+    name = f"detail/{digest % 779:03d}.json.gz"
+    expected = json.dumps({"T:1": detail}, ensure_ascii=False, separators=(",", ":")).encode()
+
+    _, _, _, largest = BUILD.write_detail(pairs)
+    assert record["df"] == name
+    assert record["nb"] == digest % 256
+    assert record["nb"] != digest % 779
+    assert list(folder.iterdir()) == [tmp_path / name]
+    first = (tmp_path / name).read_bytes()
+    assert gzip.decompress(first) == expected
+    assert first[4:8] == bytes(4)
+    assert largest == len(first)
+    BUILD.write_detail(pairs)
+    assert (tmp_path / name).read_bytes() == first
+
+
+def test_compressed_files_count_toward_the_detail_budget(tmp_path):
+    folder = tmp_path / "data" / "detail"
+    folder.mkdir(parents=True)
+    stored = gzip.compress(b"{}" * 100, mtime=0)
+    (folder / "000.json.gz").write_bytes(stored)
+    (folder.parent / "records.a.json").write_text("[]")
+    metrics, failures = AUDIT.audit(tmp_path, {"detail_total_bytes": len(stored) - 1})
+    assert metrics["detail_buckets"] == 1
+    assert metrics["largest_detail_bucket_bytes"] == len(stored)
+    assert failures == [f"detail_total_bytes: {len(stored)} > {len(stored) - 1}"]
+
+
+@pytest.mark.parametrize("script", ["embed_records", "embed_neighbors"])
+@pytest.mark.parametrize("module", [True, False], ids=["module", "file"])
+def test_embedding_cli_starts_in_a_fresh_interpreter(script, module):
+    # Importing the builder in this process already added scripts/ to sys.path.
+    entry = ["-m", f"scripts.{script}"] if module else [f"scripts/{script}.py"]
+    result = subprocess.run(
+        [sys.executable, "-E", "-B", *entry, "--help"],
+        cwd=REPO, text=True, capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--limit" in result.stdout
+
+
+@pytest.mark.parametrize("compressed", [False, True], ids=["archived-plain", "current-gzip"])
+def test_embedding_and_attribution_read_the_routed_detail(tmp_path, monkeypatch, compressed):
+    embed = _load("embed_records", REPO / "scripts" / "embed_records.py")
+    audit = _load(
+        "audit_pgap_pfam_history", REPO / "scripts" / "adhoc" / "audit_pgap_pfam_history.py"
+    )
+    folder = tmp_path / "detail"
+    folder.mkdir()
+    record = {"id": "example:1", "def": "short"}
+    details = {
+        "def": "extended definition",
+        "path": "sample.yaml",
+        "license": "sample",
+        "source_attribution": "sample credit",
+    }
+    raw = json.dumps({record["id"]: details}).encode()
+    file = folder / ("007.json.gz" if compressed else "007.json")
+    file.write_bytes(gzip.compress(raw, mtime=0) if compressed else raw)
+    record["df"] = file.relative_to(tmp_path).as_posix()
+    (tmp_path / "records.sample.json").write_text(json.dumps([record]))
+    monkeypatch.setattr(embed, "SHARDS", tmp_path)
+    monkeypatch.setattr(embed, "DETAIL", folder)
+    assert embed.load_corpus("definition") == (["example:1"], ["extended definition"])
+    surface = audit.published_surfaces(folder, {"example:1": details})
+    assert surface["matching_records"] == surface["with_attribution"] == 1
+
+
+def test_mixed_plain_and_compressed_detail_cannot_be_published(tmp_path):
+    site = _site_with(tmp_path)
+    (site / "data/detail/000.json.gz").write_bytes(gzip.compress(b"{}", mtime=0))
+    _, failures = AUDIT.audit(site, {})
+    assert "plain detail buckets remain alongside compressed detail buckets" in failures

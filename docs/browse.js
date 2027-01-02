@@ -29,6 +29,8 @@ const PREFIXES = {
   NCBITaxon:     "https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=",
   Pfam:          "https://www.ebi.ac.uk/interpro/entry/pfam/",
   InterPro:      "https://www.ebi.ac.uk/interpro/entry/InterPro/",
+  CDD:           "https://www.ncbi.nlm.nih.gov/Structure/cdd/cddsrv.cgi?uid=",
+  NCBIfam:       "https://www.ncbi.nlm.nih.gov/genome/annotation_prok/evidence/",
   IEDB:          "https://www.iedb.org/epitope/",
   TED:           "https://ted.cathdb.info/",
   PR:            "https://www.ebi.ac.uk/ols4/ontologies/pr/classes/http%253A%252F%252Fpurl.obolibrary.org%252Fobo%252FPR_",
@@ -98,6 +100,7 @@ const contentStates = ["present", "missing", "unassessed", "inapplicable"];
 let contentSelection = {};
 let matchContent = null;
 let QUERY = "";
+let searchTimer;
 let SORT = "id";
 let PAGE = 0;
 let FILTERED_CACHE = null;
@@ -149,7 +152,9 @@ async function exactRecord(id) {
   if (!record) throw new Error("Record index is temporarily inconsistent");
   return record;
 }
+const GZIP_UNAVAILABLE = "This browser cannot open compressed record data. Use a browser with gzip decompression support (DecompressionStream).";
 async function fetchJSON(url) {
+  if (url.endsWith(".json.gz") && typeof DecompressionStream !== "function") throw new Error(GZIP_UNAVAILABLE);
   const response = await fetch(url);
   if (!response.ok) throw new Error("Request failed");
   const data = url.endsWith(".json.gz")
@@ -312,7 +317,16 @@ async function route() {
       history.replaceState({...history.state, resultsHash: LAST_RESULTS_HASH}, "");
     }
     restoreBrowseControls(LAST_RESULTS_HASH);
-    const id = decodeURIComponent(h.slice("#record=".length));
+    let id;
+    try {
+      id = decodeURIComponent(h.slice("#record=".length));
+    } catch {
+      document.title = "Invalid record link — ProteinTraitsMech";
+      document.getElementById("results").innerHTML =
+        `<div class="breadcrumb">${resultsBreadcrumb()}</div>` +
+        '<div class="empty" role="alert">Invalid record link. Check the address or return to browsing.</div>';
+      return;
+    }
     let rec = ID_INDEX.get(id);
     if (!rec) {
       // A small accession bucket identifies just the necessary record shard.
@@ -359,12 +373,20 @@ function browseURL(hash) {
 // Keep the current history entry aligned with visible filters before any record link
 // adds a new entry. Both the local Back link and the browser Back restore it exactly.
 function syncResultsHash() {
+  // A control change commits the draft now, so the URL and the rows use the same query.
+  const query = document.getElementById("q").value.trim();
+  if (searchTimer !== undefined) {
+    cancelPendingSearch();
+    QUERY = query.toLowerCase();
+    FILTERED_CACHE = null;
+    PAGE = 0;
+    refreshFacetCounts();
+  }
   const params = new URLSearchParams();
   for (const [key, values] of Object.entries(SELECTED)) {
     for (const value of values) params.append(key, value);
   }
   for (const [key, value] of Object.entries(contentSelection)) params.set("content-" + key, value);
-  const query = document.getElementById("q").value.trim();
   if (query) params.set("q", query);
   if (SORT && SORT !== "id") params.set("sort", SORT);
   if (PAGE) params.set("page", String(PAGE));
@@ -565,18 +587,18 @@ function describeFacetCounts(words) {
 /* Inputs                                                             */
 /* ------------------------------------------------------------------ */
 
+function cancelPendingSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = undefined;
+}
+
 function wireInputs() {
   const q = document.getElementById("q");
-  let timer;
-  window.addEventListener("hashchange", () => clearTimeout(timer));
+  window.addEventListener("hashchange", cancelPendingSearch);
   q.addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      QUERY = q.value.trim().toLowerCase();
-      if (!QUERY && window.location.hash === "#diagrams") return;
-      FILTERED_CACHE = null;
-      PAGE = 0;
-      refreshFacetCounts();
+    cancelPendingSearch();
+    searchTimer = setTimeout(() => {
+      if (!q.value.trim() && window.location.hash === "#diagrams") return cancelPendingSearch();
       syncResultsHash();
       renderList();
     }, 120);
@@ -791,31 +813,36 @@ function renderShardLoadFailure(error) {
   if (isRecord) focusFromDiagramCatalogue("retry-shard-load");
 }
 
-window._retryShardLoad = function () { route(); };
+window._retryShardLoad = function () {
+  cancelPendingSearch(); // Retry the current URL, discarding any uncommitted input.
+  route();
+};
 
 /* ------------------------------------------------------------------ */
 /* Detail view                                                        */
 /* ------------------------------------------------------------------ */
 
 async function renderDetail(r) {
+  const recordHash = window.location.hash;
   const results = document.getElementById("results");
   // Detail-only fields (full definition, path, parents, xrefs, mapped assocs,
   // chemistry, examples + sequences, pattern) live in a lazy per-record detail
   // sidecar to keep the upfront list/facet payload small. Fetch + merge before
   // rendering; bail if the user navigated away meanwhile.
+  let unsupportedGzip = false;
   if (!r._dl) {
-    try { await loadDetail(r); } catch (_) { /* Show lean metadata with an explicit warning below. */ }
-    if (window.location.hash !== "#record=" + encodeURIComponent(r.id)) return;
+    try { await loadDetail(r); } catch (error) { unsupportedGzip = error.message === GZIP_UNAVAILABLE; }
+    if (window.location.hash !== recordHash) return;
   }
   let graphsFailed = false;
   try { await loadGraphs(r); } catch (_) { graphsFailed = true; }
-  if (window.location.hash !== "#record=" + encodeURIComponent(r.id)) return;
+  if (window.location.hash !== recordHash) return;
   await loadNeighbors(r);
-  if (window.location.hash !== "#record=" + encodeURIComponent(r.id)) return;
+  if (window.location.hash !== recordHash) return;
   // Labels for every id rendered below (`<CURIE> — <label>`); one cached fetch.
   let labelsFailed = false;
   try { await loadLabels(); } catch (_) { labelsFailed = true; }
-  if (window.location.hash !== "#record=" + encodeURIComponent(r.id)) return;
+  if (window.location.hash !== recordHash) return;
   // Semantic neighbors: [neighbor_id, cosine] → internal record links.
   const relatedHtml = (r._nb || []).length
     ? `<ul class="xref-list">
@@ -907,7 +934,7 @@ async function renderDetail(r) {
       <h1 id="record-title" tabindex="-1">${escapeHTML(r.label)}</h1>
       <div class="cid">${escapeHTML(r.id)}</div>
       <p>${sourceEntry(r.id)}</p>
-      ${!r._dl ? '<p role="alert">Record details could not be loaded. Evidence, examples and other supplemental fields are unavailable. <button onclick="_retrySupplement()">Retry details</button></p>' : ""}
+      ${unsupportedGzip ? `<p role="alert">${GZIP_UNAVAILABLE}</p>` : !r._dl ? '<p role="alert">Record details could not be loaded. Evidence, examples and other supplemental fields are unavailable. <button onclick="_retrySupplement()">Retry details</button></p>' : ""}
       ${graphsFailed ? '<p role="alert">Causal graphs could not be loaded. <button onclick="_retrySupplement()">Retry graphs</button>, or use the repository YAML source below.</p>' : ""}
       ${labelsFailed ? '<p role="alert">Reference labels could not be loaded. Identifiers remain available. <button onclick="_retrySupplement()">Retry labels</button></p>' : ""}
       <div class="pills">
@@ -968,7 +995,7 @@ async function renderDetail(r) {
   // sidecar loads (the row already shows linked ChEBI ids + roles).
   if ((r.cp || []).length && !CHEBI) {
     loadChebi().then(() => {
-      if (window.location.hash === "#record=" + encodeURIComponent(r.id)) {
+      if (window.location.hash === recordHash) {
         const dd = document.getElementById("chem-list");
         if (dd) dd.innerHTML = chemistryHtml(r);
       }
@@ -977,12 +1004,12 @@ async function renderDetail(r) {
   // Fill the detection-methods row once the (small) methods catalogue loads —
   // resolved from the record's source + category, not stored per-record.
   loadMethods().then(() => {
-    if (window.location.hash === "#record=" + encodeURIComponent(r.id)) {
+    if (window.location.hash === recordHash) {
       const dd = document.getElementById("method-list");
       if (dd) dd.innerHTML = methodsHtml(r) || "<em>— (no catalogued method for this source/category)</em>";
     }
   }).catch(() => {
-    if (window.location.hash !== "#record=" + encodeURIComponent(r.id)) return;
+    if (window.location.hash !== recordHash) return;
     const dd = document.getElementById("method-list");
     if (dd) dd.innerHTML = '<span role="alert">Detection methods could not be loaded.</span> <button onclick="_retrySupplement()">Retry methods</button>';
   });
@@ -1117,6 +1144,7 @@ function sourceUrl(curie) {
   if (index < 0) return null;
   const prefix = curie.slice(0, index), local = curie.slice(index + 1);
   if (prefix === "PDB" && !/^[0-9][A-Za-z0-9]{3}$/.test(local) && !/^pdb_[A-Za-z0-9]{8}$/.test(local)) return null;
+  if (prefix === "DOI") return PREFIXES.DOI + encodeURIComponent(local).replaceAll("%2F", "/");
   return PREFIXES[prefix] ? PREFIXES[prefix] + encodeURIComponent(local) : null;
 }
 function sourceEntry(id) {
@@ -1227,7 +1255,7 @@ function labelFor(curie) {
 // " — <label>" HTML suffix for an id, or "" when no label is known.
 function labelSuffix(curie) {
   const l = labelFor(curie);
-  return l ? ` <span class="curie-label">— ${escapeHTML(l)}</span>` : "";
+  return l && l !== curie ? ` <span class="curie-label">— ${escapeHTML(l)}</span>` : "";
 }
 
 const ROLE_LABEL = {
@@ -1256,7 +1284,7 @@ function chemistryHtml(r) {
    </ul>`;
 }
 
-// Detail sidecars are bucketed: r.df is a bucket path (e.g. "detail/023.json")
+// Detail sidecars are bucketed: r.df is a bucket path (e.g. "detail/023.json.gz")
 // holding {record_id: detail} for ~780 records. Everything the list/facet views
 // don't need (full definition, path, parents, xrefs, mapped assocs, chemistry,
 // examples + their sequences, pattern) lives here so the upfront payload stays
@@ -1299,15 +1327,17 @@ async function loadGraphs(r) {
 }
 
 // Semantic "related traits" — precomputed nearest neighbors (scripts/
-// embed_neighbors.py) live in neighbors/NNN.json, sharded by the SAME bucket
-// number as the detail sidecar (r.df = "detail/NNN.json"). Lazy-loaded per
+// embed_neighbors.py) live in 256 fixed, uncompressed buckets. New listings
+// carry their number in nb; older listings only have the detail path. Lazy-loaded per
 // record; absent (feature not built) → the row simply doesn't render.
 async function loadNeighbors(r) {
   if (r._nb !== undefined) return;
   r._nb = null;
   if (!r.df) return;
   try {
-    const bucket = await fetchDetailBucket(r.df.replace("detail/", "neighbors/"));
+    const file = Number.isInteger(r.nb) ? `neighbors/${String(r.nb).padStart(3, "0")}.json`
+      : r.df.replace("detail/", "neighbors/").replace(/\.gz$/, "");
+    const bucket = await fetchDetailBucket(file);
     if (bucket[r.id]) r._nb = bucket[r.id];   // [[neighbor_id, cosine], …]
   } catch (_) { /* no neighbors */ }
 }
@@ -1337,8 +1367,9 @@ function exampleCoordinateStatus(e) {
 
 function renderExample(e, lazyPending) {
   const badges = [];
-  if (exampleCoordinateStatus(e) === "WITH_COORDINATES") {
-    badges.push('<span class="pill sta">Trait coordinates available</span>');
+  const hasCoordinates = exampleCoordinateStatus(e) === "WITH_COORDINATES";
+  if (hasCoordinates) {
+    badges.push('<span class="pill sta">Trait coordinates · qualified</span>');
   } else {
     const label = e.seqsrc === "ProteinReference"
       ? "Protein association · no trait coordinates"
@@ -1351,8 +1382,12 @@ function renderExample(e, lazyPending) {
   if (e.len)           badges.push(`<span class="pill">${escapeHTML(String(e.len))} aa</span>`);
   if (e.src === "UNIPROTKB_API") badges.push(`<span class="pill src">UniProtKB API</span>`);
   else if (e.src === "CURATOR")  badges.push(`<span class="pill src">curator</span>`);
-  // Profile-matrix picks are ranked suggestions, not curated archetypes — say so.
-  else if (e.src === "SWISSPROT_PROFILE") badges.push(`<span class="pill src">Swiss-Prot profile · suggested</span>`);
+  else if (e.src === "UNIPROT_GROUNDING") badges.push('<span class="pill src">UniProt grounding</span>');
+  else if (e.src === "SWISSPROT_PROFILE") {
+    const label = hasCoordinates || e.seqsrc === "ProteinReference"
+      ? "Swiss-Prot profile" : "Swiss-Prot profile · suggested";
+    badges.push(`<span class="pill src">${label}</span>`);
+  }
 
   const families = (e.fams || []).length
     ? `<div class="ex-families">${e.fams.map(curieLink).join(" ")}</div>`
@@ -1360,6 +1395,9 @@ function renderExample(e, lazyPending) {
   const idLink = e.id ? curieLink(e.id) : "";
   const tax = e.tax ? `<div class="ex-tax">${escapeHTML(e.tax)}</div>` : "";
 
+  const citation = !e.ref ? "" : /^https?:\/\//i.test(e.ref)
+    ? `<a href="${escapeAttr(e.ref)}" target="_blank" rel="noopener">Example reference ↗</a>`
+    : `Example reference · ${curieLink(e.ref)}`;
   const sequenceHtml = e.seq
     ? renderSequenceViewer(e.seq, e.feats || [])
     : "";
@@ -1379,6 +1417,7 @@ function renderExample(e, lazyPending) {
       ${tax}
       <div class="ex-badges">${badges.join(" ")}</div>
       ${families}
+      ${citation ? `<div class="ex-reference">${citation}</div>` : ""}
       ${renderTraitCoordinates(e)}
       ${sequenceReference}
       ${sequenceHtml}
@@ -1465,7 +1504,7 @@ function renderSequenceViewer(seq, feats) {
       f.axis && AXIS_COLORS[f.axis] &&
       f.start >= 1 && f.end >= f.start && f.start <= seq.length
     )
-    .map(f => ({ ...f, end: Math.min(f.end, seq.length) }));
+    .map(f => f.type === "DISULFID" ? f : { ...f, end: Math.min(f.end, seq.length) });
 
   // Assign each unique feature a stable colour + row index. Ordering:
   // by axis (SEQUENCE, MIXED, STRUCTURE), then by start position.
@@ -1481,6 +1520,12 @@ function renderSequenceViewer(seq, feats) {
   const residueFeats = new Array(seq.length);
   for (let i = 0; i < seq.length; i++) residueFeats[i] = [];
   featObjs.forEach((f, idx) => {
+    // One bond, not an interval. Never clip a remote endpoint onto the last residue.
+    if (f.type === "DISULFID") {
+      residueFeats[f.start - 1].push(idx);
+      if (f.end !== f.start && f.end <= seq.length) residueFeats[f.end - 1].push(idx);
+      return;
+    }
     for (let p = f.start; p <= f.end; p++) residueFeats[p - 1].push(idx);
   });
 

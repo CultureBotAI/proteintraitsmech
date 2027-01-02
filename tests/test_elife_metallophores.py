@@ -90,6 +90,17 @@ def test_source_sequence_membership_passes_without_invented_coordinates():
     assert "intervals" not in row["example"]["trait_occurrences"][0]
 
 
+@pytest.mark.parametrize("flag, reason", [("Fragment", "whole.protein"), ("Unknown", "unrecognized")])
+def test_whole_protein_rechecks_the_acquired_fragment_flag(flag, reason):
+    _, record, response, fact = example_fixture()
+    entry = json.loads(response["body"])
+    entry["proteinDescription"]["flag"] = flag
+    response["body"] = json.dumps(entry)
+    response["body_sha256"] = source.sha256(response["body"].encode())
+    with pytest.raises(ValueError, match=reason):
+        grounding.resolve_response(fact, response, record)
+
+
 @pytest.mark.parametrize("mutation", ["sequence", "release", "accession"])
 def test_exact_response_disagreement_is_rejected(mutation):
     _, record, response, fact = example_fixture()

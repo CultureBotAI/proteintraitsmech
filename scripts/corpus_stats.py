@@ -204,7 +204,11 @@ def _corpus_metrics_python(traits: Path, workers: int | None) -> dict:
 
 
 def _docs_metrics(root: Path) -> dict:
-    files = sorted(path for path in root.rglob("*.json") if path.is_file()) if root.is_dir() else []
+    files = sorted(
+        path
+        for path in root.rglob("*.json*")
+        if path.name.endswith((".json", ".json.gz")) and path.is_file()
+    )
     shards = [path for path in files if path.name.startswith("records.")]
     details = [path for path in files if path.parent.name == "detail"]
     sizes = {path: path.stat().st_size for path in files}

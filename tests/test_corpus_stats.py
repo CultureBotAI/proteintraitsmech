@@ -227,3 +227,14 @@ def test_symlinked_records_are_excluded_by_every_selection_path(tmp_path):
 
     if shutil.which("rg") is not None:
         assert STATS._corpus_metrics_rg(traits) == fallback
+
+
+def test_docs_metrics_count_compressed_detail_at_its_stored_size(tmp_path):
+    import gzip
+
+    (tmp_path / "detail").mkdir()
+    stored = gzip.compress(b'{"a":{"def":"sample"}}', mtime=0)
+    (tmp_path / "detail" / "001.json.gz").write_bytes(stored)
+    metrics = STATS._docs_metrics(tmp_path)
+    assert metrics["detail_buckets"] == metrics["json_files"] == 1
+    assert metrics["bytes"] == metrics["detail_bytes"] == metrics["largest_detail_bucket_bytes"] == len(stored)

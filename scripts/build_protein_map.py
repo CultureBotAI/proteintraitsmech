@@ -104,6 +104,7 @@ DEPTH_BINS = ("1 trait (sparsely annotated)", "2–3 traits",
 # normalisation in the exemplar ranking. Including them made the map 44% GO
 # features by vocabulary and measurably worse at its actual job:
 #
+# Historical measurements with first-sorted CATH labels (see #731).
 #   feature space              organism purity   CATH-class purity
 #   signatures + GO/EC             2.27x               2.34x
 #   signatures only                1.86x               3.12x
@@ -113,6 +114,17 @@ DEPTH_BINS = ("1 trait (sparsely annotated)", "2–3 traits",
 # same reason; this brings the map into line.
 SIG_PREFIXES = ("Pfam", "InterPro", "CDD", "PROSITE", "SMART", "NCBIfam",
                 "CATH", "SUPERFAMILY", "HAMAP", "PIRSF", "PANTHER", "PRINTS")
+
+
+def cath_class(traits) -> str:
+    """Most frequent CATH class across distinct assignments, lowest number on ties."""
+    counts = collections.Counter(t.split(":")[1].split(".")[0]
+                                 for t in traits if t.startswith("CATH:"))
+    if not counts:
+        return NO_FOLD
+    top = max(counts.values())
+    digit = min(d for d, n in counts.items() if n == top)
+    return CATH_CLASS.get(digit, "Other class")
 
 
 def rel(p: Path) -> str:
@@ -229,7 +241,7 @@ def main() -> int:
     # regardless of what those proteins actually are. L2 makes every protein a
     # unit vector — a one-trait protein points somewhere definite instead of
     # being short — and IDF lets a rare trait say more about identity than a
-    # ubiquitous one. Measured: densest cell 5.8% → 3.7%, CATH-class purity
+    # ubiquitous one. With first-sorted CATH labels, densest cell 5.8% → 3.7%, purity
     # 0.833 → 0.853. --weighting binary restores the old matrix.
     idf = {}
     if args.weighting == "tfidf":
@@ -298,12 +310,6 @@ def main() -> int:
     def domain(r):
         return DOMAIN_OF.get(organism(r), "Eukaryota")
 
-    def cath_class(r):
-        cs = sorted(t for t in r["_ts"] if t.startswith("CATH:"))
-        if not cs:
-            return NO_FOLD
-        return CATH_CLASS.get(cs[0].split(":")[1].split(".")[0], "Other class")
-
     # How many features actually position this protein. The dense region left of
     # centre is not a family — it is the proteins with almost nothing to place
     # them by, and a reader has no way to tell those apart by eye. Shipping the
@@ -319,13 +325,13 @@ def main() -> int:
               if any(domain(r) == d for r in rows)]
     orgs = sorted({organism(r) for r in rows})
     o_pos = {o: i for i, o in enumerate(orgs)}
-    cats = sorted({cath_class(r) for r in rows})
+    cats = sorted({cath_class(r["_ts"]) for r in rows})
     g_pos = {g: i for i, g in enumerate(groups)}
     c_pos = {c: i for i, c in enumerate(cats)}
     d_pos = {d: i for i, d in enumerate(DEPTH_BINS)}
 
     points = [[round(float(norm[i, 0]), 4), round(float(norm[i, 1]), 4),
-               g_pos[domain(r)], r["accession"], c_pos[cath_class(r)],
+               g_pos[domain(r)], r["accession"], c_pos[cath_class(r["_ts"])],
                o_pos[organism(r)], d_pos[depth_bin(r)]]
               for i, r in enumerate(rows)]
 
@@ -357,7 +363,7 @@ def main() -> int:
     outp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
 
     by_org = collections.Counter(f"{organism(r)} [{domain(r)}]" for r in rows)
-    by_cat = collections.Counter(cath_class(r) for r in rows)
+    by_cat = collections.Counter(cath_class(r["_ts"]) for r in rows)
     print(f"wrote {len(points):,} points ({args.method}) → {rel(outp)}", file=sys.stderr)
     print("  organisms: " + ", ".join(f"{k} {v:,}" for k, v in by_org.most_common()),
           file=sys.stderr)

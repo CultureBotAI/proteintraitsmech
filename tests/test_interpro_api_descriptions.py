@@ -18,8 +18,10 @@ import json
 import pathlib
 import re
 import sys
+from unittest.mock import Mock
 
 import pytest
+import yaml
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
@@ -88,22 +90,53 @@ def test_empty_and_missing_input():
     assert clean_api_description([{"llm": False}]) == ""
 
 
-@pytest.mark.skipif(not MISSING.exists(),
-                    reason="data/raw/interpro/missing_abstracts.json absent; run "
-                           "`just fetch-interpro-missing-abstracts`")
-def test_no_markup_survives_into_any_of_the_real_descriptions():
-    """The whole artefact, swept for every shape that has bitten this corpus before.
+@pytest.fixture(scope="module")
+def api_entries():
+    """Exercise the real fetch projection offline and also sweep any local release."""
+    from fetch_interpro_missing_abstracts import fetch
 
-    A unit test on hand-written input proves the cleaner handles what I thought of; this
-    proves it handles what InterPro actually wrote.
-    """
-    data = json.loads(MISSING.read_text(encoding="utf-8"))
-    assert len(data) >= 200, f"only {len(data)} entries; the artefact looks truncated"
+    http = Mock()
+    http.get.return_value = {"metadata": {
+        "description": [
+            {"text": "<p>Synonym(s): aliases</p><p>One<i>marked</i>word &amp; a reference "
+                     "[[cite:P1], [cite:P2]].</p>", "llm": False, "checked": True},
+            {"text": "<ul><li>First.</li><li>X<sup>2+</sup>starts here.</li></ul>",
+             "llm": True, "checked": False},
+        ],
+        "is_llm": True, "is_reviewed_llm": False,
+    }}
+    data = {}
+    if MISSING.exists():
+        data = json.loads(MISSING.read_text(encoding="utf-8"))
+        assert len(data) >= 200, f"only {len(data)} entries; the artefact looks truncated"
+    data["fixture"] = fetch("fixture", http)
+    return data
+
+
+@pytest.fixture(scope="module")
+def api_records():
+    paths = records_in_source_directories(REPO / "data" / "traits", {"interpro", "pfam"})
+    records = {}
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        if "InterPro API; this entry ships no abstract" in text:
+            records[path] = text
+    assert len(records) >= 100, f"only {len(records)} records carry the API provenance"
+    return records
+
+
+def _descriptions(entries, records, cap=None):
+    for acc, rec in entries.items():
+        yield acc, clean_api_description(rec["description"], cap=cap)
+    for path, text in records.items():
+        yield path.name, yaml.safe_load(text)["definition"]
+
+
+def test_no_markup_survives_in_api_descriptions(api_entries, api_records):
     problems = []
-    for acc, rec in data.items():
-        text = clean_api_description(rec["description"])
-        if not text:
-            continue
+    for acc, text in _descriptions(api_entries, api_records):
+        if acc == "fixture":
+            assert "One marked word & a reference." in text
         for pattern, name in ((r"<[^>]+>", "html tag"), (r"\[\[|\]\]", "double bracket"),
                               (r"\[(?:cite|interpro|ec|cazy):", "marker survived"),
                               (r"&\w+;", "html entity"), (r",\s*,", "comma run"),
@@ -116,20 +149,18 @@ def test_no_markup_survives_into_any_of_the_real_descriptions():
     assert problems == [], "\n".join(problems[:8])
 
 
-@pytest.mark.skipif(not MISSING.exists(), reason="artefact absent")
-def test_the_artefact_records_the_llm_flags_it_must_not_decide():
-    """#92: a machine-written description promoted under `definition_source: InterPro`
-    launders its provenance. The fetch script records the flags and refuses to judge; the
-    enrichers refuse to promote a flagged one. None of the 209 is flagged today, and that
-    is a fact about this release, not a property of the pipeline."""
-    data = json.loads(MISSING.read_text(encoding="utf-8"))
-    for acc, rec in data.items():
+def test_the_artefact_records_the_llm_flags_it_must_not_decide(api_entries):
+    """Both true and false flags must survive the provider projection (#92)."""
+    fixture = api_entries["fixture"]
+    assert (fixture["is_llm"], fixture["is_reviewed_llm"]) == (True, False)
+    assert [(b["llm"], b["checked"]) for b in fixture["description"]] == [(False, True), (True, False)]
+    for acc, rec in api_entries.items():
         for block in rec["description"]:
             assert "llm" in block and "checked" in block, f"{acc} lost its provenance flags"
         assert "is_llm" in rec and "is_reviewed_llm" in rec, acc
 
 
-def test_records_sourced_from_the_api_say_so_and_not_abstract():
+def test_records_sourced_from_the_api_say_so_and_not_abstract(api_records):
     """A record whose text came from the API but cites "IPR011598 abstract" claims to quote
     a release that does not contain it -- #344's defect in a new place, and #344 cost 407
     records their definition. Both enrichers must say `description (InterPro API; ...)`.
@@ -142,25 +173,12 @@ def test_records_sourced_from_the_api_say_so_and_not_abstract():
     skipped on every CI run, silently, while guarding 105 committed records (#454 review).
     """
     import audit_pfam_interpro as A
-    n_api = 0
-    # The two writers that emit this exact provenance marker write only InterPro- and
-    # Pfam-source directories.  Scoping by those writer-owned directories avoids reading
-    # every unrelated record; it is safe here because this check is about that marker,
-    # not about arbitrary CURIE prefixes.
-    paths = records_in_source_directories(
-        REPO / "data" / "traits", {"interpro", "pfam"}
-    )
-    for path in paths:
-        text = path.read_text(encoding="utf-8")
-        if "InterPro API; this entry ships no abstract" not in text:
-            continue
-        n_api += 1
+    for path, text in api_records.items():
         src = re.search(r"^definition_source: (.+)$", text, re.M).group(1)
         assert " abstract (" not in src, f"{path.name} claims to quote an absent abstract"
         assert "description (InterPro API" in src, src
         if "/pfam/" in str(path):
             assert A.DEF_SRC.search(text), f"{path.name} is invisible to audit-pfam-interpro"
-    assert n_api >= 100, f"only {n_api} records carry the API provenance"
 
 
 # ---------------------------------------------------------------------------------------
@@ -289,17 +307,11 @@ def test_sup_and_sub_close_up_for_chemistry_but_not_before_a_word():
     assert "Mn2+ serves" in got, got
 
 
-def test_no_dot_semicolon_or_weld_reaches_any_of_the_209():
-    """The corpus-wide sweep the earlier version of this file should have included. Every
-    shape below reached committed records once."""
-    if not MISSING.exists():
-        pytest.skip("artefact absent; run `just fetch-interpro-missing-abstracts`")
-    data = json.loads(MISSING.read_text(encoding="utf-8"))
+def test_no_dot_semicolon_or_weld_reaches_api_descriptions(api_entries, api_records):
     problems = []
-    for acc, rec in data.items():
-        text = clean_api_description(rec["description"], cap=1800)
-        if not text:
-            continue
+    for acc, text in _descriptions(api_entries, api_records, cap=1800):
+        if acc == "fixture":
+            assert "First. X2+ starts here." in text
         for pattern, name in ((r"\.\s*;", "dot-semicolon"),
                               (r"^\s*Synonym\(s\)", "synonym opener"),
                               (r"\b[A-Z][a-z]?\d\+?[a-z]{2,}\b", "formula welded to a word"),

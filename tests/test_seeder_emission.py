@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import sys
 
 import pytest
 import yaml
@@ -47,7 +48,6 @@ def _load(path):
       (`from yaml_emit import ...`) exactly as they do when run as scripts.
     """
     import importlib.util
-    import sys
 
     if str(SCRIPTS) not in sys.path:
         sys.path.insert(0, str(SCRIPTS))
@@ -262,3 +262,49 @@ def test_biolip_colliding_ligands_get_different_filenames():
         a = mod.target_path(_Lig(name))
         b = mod.target_path(_Lig(name.upper()))
         assert a != b, f"{name!r} and {name.upper()!r} write to the same file: {a.name}"
+
+
+def _force_options():
+    for seeder in sorted(SCRIPTS.glob("seed_*.py")):
+        for call in ast.walk(ast.parse(seeder.read_text(encoding="utf-8"))):
+            if isinstance(call, ast.Call) and any(
+                isinstance(arg, ast.Constant) and arg.value == "--force" for arg in call.args
+            ):
+                help_arg = next((kw.value for kw in call.keywords if kw.arg == "help"), None)
+                yield pytest.param(seeder, help_arg, id=seeder.stem)
+
+
+@pytest.mark.parametrize("seeder,help_arg", list(_force_options()))
+def test_force_help_explains_the_merge_and_definition_refresh(seeder, help_arg, monkeypatch, capsys):
+    """The introduction and the option description appear together in --help."""
+    assert isinstance(help_arg, ast.Name) and help_arg.id == "RESEED_FORCE_HELP"
+    module = _load(seeder)
+    monkeypatch.setattr(sys, "argv", [str(seeder), "--help"])
+    with pytest.raises(SystemExit) as exit_info:
+        module.main()
+    assert exit_info.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert module.RESEED_FORCE_HELP in help_text
+    assert "merge" in help_text and "curated" in help_text
+    assert "PTM_RESEED_REFRESH_DEFINITIONS" in help_text
+    assert "overwrit" not in help_text.lower()
+
+
+@pytest.mark.parametrize("name", ["seed_localstructuralfeature", "seed_secondary_structure"])
+def test_force_preview_describes_merging_existing_records(name, tmp_path, monkeypatch, capsys):
+    module = _load(SCRIPTS / f"{name}.py")
+    existing = tmp_path / "existing.yaml"
+    existing.write_text("unchanged")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    if name == "seed_localstructuralfeature":
+        monkeypatch.setattr(module, "TERMS", [module.TERMS[0]])
+        monkeypatch.setattr(module, "target_path", lambda entry: existing)
+    else:
+        monkeypatch.setattr(module, "build_records", lambda: [{"path": existing}])
+    monkeypatch.setattr(sys, "argv", [name, "--force"])
+    assert module.main() == 0
+    preview = capsys.readouterr().out.lower()
+    action, _, summary = preview.partition("\n")
+    assert "merge" in action and "merge" in summary
+    assert "overwrit" not in preview and "enrich the 8" not in preview
+    assert existing.read_text() == "unchanged"

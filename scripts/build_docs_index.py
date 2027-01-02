@@ -13,7 +13,7 @@ Output:
                                   axis and category. The shard manifest lists
                                   filter coverage so the browser can fetch only
                                   intersecting shards.
-  docs/data/detail/NNN.json     — bucketed sidecars holding every field the
+  docs/data/detail/NNN.json.gz  — bucketed sidecars holding every field the
                                   list + facet views don't need: the full
                                   definition, source attribution, source license,
                                   path, parent_traits, xrefs,
@@ -26,7 +26,7 @@ Output:
                                   make Pages deployment scale with corpus size). Each
                                   bucket is `{record_id: detail}`; the record
                                   stores its bucket path in `"df"` (e.g.
-                                  "detail/023.json"). This keeps the upfront
+                                  "detail/023.json.gz"). This keeps the upfront
                                   list/facet payload ~5× smaller than inlining
                                   everything.
   docs/data/graphs/NNN.json.gz  — bounded, lossless causal-graph buckets, fetched only
@@ -61,6 +61,7 @@ Record shape:
         "asc":   5,                          # annotation_score
         "fams":  ["Pfam:PF00244", ...],
         "src":   "UNIPROTKB_API",
+        "ref":   "PMID:12345",              # optional per-example citation
         "seq":   "MDDREDLVYQAK...",          # full amino-acid sequence
         # QUALIFIED examples load seq from the validated registry and also have:
         "seqsrc": "ProteinReference",
@@ -101,8 +102,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 CONTENT_COMPONENT = Path(__file__).resolve().parents[1] / "docs" / "record-content"
 sys.path.insert(0, str(CONTENT_COMPONENT))
 from facets import Facets, verify as verify_content_component  # noqa: E402
+from docs_detail import NEIGHBOR_BUCKETS, detail_files  # noqa: E402
 from docs_protein_sequences import ProteinSequenceRegistry  # noqa: E402
-from example_coordinates import localized_occurrences  # noqa: E402
 
 # The bucket count is calculated from serialized detail size. This target sits below the
 # post-build 1 MB hard budget so a successful build cannot require a multi-megabyte fetch.
@@ -425,10 +426,12 @@ def _project_example(ex: dict, trait_id: str = "", *,
     """Lean projection of a CanonicalExample suitable for the browser
     detail view. Skips empty fields to keep records.json small."""
     sequence_payload = {}
+    locations = ()
     if ex.get("qualification_status") == "QUALIFIED":
         if protein_sequences is None:
             raise ValueError(f"{record_path}: QUALIFIED example requires a protein sequence registry")
         sequence_payload = protein_sequences.project(ex, trait_id=trait_id, record_path=record_path)
+        locations = protein_sequences.checked_locations(ex, trait_id, record_path)
     proj: dict = {}
     if ex.get("protein_id"):
         proj["id"] = ex["protein_id"]
@@ -449,6 +452,8 @@ def _project_example(ex: dict, trait_id: str = "", *,
         proj["fams"] = list(ex["family_classifications"])
     if ex.get("source"):
         proj["src"] = ex["source"]
+    if ex.get("reference"):
+        proj["ref"] = ex["reference"]
     if ex.get("note"):
         proj["note"] = ex["note"]
     if ex.get("sequence"):
@@ -467,7 +472,7 @@ def _project_example(ex: dict, trait_id: str = "", *,
     # this record on this exact protein. Do not overlay the optional legacy
     # sequence: it is not the authoritative ProteinReference sequence.
     occurrences = []
-    for occurrence in localized_occurrences(ex, trait_id):
+    for occurrence in locations:
         ranges = [[r["start"], r["end"]] for r in occurrence.get("intervals") or []]
         positions = list(occurrence.get("residue_positions") or [])
         item = {key: occurrence[key] for key in (
@@ -514,6 +519,16 @@ def _chem_fields(data: dict) -> dict:
     return out
 
 
+def parent_edges(data: dict) -> list[list[str]]:
+    """Infer a predicate only for parents without an explicit relation."""
+    explicit = [(r["object"], r["predicate"]) for r in data.get("trait_relations") or []
+                if r.get("object") and r.get("predicate")]
+    typed = {target for target, _ in explicit}
+    inferred = [(p, parent_predicate(data["identifier"], p))
+                for p in data.get("parent_traits") or [] if p not in typed]
+    return [list(edge) for edge in dict.fromkeys(inferred + explicit)]
+
+
 def load_record(path: Path, *,
                 protein_sequences: ProteinSequenceRegistry | None = None) -> dict[str, Any] | None:
     try:
@@ -528,11 +543,18 @@ def load_record(path: Path, *,
     if not identifier:
         return None
     rel = path.relative_to(REPO_ROOT).as_posix()
+    label = data.get("label") or ""
+    definition = data.get("definition") or ""
+    marker = str(label).strip()
+    if marker in {"", "-", r"\N"}:
+        label = identifier
+        # Only remove a missing name in the two generated definition prefixes.
+        if marker:
+            definition = definition.removeprefix(f"The {marker}. ").removeprefix(f"{marker} — ")
     return {
         "id": identifier,
-        "label": (data.get("label") if str(data.get("label") or "").strip() not in {"", "-"}
-                  else identifier),
-        "def": truncate(data.get("definition") or ""),
+        "label": label,
+        "def": truncate(definition),
         "axis": data.get("trait_axis") or "",
         "cat": data.get("trait_category") or "",
         "src": infer_source(identifier, path),
@@ -541,13 +563,7 @@ def load_record(path: Path, *,
         "sta": data.get("mapping_status") or "",
         "pat": data.get("sequence_pattern") or None,
         "rs": data.get("residue_sequence") or None,
-        # Parent edges as [curie, biolink_predicate] pairs (subclass_of by
-        # default; member_of for family→clan / COG→category / signature→PDOC).
-        # Explicit trait_relations are appended with their own predicate.
-        "pt": ([[p, parent_predicate(identifier, p)]
-                for p in (data.get("parent_traits") or [])]
-               + [[r.get("object"), r.get("predicate")]
-                  for r in (data.get("trait_relations") or []) if r.get("object")]),
+        "pt": parent_edges(data),
         "xr": list(data.get("xrefs") or []),
         # Mapping-derived xrefs as [object, mapping_source, biolink_predicate].
         "mx": [[m.get("object"), m.get("mapping_source"), mx_predicate(m.get("mapping_source"))]
@@ -691,7 +707,7 @@ def detail_bucket_count(
 
 def write_detail(pairs: list[tuple[dict, dict]]) -> tuple[int, int, float, int]:
     """Write bucketed detail sidecars under docs/data/detail/, clearing stale
-    files first. Each record is hashed (stable md5 of its identifier) into a
+    plain and compressed files after writing their replacements. Each record is hashed (stable md5 of its identifier) into a
     dynamically calculated number of files; the record stores its bucket path in
     `rec["df"]` and each bucket is `{record_id: detail}`. Heavy
     example sequences ride along inside each detail's `ex`, so a detail view is
@@ -699,28 +715,28 @@ def write_detail(pairs: list[tuple[dict, dict]]) -> tuple[int, int, float, int]:
     # Validate and size the new layout before touching the previous usable build.
     bucket_count = detail_bucket_count(pairs)
     det_dir = OUT_DIR / "detail"
-    if det_dir.exists():
-        for old in det_dir.glob("*.json"):
-            old.unlink()
     det_dir.mkdir(parents=True, exist_ok=True)
 
     width = max(3, len(str(bucket_count - 1)))
     buckets: dict[str, dict[str, dict]] = {}
     for rec, detail in pairs:
         h = int(hashlib.md5(rec["id"].encode("utf-8")).hexdigest(), 16)
-        name = f"detail/{h % bucket_count:0{width}d}.json"
+        name = f"detail/{h % bucket_count:0{width}d}.json.gz"
         rec["df"] = name
+        rec["nb"] = h % NEIGHBOR_BUCKETS
         buckets.setdefault(name, {})[rec["id"]] = detail
 
     total = 0
     largest = 0
     for name, obj in buckets.items():
         path = OUT_DIR / name
-        with path.open("w", encoding="utf-8") as fh:
-            json.dump(obj, fh, separators=(",", ":"), ensure_ascii=False)
-        size = path.stat().st_size
+        raw = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        size = path.write_bytes(gzip.compress(raw, compresslevel=6, mtime=0))
         total += size
         largest = max(largest, size)
+    for old in detail_files(det_dir):
+        if old.relative_to(OUT_DIR).as_posix() not in buckets:
+            old.unlink()
     return len(pairs), len(buckets), total / (1024 * 1024), largest
 
 
@@ -808,7 +824,7 @@ def write_graphs(records: list[dict]) -> None:
     """Publish full existing causal assertions in bounded, lossless gzip sidecars.
 
     Graphs account for hundreds of MB of repeated evidence text. They are fetched
-    only for records with a populated graph; all other details stay ordinary JSON.
+    only for records with a populated graph, separately from the detail buckets.
     The compressed and expanded limits bound both network and browser memory use.
     """
     buckets: dict[str, dict] = {}
@@ -929,6 +945,8 @@ def main() -> int:
         print(f"  facet cube: {len(cube):,} of {MAX_CUBE_ROWS:,} rows")
     if skipped:
         print(f"Skipped {skipped} unparseable files")
+    if protein_sequences.skipped_occurrences:
+        print(f"Skipped {protein_sequences.skipped_occurrences} invalid trait coordinate claims", file=sys.stderr)
     return 0
 
 

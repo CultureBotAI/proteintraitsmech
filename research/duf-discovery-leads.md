@@ -286,7 +286,11 @@ the rebuilt frame's content digest
 `a640a2ea9f8d1f6a552f583531c50e2d98a38642534a2c028aea96878886dcc2`.
 
 What this guarantees: a rebuild at the same release with an identical payload binds
-whatever day it was built. A rebuild whose top-up differs, or any other change in
+whatever day it was built. The CATH stage records the SHA-256 of the bytes it read.
+Re-serializing the same content changes the source snapshot ID, row hashes, stage
+ID and rendered digest even when the discoveries are identical.
+
+A rebuild whose top-up differs, or any other change in
 sequences, features, release or absent list, still fails closed. So does a frame
 that lacks a sequence the CATH stage consumes, through the stage's own count
 contract and per-observation checks. A new frame needs a new, reviewed content pin.

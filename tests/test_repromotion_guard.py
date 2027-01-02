@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import importlib
 import pathlib
+import re
 import sys
 
 import pytest
+import yaml
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
@@ -136,128 +138,69 @@ def test_promoter_wrote_this_survives_a_malformed_history_entry():
 
 # --- the guard, end to end through the real CLI -------------------------------------------
 
-OBO = REPO / "data" / "raw" / "aro" / "aro.obo"
-pytestmark_obo = pytest.mark.skipif(
-    not OBO.exists(), reason="data/raw/aro/aro.obo absent (gitignored); run just fetch-aro")
+FAMILY = "ARO:9999001"
+OTHER = "ARO:9999002"
 
 
-@pytestmark_obo
-def test_a_repromote_REFUSES_records_it_did_not_write():
-    """The measured case, and it is not the latent one #204 describes.
+@pytest.fixture
+def run_family(tmp_path, monkeypatch, capsys):
+    """Exercise the CLI against two overlapping, invented families."""
+    monkeypatch.setattr(promote, "ARO_DIR", tmp_path)
+    monkeypatch.setattr(promote.E, "parse_obo", lambda _: {})
+    monkeypatch.setattr(promote.D, "obo_names", lambda _: {})
+    monkeypatch.setattr(promote.E, "ancestry", lambda terms, ident: {FAMILY, OTHER})
+    for family in (FAMILY, OTHER):
+        monkeypatch.setitem(promote.FAMILY_SNIPPETS, family, {
+            "reference": family, "det_res": f"Fixture text from {family}.",
+        })
 
-    That issue looked for records with more than one GRAPH and found none. The real shape
-    is more than one CONFIG claiming one graph. On ARO:3000076 a `--repromote` would
-    rewrite 1,599 records, and 1,346 of them hold a graph this config did not write --
-    every one reproducing from a different claiming config, none of them in #408's drifted
-    set. The default now refuses those and writes the other 253.
-    """
-    import re
-    import subprocess
-    out = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "promote_family_drafts.py"),
-         "--family", "ARO:3000076", "--repromote"],
-        capture_output=True, text=True, cwd=REPO)
-    assert out.returncode == 0, out.stdout[-800:]
-    refused = set(re.findall(r"REFUSED (ARO:\d+):", out.stdout))
-    assert len(refused) > 1_000, f"the guard refused only {len(refused)}"
-    assert "REFUSED (edited since promotion, or unverifiable)" in out.stdout
-    written = re.search(r"family ARO:3000076 .*?: ([\d,]+) records written", out.stdout)
-    assert written and 0 < int(written.group(1).replace(",", "")) < len(refused), (
-        "the guard must not refuse everything -- a re-promotion that can never run is not "
-        f"a safer re-promotion\n{out.stdout[-400:]}")
+    def run(*args, family=FAMILY, status=0):
+        monkeypatch.setattr(sys, "argv", ["promote_family_drafts.py", "--family", family,
+                                         "--repromote", *args])
+        code = promote.main()
+        out = capsys.readouterr().out
+        assert code == status, out
+        return out
+
+    return run
 
 
-@pytestmark_obo
-def test_repromote_edited_is_the_documented_way_through():
-    """The escape must actually escape, or curators will reach for `git checkout` instead."""
-    import re
-    import subprocess
-    out = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "promote_family_drafts.py"),
-         "--family", "ARO:3000076", "--repromote", "--repromote-edited"],
-        capture_output=True, text=True, cwd=REPO)
-    assert out.returncode == 0, out.stdout[-800:]
-    assert "REFUSED" not in out.stdout
-    written = re.search(r"family ARO:3000076 .*?: ([\d,]+) records written", out.stdout)
-    assert written and int(written.group(1).replace(",", "")) > 1_500, out.stdout[-400:]
+def _record(root, number, *, owner=FAMILY, edited=False, draft=False):
+    ident = f"ARO:{9900000 + number}"
+    path = root / f"{number:03}.yaml"
+    graph = {"graph_id": "resistance-draft" if draft else "resistance", "title": "Original"}
+    history = [] if draft else [promote.curation_entry({}, graph, owner)]
+    if edited:
+        graph["title"] = "Independent edit"
+    doc = {"identifier": ident, "label": f"Fixture {number}",
+           "mapping_status": "SEEDED" if draft else "REVIEWED",
+           "causal_graphs": [graph], "curation_history": history}
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
+    return path
 
 
-@pytestmark_obo
-def test_the_guard_leaves_the_corpus_alone_without_apply():
-    """Belt and braces on a test that runs the real promoter over the real corpus: a
-    dry-run must write nothing, or these tests are themselves the destructive path."""
-    import subprocess
-    before = subprocess.run(["git", "status", "--porcelain", "--", "data/traits"],
-                            capture_output=True, text=True, cwd=REPO).stdout
-    subprocess.run([sys.executable, str(REPO / "scripts" / "promote_family_drafts.py"),
-                    "--family", "ARO:3000076", "--repromote"],
-                   capture_output=True, text=True, cwd=REPO)
-    after = subprocess.run(["git", "status", "--porcelain", "--", "data/traits"],
-                           capture_output=True, text=True, cwd=REPO).stdout
-    assert before == after, "a dry run modified the corpus"
+@pytest.mark.parametrize("override", [False, True])
+def test_repromotion_writes_exactly_the_allowed_records(tmp_path, run_family, override):
+    owned = _record(tmp_path, 1)
+    edited = _record(tmp_path, 2, edited=True)
+    foreign = _record(tmp_path, 3, owner=OTHER)
+    before = {p: p.read_bytes() for p in (owned, edited, foreign)}
+    expected = set(before) if override else {owned}
+    refused = set() if override else {"ARO:9900002", "ARO:9900003"}
+    args = ["--repromote-edited"] if override else []
 
-
-@pytestmark_obo
-def test_a_written_record_CARRIES_the_hash_of_the_graph_it_got(tmp_path, monkeypatch):
-    """The forward-protection half, and nothing tested it: removing `graph` from the
-    `curation_entry` call left all eleven other tests green. A fingerprint that is checked
-    but never written protects exactly nothing, and every record promoted from now on
-    would have fallen back to the weak test forever.
-
-    Runs the real promoter with --apply against a COPY of one record, so the assertion is
-    about bytes on disk rather than about a return value.
-    """
-    import shutil
-    import yaml
-    src = REPO / "data" / "traits" / "function" / "resistance" / "aro"
-    # a record this family re-promotes cleanly today (not one of the 1,346 refused)
-    import re
-    import subprocess
-    probe = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "promote_family_drafts.py"),
-         "--family", "ARO:3000076", "--repromote"],
-        capture_output=True, text=True, cwd=REPO)
-    refused = set(re.findall(r"REFUSED (ARO:\d+):", probe.stdout))
-    sandbox = tmp_path / "aro"
-    sandbox.mkdir()
-    # SELECTED BY ANCESTRY, not just "the first re-promotable record". The first version
-    # took any `is_ours` record in the directory -- which need not be under this family at
-    # all, so the promoter's ancestry check skipped it and the run wrote nothing while
-    # every counter stayed 0. A test that exercises no code path reads exactly like one
-    # that passes.
-    import enrich_aro_resistance as E
-    terms = E.parse_obo(E.OBO)
-    chosen = None
-    for path in sorted(src.glob("*.yaml")):
-        text = path.read_text(encoding="utf-8")
-        m = re.search(r'^identifier:\s*"?(ARO:[^"\s]+)"?\s*$', text, re.M)
-        if not m or m.group(1) in refused:
-            continue
-        if "ARO:3000076" not in E.ancestry(terms, m.group(1)):
-            continue
-        if "graph_id: resistance\n" in text and "curator: edison-causal-graphs" in text:
-            chosen = path
-            break
-    assert chosen is not None, "no re-promotable in-family record found for the write path"
-    shutil.copy(chosen, sandbox / chosen.name)
-
-    monkeypatch.setattr(promote, "ARO_DIR", sandbox)
-    monkeypatch.setattr(sys, "argv", ["promote_family_drafts.py", "--family", "ARO:3000076",
-                                      "--repromote", "--apply"])
-    assert promote.main() == 0
-
-    doc = yaml.safe_load((sandbox / chosen.name).read_text(encoding="utf-8"))
-    graph = next(g for g in doc["causal_graphs"] if g["graph_id"] == "resistance")
-    # UNPACKED, not `recorded[0]`. The first version compared the whole tuple to a hash
-    # string and went red; the fix that only indexed it left `assert recorded is not None`
-    # in place, which a tuple satisfies unconditionally -- a vacuous assertion guarding the
-    # exact field this test exists for.
-    recorded, owner = promote.promoter_wrote_this(doc, "ARO:3000076")
-    assert recorded is not None, "the written record carries no emitted_hash"
-    assert owner == "ARO:3000076", f"the event does not name the writing family: {owner}"
-    assert recorded == promote.graph_fingerprint(graph), (
-        "the recorded hash does not match the graph actually written -- the fingerprint "
-        "would refuse this record on the next re-promotion")
+    preview = run_family(*args)
+    assert all(p.read_bytes() == original for p, original in before.items())
+    applied = run_family(*args, "--apply")
+    for output in (preview, applied):
+        assert set(re.findall(r"REFUSED (ARO:\d+):", output)) == refused
+        assert f": {len(expected)} records written" in output
+    assert {p for p in before if p.read_bytes() != before[p]} == expected
+    for path in expected:
+        doc = yaml.safe_load(path.read_text())
+        fingerprint, owner = promote.promoter_wrote_this(doc, FAMILY)
+        assert owner == FAMILY
+        assert fingerprint == promote.graph_fingerprint(doc["causal_graphs"][0])
 
 
 def test_another_familys_hash_is_not_read_as_our_own():
@@ -282,76 +225,104 @@ def test_our_own_hash_is_found_among_several_families():
     assert promote.promoter_wrote_this(doc, "ARO:3000076")[0] == "cls"
 
 
-@pytestmark_obo
-def test_A_then_B_then_A_does_not_refuse_its_own_write(tmp_path, monkeypatch):
-    """The stale-fingerprint bug, end to end on disk.
+def test_A_then_B_then_A_does_not_refuse_its_own_write(tmp_path, run_family):
+    path = _record(tmp_path, 1)
+    for family in (FAMILY, OTHER, FAMILY):
+        before = path.read_bytes()
+        output = run_family("--repromote-edited", "--apply", family=family)
+        assert ": 1 records written" in output
+        assert path.read_bytes() != before
+        doc = yaml.safe_load(path.read_text())
+        fingerprint, owner = promote.promoter_wrote_this(doc, family)
+        assert owner == family
+        assert fingerprint == promote.graph_fingerprint(doc["causal_graphs"][0])
 
-    `if event not in history: history.append(event)` looked like harmless dedup. Promote
-    with config A, then B, then A again: A's identical event is already present so it is
-    NOT re-appended, leaving B's event last while the disk holds A's graph. The next A run
-    then refuses its own writes as "edited" with nothing edited — a guard against silent
-    overwrites that instead silently blocks legitimate work.
+    assert [e["emitted_for"] for e in promote.promoter_events(doc)] == [OTHER, FAMILY]
+    assert ": 1 records written" in run_family()
 
-    Three real promotions against a sandboxed copy, then a fourth dry run that must find
-    nothing to refuse.
-    """
-    import re
-    import shutil
-    import yaml
 
-    src = REPO / "data" / "traits" / "function" / "resistance" / "aro"
-    import enrich_aro_resistance as E
-    terms = E.parse_obo(E.OBO)
-    NARROW, BROAD = "ARO:3000072", "ARO:3000076"        # ACT, and class C above it
-    chosen = None
-    for path in sorted(src.glob("*.yaml")):
-        text = path.read_text(encoding="utf-8")
-        m = re.search(r'^identifier:\s*"?(ARO:[^"\s]+)"?\s*$', text, re.M)
-        if not m:
-            continue
-        anc = E.ancestry(terms, m.group(1))
-        if NARROW in anc and BROAD in anc and "graph_id: resistance\n" in text:
-            chosen = path
-            break
-    assert chosen is not None, "no record claimed by both families; the scenario needs one"
+def test_repromotion_refreshes_its_event_before_later_edits(tmp_path, run_family):
+    path = _record(tmp_path, 1)
+    doc = yaml.safe_load(path.read_text())
+    legacy = promote.curation_entry({})
+    original = doc["curation_history"][0]
+    human = {"curator": "reviewer", "timestamp": "2026-12-21T00:00:00Z", "action": "Edit label"}
+    doc["curation_history"] = [legacy, original, human]
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
 
-    sandbox = tmp_path / "aro"
-    sandbox.mkdir()
-    shutil.copy(chosen, sandbox / chosen.name)
-    monkeypatch.setattr(promote, "ARO_DIR", sandbox)
+    assert ": 1 records written" in run_family("--apply")
+    first = path.read_bytes()
+    updated = yaml.safe_load(first)
+    event = promote.curation_entry({}, updated["causal_graphs"][0], FAMILY)
+    assert event["emitted_hash"] != original["emitted_hash"]
+    assert updated["curation_history"] == [legacy, event, human]
+    assert ": 1 records written" in run_family("--apply")
+    assert path.read_bytes() == first
 
-    def run(family, *extra):
-        monkeypatch.setattr(sys, "argv", ["promote_family_drafts.py", "--family", family,
-                                          "--repromote", "--repromote-edited", "--apply",
-                                          *extra])
-        return promote.main()
 
-    assert run(NARROW) == 0
-    assert run(BROAD) == 0
-    assert run(NARROW) == 0
+@pytest.mark.parametrize(("owned", "options", "rewrites", "blocked"), [
+    (25, [], 25, False),
+    (26, [], 26, True),
+    (25, ["--repromote-edited"], 27, True),
+    (26, ["--limit", "25"], 24, False),
+])
+def test_rewrite_threshold_counts_only_planned_writes(
+        tmp_path, run_family, owned, options, rewrites, blocked):
+    # Put a draft first so a refused run must also leave earlier drafts intact.
+    paths = [_record(tmp_path, 0, draft=True)]
+    paths.extend(_record(tmp_path, i + 1) for i in range(owned))
+    paths += [_record(tmp_path, 90, edited=True), _record(tmp_path, 91, owner=OTHER)]
+    before = {p: p.read_bytes() for p in paths}
+    preview = run_family(*options)
+    assert f"{rewrites} already-curated re-promoted" in preview
+    assert all(p.read_bytes() == old for p, old in before.items())
 
-    doc = yaml.safe_load((sandbox / chosen.name).read_text(encoding="utf-8"))
-    graph = next(g for g in doc["causal_graphs"] if g["graph_id"] == "resistance")
-    mine, owner = promote.promoter_wrote_this(doc, NARROW)
-    assert owner == NARROW, f"last writer should be {NARROW}, history says {owner}"
-    assert mine == promote.graph_fingerprint(graph), (
-        "the recorded hash is stale — the next run would refuse a write this promoter "
-        "itself just made")
+    if blocked:
+        refusal = run_family("--apply", *options, status=1)
+        assert f"would rewrite {rewrites} already-curated records against 1 draft" in refusal
+        assert all(p.read_bytes() == old for p, old in before.items())
+        options = [*options, "--force-repromote"]
+    result = run_family("--apply", *options)
+    assert f"{rewrites} already-curated re-promoted" in result
+    assert {p for p, old in before.items() if p.read_bytes() != old} == set(paths[:rewrites + 1])
 
-    # exactly one event per family, not one per distinct hash
-    events = promote.promoter_events(doc)
-    fams = [e.get("emitted_for") for e in events]
-    assert len(fams) == len(set(fams)), f"duplicate events per family: {fams}"
 
-    # and the proof: a fourth run, WITHOUT the escape hatch, refuses nothing
-    monkeypatch.setattr(sys, "argv", ["promote_family_drafts.py", "--family", NARROW,
-                                      "--repromote"])
-    import contextlib
-    import io
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        promote.main()
-    assert "REFUSED" not in buf.getvalue(), buf.getvalue()[-500:]
+@pytest.mark.parametrize("has_snippet", [False, True])
+def test_draft_caveat_follows_its_target_on_promotion(tmp_path, run_family, monkeypatch, has_snippet):
+    """Model the rpsE report with invented IDs and text, including reordered targets."""
+    import audit_reproducible
+
+    path = _record(tmp_path, 1, draft=True)
+    doc = yaml.safe_load(path.read_text())
+    first, second = "ARO:9999100", "ARO:9999101"
+    caveat = {"reference": doc["identifier"],
+              "notes": f"aro.obo asserts no participates_in between this determinant and {first}; "
+                       "verbatim snippet pending curation."}
+    if has_snippet:
+        caveat["snippet"] = "Original  source text."
+    doc["causal_graphs"][0].update(
+        nodes=[{"node_id": "mech0", "grounding": first}, {"node_id": "mech1", "grounding": second}],
+        edges=[{"subject": "determinant", "predicate_id": "RO:0000056", "object": "mech0",
+                "evidence": [caveat]},
+               {"subject": "determinant", "predicate_id": "RO:0000056", "object": "mech1",
+                "evidence": [{"reference": FAMILY, "notes": "Ordinary draft note."}]}],
+    )
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
+    cfg = promote.FAMILY_SNIPPETS[FAMILY]
+    cfg.update(mech={first: "First quote.", second: "Second quote."}, mech_res="Fixture.")
+    monkeypatch.setattr(promote.D, "parse_relations", lambda _: ([second, first], []))
+
+    assert "1 draft promoted" in run_family("--apply")
+    result = path.read_bytes()
+    graph = yaml.safe_load(result)["causal_graphs"][0]
+    expected = promote.promoted_graph_dict(doc["identifier"], doc["label"], [second, first], [], {}, cfg)
+    edge = next(e for e in expected["edges"] if e["object"] == "mech1")
+    edge["evidence"].append(caveat)
+    assert graph == expected
+    assert ": 1 records written" in run_family("--apply")
+    assert path.read_bytes() == result
+    _, counts, _ = audit_reproducible.audit({}, {}, tmp_path)
+    assert counts["reproduces"] == 1
 
 
 def test_repromote_edited_alone_is_refused_not_silently_ignored():

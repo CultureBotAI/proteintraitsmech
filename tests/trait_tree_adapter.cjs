@@ -70,6 +70,7 @@ test("manifest-only groups and slice-aware pagination over two shards", async ()
 test("hash lookup and a single detail bucket expose directed typed relations, deduplicated", async () => {
   const {adapter, calls} = fixture();
   assert.deepEqual(await adapter.record("test:0"), {
+    group: "SEQUENCE", categories: ["SEQ_DOMAIN"],
     id: "test:0", label: "Trait 0", url: "https://example.test/nested/browse.html#record=test%3A0",
     relations: [
       {predicate: "parent_traits", target: "Pfam:CL0036"},
@@ -100,4 +101,21 @@ test("served build canary recovers the alcohol dehydrogenase parent", {skip: !pr
   const record = await adapter.record("EC:1.1.1.1");
   assert.equal(record.label, "alcohol dehydrogenase");
   assert.ok(record.relations.some(r => r.predicate === "biolink:subclass_of" && r.target === "EC:1.1.1.-"));
+});
+
+test("without gzip, plain details still open and compressed records can be retried", async () => {
+  const {adapter, files} = fixture();
+  files.get("records.SEQUENCE.SEQ_DOMAIN.00.json")[1].df = "detail/119.json";
+  files.set("detail/119.json", {"test:1": {pt: ["old:parent"]}});
+  const native = globalThis.DecompressionStream;
+  try {
+    globalThis.DecompressionStream = undefined;
+    await assert.rejects(adapter.record("test:0"), {
+      code: "GZIP_UNAVAILABLE", message: /browser cannot open compressed record data/i
+    });
+    assert.equal((await adapter.record("test:1")).relations[0].target, "old:parent");
+  } finally {
+    globalThis.DecompressionStream = native;
+  }
+  assert.equal((await adapter.record("test:0")).id, "test:0");
 });

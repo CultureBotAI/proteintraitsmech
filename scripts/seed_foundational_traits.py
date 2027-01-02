@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import append_to_section, write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, append_to_section, write_record  # noqa: E402
 from structural_trait_curations import curate_seed  # noqa: E402
 from yaml_emit import folded, yaml_escape  # noqa: E402
 
@@ -10539,7 +10539,7 @@ def go_0016937_seed() -> tuple[Path, str | None]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true", help="write YAMLs (default: dry-run)")
-    ap.add_argument("--force", action="store_true", help="re-merge existing files")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     args = ap.parse_args()
 
     written = skipped = 0
@@ -10548,9 +10548,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: emit_record(spec), validate=True, dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, emit_record(spec), validate=True)
             written += 1
 
     # Also merge GO:0004085 alt_id into existing GO:0016937 record if not already present.
@@ -10560,8 +10559,7 @@ def main() -> int:
         existing_go = go_path.read_text(encoding="utf-8")
         if "GO:0004085" not in existing_go or args.force:
             go_updated = True
-            if args.apply:
-                write_record(go_path, go_seed, validate=True)
+            write_record(go_path, go_seed, validate=True, dry_run=not args.apply)
 
     n_cats = len({s.trait_category for s in SPECS})
     print(f"{len(SPECS)} foundational protein-trait records defined across {n_cats} categories.")

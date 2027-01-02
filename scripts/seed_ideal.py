@@ -24,7 +24,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import folded, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -77,7 +77,7 @@ def build_yaml(n_prot, examples):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     args = ap.parse_args()
     if not RAW.exists():
         print("missing data/raw/ideal/IDEAL.xml.gz; run `just fetch-ideal`",
@@ -121,9 +121,8 @@ def main() -> int:
     examples.sort(key=lambda x: (-len(x["feats"]), x["acc"]))
     path = OUT_DIR / "protean-segment-pros-ideal.yaml"
     exists = path.exists()
-    if args.apply and (not exists or args.force):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_record(path, build_yaml(n_prot, examples[:EXAMPLES_CAP]))
+    if not exists or args.force:
+        write_record(path, lambda: build_yaml(n_prot, examples[:EXAMPLES_CAP]), dry_run=not args.apply)
 
     print(f"IDEAL: 1 ProS trait ({IDENT}); {n_prot} IDEAL proteins with a ProS "
           f"motif (examples capped at {EXAMPLES_CAP}).")

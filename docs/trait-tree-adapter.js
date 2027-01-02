@@ -3,7 +3,7 @@
  * to preview against a different build. The default is the page's directory.
  * groups() -> [{id,label,count,children:[{id,label,count}]}]
  * records(axis,category,page=1) -> {items:[{id,label}],page,pages,total}
- * record(id) -> {id,label,url,relations:[{predicate,target}]} or null
+ * record(id) -> {id,label,group,categories,url,relations:[{predicate,target}]} or null
  * browse(axis?,category?) -> the corresponding record-browser URL.
  */
 "use strict";
@@ -27,6 +27,11 @@
       return existing;
     }
     const pending = (async () => {
+      if (file.endsWith(".json.gz") && typeof DecompressionStream !== "function") {
+        const error = new Error("This browser cannot open compressed record data. Use a browser with gzip decompression support (DecompressionStream).");
+        error.code = "GZIP_UNAVAILABLE";
+        throw error;
+      }
       const response = await fetchFile(new URL("data/" + file, site));
       if (!response.ok) throw new Error(`Could not load ${file} (HTTP ${response.status})`);
       const data = file.endsWith(".json.gz")
@@ -150,7 +155,8 @@
         throw new Error("Invalid typed trait relationship");
       distinct.set(JSON.stringify([predicate, target]), {predicate, target});
     }
-    return {id, label: row.label, url: browse() + "#record=" + encodeURIComponent(id), relations: [...distinct.values()]};
+    return {id, label: row.label, group: row.axis, categories: [row.cat],
+      url: browse() + "#record=" + encodeURIComponent(id), relations: [...distinct.values()]};
   }
 
   return {title: "ProteinTraitsMech", groupsPartitionRecords: true, groups, records, record, browse};

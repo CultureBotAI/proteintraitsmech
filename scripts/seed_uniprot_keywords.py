@@ -16,7 +16,7 @@ round4.md):
 Other keyword subtrees are out of scope for this round.
 
 Hierarchy comes from the `HI` path lines (Category: parent; …; this-keyword);
-`parent_traits` points to the immediate parent keyword when it is also seeded.
+`parent_traits` includes every immediate parent keyword that is also seeded.
 
 Input (fetch via `just fetch-uniprot-keywords`, gitignored):
   data/raw/uniprot_keywords/keywlist.txt  — one keyword per `//`-terminated block
@@ -34,7 +34,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from yaml_emit import folded, yaml_escape  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -42,6 +42,43 @@ RAW = REPO_ROOT / "data" / "raw" / "uniprot_keywords" / "keywlist.txt"
 TRAITS = REPO_ROOT / "data" / "traits"
 LICENSE = "CC-BY 4.0 (UniProt)"
 _SLUG_RE = re.compile(r"[^A-Za-z0-9]+")
+
+# Apply local copyedits only to these source accessions and phrases.
+_DEFINITION_EDITS = {
+    "KW-0114": (
+        ("3',5'- cyclic", "3',5'-cyclic"),
+    ),
+    "KW-0140": (
+        ("3',5'- cyclic", "3',5'-cyclic"),
+    ),
+    "KW-0147": (
+        ("N- acetylated", "N-acetylated"),
+        ("cysteines residues", "cysteine residues"),
+    ),
+    "KW-0148": (
+        ("most oygenic green organisms", "most green organisms that carry out oxygenic photosynthesis"),
+    ),
+    "KW-0373": (
+        ("hyaluronic acic", "hyaluronic acid"),
+    ),
+    "KW-0547": (
+        (
+            "a nucleoside consisting of a purine or pyrimidine base linked to ribose or "
+            "deoxyribose phosphates.",
+            "a nucleoside. A nucleoside consists of a purine or pyrimidine base linked to "
+            "ribose or deoxyribose.",
+        ),
+    ),
+    "KW-0608": (
+        ("binds or transport pigments", "binds or transports pigments"),
+    ),
+    "KW-0683": (
+        ("one of the active form of", "one of the active forms of"),
+    ),
+    "KW-0846": (
+        ("a tetrapyrrol ring structure (corrin ring)", "a corrin ring"),
+    ),
+}
 
 # Biological-process keyword names that denote an environmental / stress response.
 _ENV_RE = re.compile(
@@ -90,8 +127,9 @@ def parse_blocks(text: str):
     return out
 
 
-def immediate_parent(kw, name2ac):
-    """AC of the keyword's immediate parent, from the HI path in its category."""
+def immediate_parents(kw, name2ac):
+    """Collect distinct immediate parents across all paths in this category."""
+    parents = set()
     for path in kw["hi"]:
         if ":" not in path:
             continue
@@ -101,20 +139,23 @@ def immediate_parent(kw, name2ac):
         parts = [p.strip() for p in chain.split(";") if p.strip()]
         # last part is this keyword; the one before it is the parent
         if len(parts) >= 2 and parts[-2] in name2ac:
-            return name2ac[parts[-2]]
-    return None
+            parents.add(name2ac[parts[-2]])
+    return sorted(parents)
 
 
-def build_yaml(kw, axis, cat, parent_ac):
+def build_yaml(kw, axis, cat, parent_acs):
     lines = [f"identifier: UniProtKB-KW:{kw['ac']}",
              f"label: {yaml_escape(kw['name'])}"]
-    f = folded(kw["defn"] or kw["name"])
+    definition = kw["defn"]
+    for old, new in _DEFINITION_EDITS.get(kw["ac"], ()):
+        definition = definition.replace(old, new)
+    f = folded(definition or kw["name"])
     lines += [f"definition: {f[0]}", *f[1:]]
     lines += ["definition_source: UniProt Keywords (keywlist.txt)",
               f"trait_axis: {axis}", f"trait_category: {cat}",
               "term_kind: CLASS", "mapping_status: SEEDED"]
-    if parent_ac:
-        lines += ["parent_traits:", f"  - UniProtKB-KW:{parent_ac}"]
+    if parent_acs:
+        lines += ["parent_traits:"] + [f"  - UniProtKB-KW:{ac}" for ac in parent_acs]
     if kw["syn"]:
         lines.append("synonyms:")
         for s in dict.fromkeys(kw["syn"]):
@@ -129,7 +170,7 @@ def build_yaml(kw, axis, cat, parent_ac):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     args = ap.parse_args()
     if not RAW.exists():
         print("missing data/raw/uniprot_keywords/keywlist.txt; run "
@@ -137,22 +178,19 @@ def main() -> int:
         return 2
     kws = parse_blocks(RAW.read_text(encoding="utf-8", errors="replace"))
     routed = {kw["ac"]: (kw, *r) for kw in kws if (r := route(kw["cat"], kw["name"]))}
-    name2ac = {kw["name"]: kw["ac"] for kw in kws}
-    seeded = set(routed)
+    name2ac = {kw["name"]: kw["ac"] for kw in kws if kw["ac"] in routed}
 
     written = skipped = 0
     by_cat: dict[str, int] = {}
     for ac, (kw, axis, cat, subdir) in sorted(routed.items()):
-        parent = immediate_parent(kw, name2ac)
-        parent = parent if parent in seeded else None    # only link seeded parents
+        parents = immediate_parents(kw, name2ac)
         path = TRAITS / subdir / "uniprot_keywords" / f"{slug(kw['name'])}-{ac.lower()}.yaml"
         by_cat[cat] = by_cat.get(cat, 0) + 1
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: build_yaml(kw, axis, cat, parents), dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, build_yaml(kw, axis, cat, parent))
             written += 1
 
     print(f"UniProt Keywords: {len(routed)} keyword classes → {dict(sorted(by_cat.items()))}")

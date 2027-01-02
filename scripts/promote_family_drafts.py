@@ -7641,6 +7641,13 @@ def promoted_graph_dict(ident: str, label: str, mech: list, drug: list, names: d
                              "snippet": i["snippet"],
                              "notes": i.get("notes", "")} for i in e["evidence"]]
         edges.append(edge)
+    if skipped:
+        # Only prune extra nodes that lost their last incident edge on this member (#391).
+        dropped = {endpoint for subj, obj, _ in skipped for endpoint in (subj, obj)}
+        used = {edge[role] for edge in edges for role in ("subject", "object")}
+        extras = {node["node_id"] for node in cfg.get("extra_nodes", [])}
+        orphans = (dropped & extras) - used
+        nodes = [node for node in nodes if node["node_id"] not in orphans]
     # A dropped edge used to be invisible: the promoter reports records, not edges, so a
     # family author could reasonably believe all their edges were written (#188).
     for subj, obj, why in skipped:
@@ -8117,6 +8124,29 @@ def _edge(subject: str, predicate: str, predicate_id: str, obj: str, ref: str, s
 LEGACY_PROMOTION = "2026-07-21T00:00:00Z"
 
 
+def preserve_participation_caveats(graph: dict, previous: list[dict]) -> None:
+    """Keep the source limitation with its original reference, even if mechN changed."""
+    def associations(g):
+        targets = {n["node_id"]: n.get("grounding") for n in g.get("nodes") or []}
+        for edge in g.get("edges") or []:
+            if edge.get("subject") == "determinant" and edge.get("predicate_id") == "RO:0000056":
+                target = targets.get(edge.get("object"))
+                if target:
+                    yield target, edge
+
+    destinations = dict(associations(graph))
+    for old in previous:
+        if old.get("graph_id") not in OWNED_GRAPH_IDS:
+            continue
+        for target, edge in associations(old):
+            if target not in destinations:
+                continue
+            evidence = destinations[target]["evidence"]
+            for item in edge.get("evidence") or []:
+                if "aro.obo asserts no participates_in" in (item.get("notes") or "") and item not in evidence:
+                    evidence.append(item)
+
+
 def graph_fingerprint(graph: dict) -> str:
     """sha256 of a graph, over its canonical dump rather than its repr (#204).
 
@@ -8512,9 +8542,8 @@ def main() -> int:
     ap.add_argument("--drafts-only", action="store_true",
                     help="accepted for compatibility and now the DEFAULT; see --repromote")
     ap.add_argument("--force-repromote", action="store_true",
-                    help="bypass the #280 blast-radius refusal; rewrites every already-"
-                         "curated record under the family term, including ones curated "
-                         "by other configs")
+                    help="bypass only the rewrite count limit (#280), keeping the "
+                         "ownership and edit checks unless --repromote-edited is given")
     ap.add_argument("--repromote", action="store_true",
                     help="also rewrite this promoter's own existing `resistance` graphs "
                          "(needed after a config change). Off by default: rewriting a "
@@ -8584,42 +8613,10 @@ def main() -> int:
                   f"{args.family}: {', '.join(sorted(stray))}")
             return 1
 
-    # A pre-pass, because the guard is useless after the first write.
-    if args.repromote and args.apply and not args.force_repromote:
-        n_draft = n_repromote = 0
-        for pth in sorted(ARO_DIR.glob("*.yaml")):
-            text = pth.read_text(encoding="utf-8")
-            im = re.search(r'^identifier:\s*"?(ARO:[^"\s]+)"?\s*$', text, re.M)
-            if not im or args.family not in E.ancestry(terms, im.group(1)):
-                continue
-            if only and im.group(1) not in only:
-                continue                # --only shrinks the blast radius the guard measures
-            lm = re.search(r'^label:\s*"?(.+?)"?\s*$', text, re.M)
-            if config_for(args.family, im.group(1), lm.group(1) if lm else "", text) is None:
-                continue
-            if "graph_id: resistance-draft" in text:
-                n_draft += 1
-            elif ("graph_id: resistance\n" in text
-                  and "curator: edison-causal-graphs" in text):
-                n_repromote += 1
-        # Refuse when the rewrite dwarfs the actual work. 5,036-vs-8 was three orders of
-        # magnitude; a legitimate config change touching its own family is the same order.
-        if n_repromote > max(25, 5 * n_draft):
-            print(f"REFUSING --repromote: it would rewrite {n_repromote:,} already-curated "
-                  f"records against {n_draft:,} draft(s) under {args.family}.")
-            print("  Family terms are deep ancestors, so this set includes records curated "
-                  "by OTHER, more specific configs (#280).")
-            print("  If that is genuinely intended, re-run with --force-repromote.")
-            print("  NOTE: that count is what this run REACHES, not what it would write. "
-                  "The #204 guard refuses records whose graph this config did not write, "
-                  "so the actual write set is smaller -- 253 of these 1,599 on "
-                  "ARO:3000076 when measured. Today every one of those refusals comes "
-                  "from the LEGACY test (the record predates `emitted_for` and its graph "
-                  "is not what this config emits); the ownership test fires only once a "
-                  "record has been re-promoted under this code. --force-repromote lifts "
-                  "THIS check only, not the #204 guard.")
-            return 1
-
+    # Defer writes only when the size guard can veto the run. Its counts must
+    # reflect the same ownership, edit and limit decisions as the preview.
+    check_size = args.repromote and args.apply and not args.force_repromote
+    pending = []
     promoted = repromoted = skip_done = skip_nodraft = skip_excluded = 0
     skip_edited = 0
     skip_unreadable = 0
@@ -8771,6 +8768,7 @@ def main() -> int:
         # is for.
         existing = next((g for g in (doc.get("causal_graphs") or [])
                          if g.get("graph_id") == "resistance"), None)
+        preserve_participation_caveats(graph, doc.get("causal_graphs") or [])
         recorded, last_owner = promoter_wrote_this(doc, args.family)
         if existing is not None:
             # OWNERSHIP FIRST. Testing `recorded` first meant a family that had EVER
@@ -8813,23 +8811,24 @@ def main() -> int:
         graphs.append(graph)
         history = list(doc.get("curation_history") or [])
         event = curation_entry(record_cfg, graph, args.family)
-        # REPLACE this family's previous event, never dedup-and-skip. `if event not in
-        # history` looked harmless and made the fingerprint go stale: promote with config
-        # A, then B, then A again, and A's identical event is already present so it is not
-        # re-appended -- leaving B's event last while the disk holds A's graph. The next A
-        # run then refuses its own writes as "edited" with nothing edited. Keying on
-        # (curator, emitted_for) also keeps exactly one event per family instead of one per
-        # distinct hash.
-        history = [e for e in history
-                   if not (isinstance(e, dict)
-                           and e.get("curator") == "edison-causal-graphs"
-                           and e.get("emitted_for") == args.family)]
-        history.append(event)
+        # Refresh the current owner's event in place, before any later human edits.
+        # A takeover (A -> B -> A) must still make A the latest promoter for #204.
+        slots = [i for i, e in enumerate(history)
+                 if isinstance(e, dict) and e.get("curator") == "edison-causal-graphs"
+                 and e.get("emitted_for") == args.family]
+        if slots and last_owner in (None, args.family):
+            history[slots.pop()] = event
+        else:
+            history.append(event)
+        for index in reversed(slots):  # retire any superseded entries for this family
+            del history[index]
         new = RIO.replace_block(text, "causal_graphs", "\n".join(_dump({"causal_graphs": graphs})))
         new = RIO.replace_block(new, "curation_history",
                                 "\n".join(_dump({"curation_history": history})))
         new = re.sub(r"^mapping_status: SEEDED$", "mapping_status: REVIEWED", new, flags=re.M)
-        if args.apply:
+        if check_size:
+            pending.append((pth, new))
+        elif args.apply:
             pth.write_text(new, encoding="utf-8")
         promoted += 1
         repromoted += 0 if is_draft else 1
@@ -8842,6 +8841,15 @@ def main() -> int:
     # reporting both as "drafts promoted" is how a re-run of an already-curated family
     # reads as if 232 drafts existed. Say which is which.
     fresh = promoted - repromoted
+    if check_size and repromoted > max(25, 5 * fresh):
+        print(f"REFUSING --repromote: it would rewrite {repromoted:,} already-curated "
+              f"records against {fresh:,} draft(s) under {args.family}.")
+        print("  Nothing written. Use --only to narrow the selection or --force-repromote "
+              "to lift only the size limit.")
+        return 1
+    for pth, new in pending:
+        pth.write_text(new, encoding="utf-8")
+
     print(f"family {args.family} ({fam_name}): {promoted:,} records written "
           f"({fresh:,} draft{'' if fresh == 1 else 's'} promoted to REVIEWED, "
           f"{repromoted:,} already-curated re-promoted)")

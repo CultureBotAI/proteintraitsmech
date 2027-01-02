@@ -90,12 +90,13 @@ first). Absence of `qualification_status` means `LEGACY_UNVERIFIED`.
 
 ### 2. Refresh the candidate queue
 
-Check the three provider artifacts first — all are gitignored and regenerable, so
+Check the local provider files first — all are gitignored and regenerable, so
 a fresh checkout has none of them:
 
 ```bash
 ls -l data/raw/align_cache/residue_frame.json \
       data/raw/align_cache/interpro_frame.json \
+      data/raw/align_cache/interpro_grouped_locations.json \
       data/profiles/profiles.jsonl
 ```
 
@@ -104,13 +105,21 @@ network-bound part of this workflow — `fetch_interpro_frame.py`'s own docstrin
 puts its crawl at 15,120 protein calls. Regenerating them is a batch: canary one
 before fanning out, and get authorization first.
 
+The compact InterPro frame needs a complete stamp for the organism panel. The
+audit also runs without the grouped frame; if that file is present, its stamp
+must match. To certify an older finished crawl offline you need both files: run
+`just certify-interpro-frame`, and only if it confirms full coverage run
+`just certify-interpro-frame --apply` to stamp them. This changes their byte
+digests. If targets are missing, finish the crawl first.
+Use `--allow-incomplete-interpro-frame` only for diagnostics.
+
 ```bash
 just audit-uniprot-grounding
 ```
 
 Read-only once its inputs exist. Writes
-`reports/uniprot-grounding/candidates.jsonl` (gitignored) from the three provider
-artifacts and their release stamps. Candidacy is derived from what the providers
+`reports/uniprot-grounding/candidates.jsonl` (gitignored) from the provider
+files and their release stamps. Candidacy is derived from what the providers
 assert about the protein, not from sequence similarity.
 
 ### 3. Find the record's alternatives, and choose the organism
@@ -144,9 +153,9 @@ just select-uniprot-review-batch <BATCH_ID> --source <NAMESPACE> \
   --prefer-taxon NCBITaxon:243232   # E. coli K-12, B. subtilis 168, M. jannaschii
 ```
 
-Repeats form an unordered *set*, not a priority list — every preferred organism
-shares one rank, so this cannot express "E. coli first, archaeon second". The
-manifest records `preferred_taxon_ids` and
+Repeat `--prefer-taxon` in priority order. The first occurrence of each
+organism determines its rank. In this example, E. coli K-12 comes first,
+then B. subtilis 168, then M. jannaschii. The manifest records `preferred_taxon_ids` and
 `shard_selected_records_led_by_preferred_taxon`, and the run prints the same
 count, so a preference that matched nothing is visible before you `--apply`
 rather than only to whoever opens the manifest later. Two things to be honest
