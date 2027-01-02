@@ -3273,6 +3273,18 @@ def _validate_sifts(
     return findings
 
 
+def occurrence_evidence(
+    occurrence: Mapping[str, Any],
+    evidence_registry: Mapping[str, Mapping[str, Any]] | None,
+) -> Mapping[str, Any]:
+    """Leave missing or malformed evidence to the ordinary occurrence validator."""
+    evidence_id = occurrence.get("source_evidence_id")
+    if not isinstance(evidence_id, str) or evidence_registry is None:
+        return {}
+    evidence = evidence_registry.get(evidence_id)
+    return evidence if isinstance(evidence, Mapping) else {}
+
+
 def _validate_occurrence_evidence(
     occurrence: Mapping[str, Any],
     evidence_registry: Mapping[str, Mapping[str, Any]] | None,
@@ -3459,10 +3471,10 @@ def _validate_occurrence(
 
     if reference is None:
         return findings
+    evidence = occurrence_evidence(occurrence, evidence_registry)
     if isinstance(trait_id, str) and trait_id.startswith("proteintraitsmech:ELIFE109154_"):
         from elife_metallophore_grounding import record_errors
 
-        evidence = (evidence_registry or {}).get(occurrence.get("source_evidence_id"), {})
         findings.extend(_finding(code, message, **context) for code, message in
                         record_errors(dict(record), dict(reference), dict(evidence)))
     sequence = reference.get("sequence")
