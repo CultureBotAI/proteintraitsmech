@@ -330,3 +330,12 @@ def test_added_definition_layer_invalidates_the_source_fact(pipeline):
     assert "iedb_record_source_mismatch" in {f.code for f in findings}
     with pytest.raises(ValueError, match="record meaning"):
         provider.resolve_occurrence(record, refs[row["protein_id"]], row["record_path"])
+
+
+def test_validator_requires_the_pinned_iedb_fact_even_with_a_fresh_evidence_id(pipeline):
+    assert ground.main(pipeline["resolve_args"]) == 0
+    evidence = _rows(pipeline["evidence"])[0]
+    evidence["provider_entry_sha256"] = "f" * 64
+    evidence["evidence_id"] = validator.compute_evidence_id(evidence)
+    findings = validator.validate_grounding_evidence(evidence, path=pipeline["evidence"], line=1)
+    assert "iedb_source_contract" in {f.code for f in findings}

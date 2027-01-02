@@ -297,3 +297,16 @@ def test_durable_outputs_cannot_replace_the_registered_native_source(pipeline):
     args = pipeline["promote_args"] + ["--durable-evidence-registry", str(path), "--apply"]
     assert ground.main(args) != 0 and path.read_bytes() == before
     assert not pipeline["durable_registry"].exists()
+
+
+@pytest.mark.parametrize("pipeline", ["InterPro:IPR000055", "CATH:1.10.10.1230"], indirect=True)
+def test_validator_requires_the_pinned_native_fact_even_with_a_fresh_evidence_id(pipeline):
+    row = resolve(pipeline)
+    evidence = row["grounding_evidence_rows"][0]
+    evidence["intervals"][0]["end"] += 1
+    evidence["evidence_id"] = validator.compute_evidence_id(evidence)
+    findings = validator.validate_grounding_evidence(evidence, path=pipeline["evidence"], line=1)
+    codes = {f.code for f in findings}
+    assert "interpro_native_source_contract" in codes
+    if row["trait_id"].startswith("CATH:"):
+        assert {"cath_provider_receipt_required", "cath_release_mismatch"} <= codes
