@@ -1153,3 +1153,61 @@ def test_audit_refuses_a_residue_frame_stamped_incomplete(tmp_path, meta, refuse
     else:
         _audit(tmp_path, traits, residue, interpro, profiles)
 
+
+def test_grounding_guide_limits_ungrouped_warning_to_localized_matches(tmp_path):
+    traits, residue, compact, profiles = _inputs(tmp_path)
+    frame = json.loads(compact.read_text())
+    # Give the whole-protein and localized fixtures identical intervals.
+    frame["proteins"]["Q11111"]["PANTHER:PTHR00001"] = frame["proteins"]["Q54321"]["Pfam:PF00001"]
+    _json(compact, frame)
+    _, rows, blocked = _audit(tmp_path, traits, residue, compact, profiles)
+    ungrouped = {b.protein_id for b in blocked if b.reason == "UNGROUPED_INTERPRO_LOCATIONS"}
+    assert ungrouped == {"UniProtKB:Q54321"}
+    scopes = {row["protein_id"]: row["scope"] for row in rows}
+    assert scopes["UniProtKB:Q54321"] == "LOCALIZED"
+    assert scopes["UniProtKB:Q11111"] == "WHOLE_PROTEIN"
+
+    guide = (REPO / ".claude/skills/ground-protein-example/SKILL.md").read_text()
+    step = guide.split("### 2.", 1)[1].split("### 3.", 1)[0]
+    for term in ("UNGROUPED_INTERPRO_LOCATIONS", "LOCALIZED", "WHOLE_PROTEIN"):
+        assert term in step
+
+
+def test_grounding_guide_certifies_only_the_finished_panel_before_audit(tmp_path):
+    import fetch_interpro_frame as fetch
+
+    traits, residue, compact, profiles = _inputs(tmp_path)
+    _record(traits, "site.yaml", "identifier: fixture:SITE\ntrait_axis: STRUCTURE\n"
+            "trait_category: STRUCT_ACTIVE_SITE\ncanonical_examples:\n"
+            "- protein_id: UniProtKB:P12345\n")
+    grouped = tmp_path / "grouped.json"
+    targets = fetch.target_proteins(traits)
+    assert "P12345" in targets
+    for path in (compact, grouped):
+        _json(path, sidecar.wrap("proteins", {acc: {} for acc in targets}, "InterPro", "109.0"))
+
+    def audit_panel():
+        return _audit(tmp_path, traits, residue, compact, profiles, interpro_grouped_frame=grouped)
+
+    with pytest.raises(A.AuditInputError, match="not stamped complete"):
+        audit_panel()
+    assert fetch.certify(compact, grouped, targets, fetch.ACCESSION_TARGET_SET, True) == 0
+    with pytest.raises(A.AuditInputError, match="accession-list"):
+        audit_panel()
+    assert fetch.certify(compact, grouped, targets, fetch.PANEL_TARGET_SET, True) == 0
+    audit_panel()
+
+    guide = (REPO / ".claude/skills/ground-protein-example/SKILL.md").read_text()
+    step = guide.split("### 2.", 1)[1].split("### 3.", 1)[0]
+    recipe = "certify-interpro-frame"
+    assert f"{recipe} *args:" in (REPO / "justfile").read_text()
+    assert step.index(f"just {recipe} --apply") < step.index("just audit-uniprot-grounding")
+    flag = "--allow-incomplete-interpro-frame"
+    for text in (step, A.parser().format_help()):
+        assert flag in text and "diagnostics only" in " ".join(text.lower().split())
+    assert "--accessions" in step and "interpro_grouped_locations.json" in step
+    for field in ("_meta.release", "_meta.count", "target_set", "targets_sha256"):
+        assert field in step
+    boundaries = " ".join(guide.split("## Boundaries", 1)[1].split("## Read", 1)[0].split())
+    assert "Dry-run by default at every stage" not in boundaries
+    assert "audit and resolve" in boundaries.lower() and "without `--apply`" in boundaries

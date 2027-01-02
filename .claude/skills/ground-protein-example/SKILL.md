@@ -1,6 +1,6 @@
 ---
 name: ground-protein-example
-description: Add a release-pinned canonical protein example, with source-asserted trait coordinates, to ProteinTraitsMech trait records through the fail-closed candidate to resolve to review to promote workflow. Use when asked to add/ground/qualify a protein exemplar for a record, to prefer a bacterial or archaeal exemplar, or to get trait coordinates onto a named trait. Read-only and dry-run by default; promotion requires separate explicit human authorization.
+description: Add a release-pinned canonical protein example, with source-asserted trait coordinates, to ProteinTraitsMech trait records through the fail-closed candidate to resolve to review to promote workflow. Use when asked to add/ground/qualify a protein exemplar for a record, to prefer a bacterial or archaeal exemplar, or to get trait coordinates onto a named trait. Audit and resolution write staging files. Promotion requires separate explicit human authorization.
 allowed-tools: Bash, Read, Grep, Glob
 metadata:
   category: grounding
@@ -34,8 +34,8 @@ which durable claims are hard debt, and what is blocked.
 - **`seed_uniprot.py` is retired**, and `fetch_uniprot_examples.py` /
   `suggest_canonical_examples.py` write candidate ledgers only. A new canonical
   example enters the corpus solely through the workflow below.
-- **Dry-run by default at every stage, and the stages are not equally
-  consequential.** `--apply` on select, fetch, and finalize writes only
+- **Audit and resolve write staging files without `--apply`.**
+  `--apply` on select, fetch, and finalize writes only
   gitignored staging under `reports/uniprot-grounding/` (`.gitignore:38`) plus
   its receipt. Only `promote --apply` mutates `data/traits/` and the durable
   registries under `data/grounding/`. Promotion requires explicit human
@@ -100,24 +100,30 @@ ls -l data/raw/align_cache/residue_frame.json \
       data/profiles/profiles.jsonl
 ```
 
-Any that are missing must be produced before the audit can run, and *that* is the
+The grouped file is optional for the audit. Producing missing inputs is the
 network-bound part of this workflow — `fetch_interpro_frame.py`'s own docstring
 puts its crawl at 15,120 protein calls. Regenerating them is a batch: canary one
 before fanning out, and get authorization first.
 
-The compact InterPro frame needs a complete stamp for the organism panel. The
-audit also runs without the grouped frame; if that file is present, its stamp
-must match. To certify an older finished crawl offline you need both files: run
-`just certify-interpro-frame`, and only if it confirms full coverage run
-`just certify-interpro-frame --apply` to stamp them. This changes their byte
-digests. If targets are missing, finish the crawl first.
-Use `--allow-incomplete-interpro-frame` only for diagnostics.
+The compact InterPro frame needs a complete organism-panel stamp. If the
+grouped file is present, check that `_meta.release`, `target_set`, `targets`
+and `targets_sha256` agree. Without it, multiple intervals on a `LOCALIZED`
+match can trigger `UNGROUPED_INTERPRO_LOCATIONS`. That warning does not
+apply to `WHOLE_PROTEIN` matches.
+
+For an older finished crawl, run `just certify-interpro-frame` offline.
+Certification requires **both** files, the same nonempty InterPro release,
+each `_meta.count` matching its protein map, and every panel target in both.
+Do not use `--accessions` for the panel. Finish any missing coverage first.
+After a successful check, `just certify-interpro-frame --apply` stamps the
+files and changes their byte digests. Reserve
+`--allow-incomplete-interpro-frame` for diagnostics only.
 
 ```bash
 just audit-uniprot-grounding
 ```
 
-Read-only once its inputs exist. Writes
+Check stderr for a stale panel digest even when the audit succeeds. The audit writes
 `reports/uniprot-grounding/candidates.jsonl` (gitignored) from the provider
 files and their release stamps. Candidacy is derived from what the providers
 assert about the protein, not from sequence similarity.
