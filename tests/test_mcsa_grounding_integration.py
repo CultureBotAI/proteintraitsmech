@@ -191,13 +191,18 @@ def test_embedded_producer_claims_are_recomputed_from_the_trusted_source(pipelin
     assert row["grounding_evidence"]["provider_entry_sha256"] != "f" * 64
 
 
-def test_unidentified_candidate_receives_its_id_after_coordinate_resolution(pipeline):
+@pytest.mark.parametrize("relative", [False, True])
+def test_unidentified_candidate_receives_its_id_after_coordinate_resolution(pipeline, relative):
+    path = pipeline["candidate"]["record_path"]
+    if relative:
+        pipeline["candidate"]["record_path"] = path.removeprefix("data/traits/")
     pipeline["candidate"].pop("candidate_id")
     pipeline["candidate"].pop("residue_positions")
     _jsonl(pipeline["queue"], [pipeline["candidate"]])
     assert ground.main(pipeline["resolve_args"]) == 0
     row = _rows(pipeline["resolved"])[0]
     assert row["qualification_status"] == "QUALIFIED", row["reasons"]
+    assert row["record_path"] == path
     assert row["candidate_id"] == ground.derive_candidate_id(row)
     _approve(pipeline)
     assert ground.main(pipeline["promote_args"]) == 0

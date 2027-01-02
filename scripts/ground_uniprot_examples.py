@@ -2187,7 +2187,7 @@ def _resolve_occurrence(
             )
 
             try:
-                path = _display_path(_stored_path(candidate["record_path"]))
+                path = candidate["record_path"]
                 fact, exact_occurrence, exact_evidence = resolve_occurrence(record, reference, path)
                 if intervals and intervals != exact_occurrence["intervals"]:
                     reasons.append("mismatch:iedb_peptide_intervals")
@@ -2230,7 +2230,7 @@ def _resolve_occurrence(
             )
 
             try:
-                path = _display_path(_stored_path(candidate["record_path"]))
+                path = candidate["record_path"]
                 fact, exact_occurrence, exact_evidence = resolve_occurrence(record, reference, path)
                 if positions and positions != exact_occurrence["residue_positions"]:
                     reasons.append("mismatch:mcsa_native_residues")
@@ -2790,6 +2790,7 @@ def _resolve_candidate(
         reasons.append("missing_or_invalid:protein_id")
     try:
         record_path = _safe_record_path(row.get("record_path"), traits_root)
+        row["record_path"] = _display_path(record_path)
         record, record_text, record_sha = _record_facts(record_path, context)
         authoritative_id = _clean_text(record.get("identifier"))
         if trait_id and authoritative_id != trait_id:
@@ -2860,8 +2861,6 @@ def _resolve_candidate(
             reasons.append("invalid:whole_protein_scope_for_uniprot_fragment")
         elif fragment is None:
             reasons.append("missing:uniprot_fragment_status_for_whole_protein")
-    if record_path:
-        row["record_path"] = _display_path(record_path)
     row["trait_id"] = trait_id
     row["protein_id"] = protein_id
     if record_sha:
