@@ -663,6 +663,13 @@ def _union_list_keys(existing: str, fresh: str, out: str) -> str:
         original = extract_block(existing, key)
         if merged == old_val and original:
             block = original
+        elif (original and merged[:len(old_val)] == old_val
+              and re.match(r"^[^:\n]+:[ \t]*\n *- ", original)):
+            # Keep comments, quotes and layout when the old items form a prefix.
+            tail = yaml.safe_dump({key: merged[len(old_val):]}, sort_keys=False,
+                                  allow_unicode=True, width=100)
+            body, end, rest = original.partition("\n...")
+            block = append_to_section(body, key, tail) + ("..." + rest if end else "")
         else:
             block = yaml.safe_dump({key: merged}, sort_keys=False, allow_unicode=True, width=100)
             match = re.search(r"^( *)- ", original or "", re.MULTILINE)

@@ -1730,3 +1730,27 @@ def test_default_promote_sibling_prefers_stem_prefixed_batch_registries(tmp_path
         is None
     )
 
+
+def test_reseed_append_stays_inside_the_document():
+    old = 'xrefs:\n  - "A:1"  # keep\n...\n'
+    result = merge_on_reseed(old, "xrefs:\n- B:2\n")
+    assert result == old.replace("...", "  - B:2\n...")
+    assert yaml.safe_load(result) == {"xrefs": ["A:1", "B:2"]}
+
+
+@pytest.mark.parametrize("indent", ["  ", ""])
+def test_forced_reseed_appends_without_reformatting_existing_list(tmp_path, indent):
+    from record_io import write_record
+
+    record = tmp_path / "example.yaml"
+    original = ("identifier: EX:1\nxrefs:\n"
+                f'{indent}- "A:1"  # retain this note\n{indent}- B:2\n'
+                "license: CC0\n")
+    record.write_text(original)
+    fresh = "identifier: EX:1\nxrefs:\n- A:1\n- B:2\n- C:3\nlicense: CC0\n"
+    write_record(record, fresh)
+    expected = original.replace("license:", f"{indent}- C:3\nlicense:").encode()
+    assert record.read_bytes() == expected
+    assert yaml.safe_load(expected)["xrefs"] == ["A:1", "B:2", "C:3"]
+    write_record(record, fresh)
+    assert record.read_bytes() == expected
