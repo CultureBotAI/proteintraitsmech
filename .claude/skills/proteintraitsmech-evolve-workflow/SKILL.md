@@ -202,14 +202,27 @@ workflow and must be rechecked against current source before changing a binding:
 - Grounding uses candidate → fetch pinned registry → resolve → adjudicate → promote; source-asserted coordinates and --require-qualified are required. Do not replace pipeline with plain accession insertion.
 - edison-causal-graphs says SEEDED→REVIEWED, while canonical curate-yaml-record reserves REVIEWED for human review. Preserve native status until authoritative rule is resolved; never claim human review from an agent pass.
 
-Verified local inspection: 5fb7dccec4f1d7d5319362963c3de46be98ebbf2. This records an inspected
-local revision, not a claim about the current published default branch.
-
-Run profile validation from the verified CLAW checkout, with its interpreter
-and current source on PYTHONPATH (do not assume a global console command exists):
+Run this from the ProteinTraitsMech root. It uses the same `CLAW_SRC` default
+as `just new-history`. For a different verified Claw checkout, set `CLAW_SRC`
+to its `src` directory. The command uses that checkout's virtual environment.
 
 ```bash
-PYTHONPATH="/Users/marcin/Documents/VIMSS/ontology/KG-Hub/KG-Microbe/culturebotai-claw/src" "/Users/marcin/Documents/VIMSS/ontology/KG-Hub/KG-Microbe/culturebotai-claw/.venv/bin/python" -m kg_microbe_workflows validate --profile "/Users/marcin/Documents/VIMSS/ontology/Mechs/proteintraitsmech/workflow/mech-workflow.yaml" --parent "/Users/marcin/Documents/VIMSS/ontology/Mechs/proteintraitsmech/workflow/parent/mech-cycle.yaml" --schema "/Users/marcin/Documents/VIMSS/ontology/Mechs/proteintraitsmech/workflow/parent/workflow.yaml"
+(
+  claw_src="${CLAW_SRC:-../culturebotai-claw/src}"
+  python="$claw_src/../.venv/bin/python"
+  if [[ ! -f "$claw_src/kg_microbe_workflows/__main__.py" || ! -x "$python" ]]; then
+    echo "Set CLAW_SRC to the verified Claw checkout's src directory and install its .venv." >&2
+    exit 1
+  fi
+  if [[ ! -f workflow/mech-workflow.yaml ]]; then
+    echo "Run from the ProteinTraitsMech root containing workflow/mech-workflow.yaml." >&2
+    exit 1
+  fi
+  PYTHONPATH="$claw_src" "$python" -m kg_microbe_workflows validate \
+    --profile workflow/mech-workflow.yaml \
+    --parent workflow/parent/mech-cycle.yaml \
+    --schema workflow/parent/workflow.yaml
+)
 ```
 
 After deployment, use the installed reviewed CLAW source path recorded in the

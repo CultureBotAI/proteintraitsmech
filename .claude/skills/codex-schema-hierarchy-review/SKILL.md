@@ -21,12 +21,21 @@ codex plugin) as a read-only analysis, and persists a structured review using
 
 ## Edge-typing policy (important)
 
-Trait↔trait and trait↔entity relationships are typed with the **Biolink Model
-first**, exactly as [KG-Microbe](file:///Users/marcin/Documents/VIMSS/ontology/KG-Hub/KG-Microbe/kg-microbe)
-does. The Biolink Model is downloaded there:
+Type trait relationships with the **Biolink Model first**, following
+KG-Microbe. From the ProteinTraitsMech root, check the sibling checkout
+before starting the review. If it lives elsewhere, change `kg_microbe` below
+and give the reviewer that path.
 
-```
-/Users/marcin/Documents/VIMSS/ontology/KG-Hub/KG-Microbe/kg-microbe/data/raw/biolink-model.yaml
+```bash
+(
+  kg_microbe=../kg-microbe
+  model="$kg_microbe/data/raw/biolink-model.yaml"
+  if [[ ! -r "$model" || ! -d "$kg_microbe/kg_microbe" ]]; then
+    echo "Set kg_microbe to a KG-Microbe checkout containing kg_microbe/ and data/raw/biolink-model.yaml." >&2
+    exit 1
+  fi
+  printf 'Biolink Model found at %s\n' "$model"
+)
 ```
 
 KG-Microbe's predicate usage (the precedent to mirror): `biolink:subclass_of`
@@ -71,9 +80,10 @@ standard ontologies (SO, GO, PATO, EDAM, ChEBI); type **edges** with Biolink
   SEQUENCE_STRUCTURE / FUNCTION / EVOLUTION); `ProteinTraitCategoryEnum` (~L739,
   prefix-coded `SEQ_ / STRUCT_ / MIXED_ / FUNC_ / EVO_`); `TermKindEnum`,
   `CausalEdge` (its `predicate` / `predicate_id`).
-- The **Biolink Model** at
-  `/Users/marcin/Documents/VIMSS/ontology/KG-Hub/KG-Microbe/kg-microbe/data/raw/biolink-model.yaml`
-  — the predicate hierarchy under `related to` (`subclass of`, `member of`,
+- The **Biolink Model** in the supplied KG-Microbe checkout (default
+  `../kg-microbe/data/raw/biolink-model.yaml`, relative to the ProteinTraitsMech
+  root). If it is missing, stop and report the missing input. Inspect the
+  predicate hierarchy under `related to` (`subclass of`, `member of`,
   `part of`, `has participant`, `capable of`, `located in`, …). Skim
   KG-Microbe's `kg_microbe/` for how predicates are applied.
 - `CLAUDE.md`, `README.md` (FT-type → category map + seeds table),
