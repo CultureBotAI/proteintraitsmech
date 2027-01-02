@@ -191,7 +191,10 @@ def test_candidate_conflicts_never_produce_qualified_staging(pipeline, field, va
     assert read_rows(pipeline["evidence"]) == []
 
 
-@pytest.mark.parametrize("mutation", ["omit", "duplicate", "flatten", "drop_all", "proof", "path", "group", "locator"])
+@pytest.mark.parametrize("mutation", [
+    "omit", "duplicate", "flatten", "drop_all", "proof", "path", "group", "locator",
+    "source", "release", "trait_id",
+])
 def test_rehashed_review_cannot_install_an_incomplete_or_forged_set(pipeline, mutation):
     row = resolve(pipeline)
     if mutation == "locator":
@@ -210,6 +213,9 @@ def test_rehashed_review_cannot_install_an_incomplete_or_forged_set(pipeline, mu
         row["grounding_evidence_rows"] = []
     elif mutation == "proof":
         row["provider_evidence"] = [e for e in row["provider_evidence"] if e["kind"] != "interpro_native"]
+    elif mutation in {"source", "release", "trait_id"}:
+        proof = next(e for e in row["provider_evidence"] if e["kind"] == "interpro_native")
+        proof[mutation] = "forged"
     elif mutation == "path":
         row["native_source"] = "data/grounding/interpro_native/forged.json"
     elif mutation == "group":

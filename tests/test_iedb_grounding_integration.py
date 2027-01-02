@@ -230,7 +230,7 @@ def test_source_change_during_promotion_preflight_is_rejected_before_writes(pipe
     assert not pipeline["durable_bindings"].exists()
 
 
-@pytest.mark.parametrize("change", ["path", "record_path", "missing", "key", "release"])
+@pytest.mark.parametrize("change", ["path", "record_path", "missing", "key", "release", "source", "trait_id"])
 def test_provider_replay_rejects_consistently_rehashed_ledger_tampering(pipeline, change):
     assert ground.main(pipeline["resolve_args"]) == 0
     row = _rows(pipeline["resolved"])[0]
@@ -242,7 +242,7 @@ def test_provider_replay_rejects_consistently_rehashed_ledger_tampering(pipeline
         other.write_bytes(pipeline["record"].read_bytes())
         row["record_path"] = str(Path(row["record_path"]).with_name(other.name))
     else:
-        proof[{"path": "path", "key": "key", "release": "release"}[change]] = "forged"
+        proof[change] = "forged"
     row["resolution_digest"] = ground._resolution_digest(row)
     _jsonl(pipeline["resolved"], [row])
     _approve(pipeline)
@@ -362,3 +362,29 @@ def test_prepare_refuses_symlink_destination(pipeline, live, capsys):
             provider.assert_source_unchanged()
         assert ground.main(pipeline["resolve_args"]) == 2
         assert "regular fixed-path" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_resolve_refuses_unavailable_source_before_writing_a_ledger(pipeline, missing, capsys):
+    path = provider.source_path()
+    if missing:
+        path.unlink()
+    else:
+        path.write_text("{}")
+    assert ground.main(pipeline["resolve_args"]) == 2
+    assert "invalid IEDB peptide source" in capsys.readouterr().err
+    assert not pipeline["resolved"].exists()
+    assert not pipeline["review"].exists()
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("structure_id", "PDB:1ABC"), ("chain_id", "A"), ("mapping_completeness", "FULL"),
+    ("source_residue_count", 5), ("mapped_residue_count", 5), ("residue_positions", [3]),
+])
+def test_iedb_rejects_additional_coordinate_claims(pipeline, field, value):
+    pipeline["candidate"][field] = value
+    _jsonl(pipeline["queue"], [pipeline["candidate"]])
+    assert ground.main(pipeline["resolve_args"]) == 0
+    row = _rows(pipeline["resolved"])[0]
+    assert row["qualification_status"] == "REJECTED"
+    assert "invalid:iedb_additional_coordinate_claims" in row["reasons"]

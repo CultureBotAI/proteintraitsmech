@@ -233,7 +233,7 @@ def test_source_change_during_promotion_preflight_is_rejected_before_writes(pipe
     assert not pipeline["durable_bindings"].exists()
 
 
-@pytest.mark.parametrize("change", ["path", "missing", "key", "release"])
+@pytest.mark.parametrize("change", ["path", "missing", "key", "release", "source", "trait_id"])
 def test_provider_replay_rejects_consistently_rehashed_ledger_tampering(pipeline, change):
     assert ground.main(pipeline["resolve_args"]) == 0
     row = _rows(pipeline["resolved"])[0]
@@ -241,7 +241,7 @@ def test_provider_replay_rejects_consistently_rehashed_ledger_tampering(pipeline
     if change == "missing":
         row["provider_evidence"].remove(proof)
     else:
-        proof[{"path": "path", "key": "key", "release": "release"}[change]] = "forged"
+        proof[change] = "forged"
     row["resolution_digest"] = ground._resolution_digest(row)
     _jsonl(pipeline["resolved"], [row])
     _approve(pipeline)
@@ -412,3 +412,16 @@ def test_prepare_refuses_symlink_destination(pipeline, live, capsys):
     assert "source destination cannot be a symlink" in capsys.readouterr().err
     assert destination.is_symlink()
     assert target.exists() == live
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_resolve_refuses_unavailable_source_before_writing_a_ledger(pipeline, missing, capsys):
+    path = provider.source_path()
+    if missing:
+        path.unlink()
+    else:
+        path.write_text("{}")
+    assert ground.main(pipeline["resolve_args"]) == 2
+    assert "invalid M-CSA native source" in capsys.readouterr().err
+    assert not pipeline["resolved"].exists()
+    assert not pipeline["review"].exists()
