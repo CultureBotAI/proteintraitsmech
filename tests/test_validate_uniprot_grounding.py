@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import sys
@@ -2428,6 +2429,53 @@ def test_pdb_derived_occurrence_cannot_bypass_sifts():
             {"UniProtKB:P12345": reference()},
         )
     )
+
+
+@pytest.mark.parametrize("bad_id", [["bad"], {"id": "bad"}])
+@pytest.mark.parametrize("trait_id", ["Pfam:PF00001", "MCSA:1", "proteintraitsmech:ELIFE109154_1"])
+def test_malformed_occurrence_id_is_a_finding(bad_id, trait_id):
+    claim = occurrence(trait_id=trait_id, source_trait_id=trait_id)
+    if trait_id == "MCSA:1":
+        claim["mapping_method"] = "SOURCE_NATIVE_COORDINATES"
+    claim["source_evidence_id"] = bad_id
+    doc = record(identifier=trait_id, canonical_examples=[example(trait_occurrences=[claim])])
+    findings = V.validate_record(doc, {"UniProtKB:P12345": reference()}, evidence_registry={})
+    assert "qualified_occurrence_without_evidence" in codes(findings)
+
+
+def test_non_mapping_evidence_is_reported_as_unknown():
+    doc = record()
+    key = doc["canonical_examples"][0]["trait_occurrences"][0]["source_evidence_id"]
+    findings = V.validate_record(doc, {"UniProtKB:P12345": reference()}, evidence_registry={key: []})
+    assert "unknown_source_evidence" in codes(findings)
+
+
+@pytest.mark.parametrize("bad_id", [["bad"], {"id": "bad"}])
+def test_cli_keeps_later_findings_after_malformed_occurrence_id(tmp_path, bad_id):
+    claim = occurrence(trait_id="Pfam:PF00001", source_trait_id="Pfam:PF00001")
+    claim["source_evidence_id"] = bad_id
+    first = record(
+        identifier="Pfam:PF00001", trait_category="SEQ_DOMAIN",
+        canonical_examples=[example(trait_occurrences=[claim])],
+    )
+    second = record(canonical_examples=[example(taxon_label="Wrong organism")])
+    key = second["canonical_examples"][0]["trait_occurrences"][0]["source_evidence_id"]
+    registry = tmp_path / "proteins.jsonl"
+    evidence = tmp_path / "evidence.jsonl"
+    registry.write_text(json.dumps(reference()) + "\n", encoding="utf-8")
+    evidence.write_text(json.dumps(EVIDENCE_REGISTRY[key]) + "\n", encoding="utf-8")
+    for name, doc in (("a.yaml", first), ("b.yaml", second)):
+        (tmp_path / name).write_text(yaml.safe_dump(doc), encoding="utf-8")
+    report = tmp_path / "findings.tsv"
+    status = V.main([
+        str(tmp_path), "--registry", str(registry), "--evidence-registry", str(evidence),
+        "--out", str(report), "--quiet",
+    ])
+    assert status == 1
+    with report.open(encoding="utf-8", newline="") as stream:
+        findings = {(Path(row["file"]).name, row["code"]) for row in csv.DictReader(stream, delimiter="\t")}
+    assert ("a.yaml", "qualified_occurrence_without_evidence") in findings
+    assert ("b.yaml", "taxon_label_mismatch") in findings
 
 
 def test_cli_writes_deterministic_tsv_and_fails_false_qualified_claim(tmp_path):
