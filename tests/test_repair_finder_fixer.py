@@ -614,3 +614,14 @@ def test_abstract_repair_changes_only_the_definition(tmp_path, monkeypatch, newl
     assert ABSTRACTS.main() == 0
     expected = text.replace("Alpha beta.", ABSTRACTS.clean_abstract(_RAW_ABSTRACT), 1)
     assert path.read_bytes() == expected.replace("\n", newline).encode()
+
+
+@pytest.mark.parametrize("style", [">", ">+", "|", "|-", "|+", ">- # folded", "|2-"])
+def test_eligible_single_line_outside_writer_layout_is_reported(tmp_path, monkeypatch, capsys, style):
+    path = tmp_path / "other.yaml"
+    path.write_text(_abstract_record("Alpha beta.", style))
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys, "--apply")
+    assert rc == 1 and "STRANDED other.yaml" in report
+    path.write_text(_abstract_record("Curator text.", style))
+    rc, report = _abstract_sweep(tmp_path, monkeypatch, capsys)
+    assert rc == 0 and "STRANDED" not in report

@@ -54,9 +54,10 @@ _DEF = re.compile(r"^definition: >-\r?\n  ([^\r\n]*)\r?$", re.M)
 # Only report a wrapped definition after identifying its InterPro source,
 # finding the raw abstract and matching repairable old output. A curator's
 # revised text and definitions already correct are outside this check.
-_DEF_MULTILINE = re.compile(
-    r"^definition:[ \t]*[|>][-+]?[ \t]*(?:#[^\n]*)?\r?\n"
-    r"(?:(?:[ \t]*\r?\n)*[ \t]+\S.*(?:\n|$)){2,}", re.M)
+_BLOCK_HEADER = r"^definition:[ \t]*[|>](?:[1-9][-+]?|[-+][1-9]?)?[ \t]*(?:#[^\n]*)?\r?\n"
+_CONTENT_LINE = r"(?:[ \t]*\r?\n)*[ \t]+\S.*(?:\n|$)"
+_DEF_MULTILINE = re.compile(_BLOCK_HEADER + rf"(?:{_CONTENT_LINE}){{2,}}", re.M)
+_DEF_OTHER = re.compile(_BLOCK_HEADER + _CONTENT_LINE, re.M)
 _SRC = re.compile(r"^definition_source: (.*)$", re.M)
 _IDENT = re.compile(r"^identifier: (\S+)", re.M)
 
@@ -157,9 +158,15 @@ def main() -> int:
     for index, path in enumerate(paths, 1):
         text = path.read_bytes().decode("utf-8")
         sm, dm = _SRC.search(text), _DEF.search(text)
-        wrapped = _DEF_MULTILINE.search(text)
-        if not sm or not (dm or wrapped):
+        if not sm:
             continue
+        # Only the seeder's one-line layout is safe to splice. Other styles
+        # still participate in the same full-text eligibility check.
+        layout = _DEF_MULTILINE.search(text)
+        if not dm or dm[1][:1].isspace():
+            layout = layout or _DEF_OTHER.search(text)
+            if not layout:
+                continue
         src = sm.group(1)
         if "InterPro" not in src:
             continue
@@ -178,7 +185,7 @@ def main() -> int:
         new = clean_abstract(raw)
         # Compare the complete block with the seeder's output. The normalized
         # value is for eligibility only, never for replacement in the file.
-        current = _collapse(wrapped.group(0).partition("\n")[2]) if wrapped else dm.group(1)
+        current = _collapse(layout[0].partition("\n")[2]) if layout else dm[1]
         # Two old cleaners produced two different strings from one abstract;
         # a record could have come from either.
         olds = (old_clean_string(raw), old_clean_element(raw))
@@ -205,9 +212,9 @@ def main() -> int:
             unchanged += 1
             continue
 
-        if wrapped:
+        if layout:
             stranded += 1
-            print(f"  STRANDED {path.name}: cannot rewrite a wrapped definition safely")
+            print(f"  STRANDED {path.name}: cannot safely rewrite this definition layout")
             continue
 
         # A title, quotation or history entry can contain the same words.
