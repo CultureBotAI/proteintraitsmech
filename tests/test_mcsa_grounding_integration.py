@@ -128,6 +128,11 @@ def test_existing_example_gains_qualified_coordinates_and_a_record_binding(pipel
     assert not findings
     evidence = {row["evidence_id"]: row for row in _rows(pipeline["durable_evidence"])}
     assert not validator.validate_record(after, refs, evidence_registry=evidence)
+    assert not validator.validate_yaml_file(pipeline["record"], refs, evidence_registry=evidence)
+    copied = pipeline["record"].with_name("copy.yaml")
+    copied.write_bytes(pipeline["record"].read_bytes())
+    findings = validator.validate_yaml_file(copied, refs, evidence_registry=evidence)
+    assert "mcsa_native_record_source_mismatch" in {f.code for f in findings}
     selected_only = {**after, "canonical_examples": after["canonical_examples"][:1]}
     assert not validator.validate_record(selected_only, refs, evidence_registry=evidence,
                                          require_qualified=True)

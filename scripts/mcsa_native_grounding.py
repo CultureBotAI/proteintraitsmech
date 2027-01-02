@@ -144,12 +144,16 @@ def _record_location(record: dict, reference: dict, fact: dict, expected):
     return location
 
 
-def record_errors(record: dict, reference: dict, evidence: dict) -> list[tuple[str, str]]:
+def record_errors(
+    record: dict, reference: dict, evidence: dict, *, record_path: Path | None = None,
+) -> list[tuple[str, str]]:
     errors = contract_errors(evidence)
     if errors:
         return errors
     try:
         fact, expected = _fact(evidence["provider_entry_sha256"])
+        if record_path is not None and record_path != ROOT / fact["record_path"]:
+            raise McsaSourceError("M-CSA source-fact record path changed")
         _record_location(record, reference, fact, expected)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         return [("mcsa_native_record_source_mismatch", str(exc))]

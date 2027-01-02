@@ -3530,13 +3530,15 @@ def _validate_occurrence(
             and occurrence.get("mapping_method") == "SOURCE_NATIVE_COORDINATES"):
         from mcsa_native_grounding import record_errors
 
+        path = None if file == "<memory>" else Path(file).resolve()
         findings.extend(_finding(code, message, **context) for code, message in
-                        record_errors(dict(record), dict(reference), dict(evidence)))
+                        record_errors(dict(record), dict(reference), dict(evidence), record_path=path))
     if isinstance(trait_id, str) and trait_id.startswith("IEDB:"):
         from iedb_peptide_grounding import record_errors
 
+        path = None if file == "<memory>" else Path(file).resolve()
         findings.extend(_finding(code, message, **context) for code, message in
-                        record_errors(dict(record), dict(reference), dict(evidence)))
+                        record_errors(dict(record), dict(reference), dict(evidence), record_path=path))
     if isinstance(trait_id, str) and trait_id.startswith("proteintraitsmech:ELIFE109154_"):
         from elife_metallophore_grounding import record_errors
 
