@@ -6167,3 +6167,29 @@ def test_generic_mapping_replay_does_not_require_another_sources_evidence(
     )
     cache = ground._provider_cache([row], args)
     assert ground._verify_provider_evidence(row, args, cache) == []
+
+
+def test_coordinate_review_columns_and_approval_replay(tmp_path):
+    from io import StringIO
+
+    import pdxk_fixture_promotion as fixture
+
+    row = {"candidate_id": "demo", "resolution_digest": "1" * 64, "qualification_status": "QUALIFIED",
+           "residue_positions": [3, 8], "trait_occurrence": {"residue_positions": [3, 8], "expected_residues": "AG"}}
+    decision = {"decision": "APPROVED", "reviewer": "Fixture", "reviewed_at": "2026-01-02", "review_notes": "ok"}
+    review = ground.render_review_tsv([row], interpro={}, approvals={"demo": decision})
+    entry, = csv.DictReader(StringIO(review), delimiter="\t")
+    assert json.loads(entry["residue_positions"]) == [3, 8]
+    assert entry["expected_residues"] == "AG"
+    legacy = StringIO(newline="")
+    writer = csv.DictWriter(legacy, fieldnames=[k for k in entry if k not in {"residue_positions", "expected_residues"}],
+                            delimiter="\t", lineterminator="\n", extrasaction="ignore")
+    writer.writeheader()
+    writer.writerow(entry)
+    for ledger in (review, legacy.getvalue()):
+        p = tmp_path / "approval.tsv"
+        p.write_text(ledger)
+        approvals, raw, _ = ground._read_approvals(p)
+        fixture.verify_review(row, approvals["demo"], raw)
+    with pytest.raises(ValueError, match="differs"):
+        fixture.verify_review(row, decision, review.replace("[3,8]", "[2,7]").encode())

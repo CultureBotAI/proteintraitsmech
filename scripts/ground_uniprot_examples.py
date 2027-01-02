@@ -198,6 +198,8 @@ _REVIEW_COLUMNS = (
     "uniprot_release",
     "uniprot_fragment",
     "intervals",
+    "residue_positions",
+    "expected_residues",
     "review_flags",
     "reasons",
     "reviewer",
@@ -2980,12 +2982,14 @@ def resolve(args: argparse.Namespace) -> int:
 
 
 def render_review_tsv(
-    resolved: list[dict], *, interpro: dict, approvals: dict | None = None
+    resolved: list[dict], *, interpro: dict, approvals: dict | None = None,
+    legacy_layout: bool = False,
 ) -> str:
     """Render the native curator template, with optional supplied adjudication fields."""
     review_rows = []
     duf_batch = any(isinstance(row.get("duf_lead_provenance"), dict) for row in resolved)
     for row in resolved:
+        occurrence = row.get("trait_occurrence") or row
         review_rows.append(
             {
                 "candidate_id": row["candidate_id"],
@@ -3010,6 +3014,10 @@ def render_review_tsv(
                 "uniprot_release": row.get("uniprot_release") or "",
                 "uniprot_fragment": _review_fragment(row.get("uniprot_fragment")),
                 "intervals": _canonical_json(row.get("intervals") or []),
+                **({} if legacy_layout else {
+                    "residue_positions": _canonical_json(occurrence.get("residue_positions") or []),
+                    "expected_residues": occurrence.get("expected_residues") or "",
+                }),
                 "review_flags": ";".join(_review_flags(row)),
                 "reasons": ";".join(row.get("reasons") or []),
                 **(_duf_review_fields(row, interpro) if duf_batch else {}),
@@ -3024,12 +3032,25 @@ def render_review_tsv(
     from io import StringIO
 
     buffer = StringIO(newline="")
+    columns = _review_columns(duf_batch)
+    if legacy_layout:
+        columns = tuple(c for c in columns if c not in _REVIEW_RESIDUE_COLUMNS)
     writer = csv.DictWriter(
-        buffer, fieldnames=_review_columns(duf_batch), delimiter="\t", lineterminator="\n"
+        buffer, fieldnames=columns, delimiter="\t", lineterminator="\n"
     )
     writer.writeheader()
     writer.writerows(review_rows)
     return buffer.getvalue()
+
+
+_REVIEW_RESIDUE_COLUMNS = {"residue_positions", "expected_residues"}
+
+
+def matches_native_review(raw: bytes, row: dict, *, approvals: dict | None = None) -> bool:
+    """Replay the exact native header and row, including previously sealed ledgers."""
+    header = raw.partition(b"\n")[0].split(b"\t")
+    legacy = b"residue_positions" not in header and b"expected_residues" not in header
+    return raw == render_review_tsv([row], interpro={}, approvals=approvals, legacy_layout=legacy).encode()
 
 
 def _review_columns(duf: bool) -> tuple[str, ...]:

@@ -51,6 +51,11 @@ try:                                    # libyaml is ~11x faster on these sectio
 except ImportError:                     # pure-Python fallback; same semantics
     from yaml import SafeLoader as _Loader
 
+RESEED_FORCE_HELP = (
+    "Re-seed and merge existing records, preserving curated and enriched definitions. "
+    "See README for PTM_RESEED_REFRESH_DEFINITIONS."
+)
+
 _TOP_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*:")
 _LIST_ITEM = re.compile(r"^\s*-\s")
 

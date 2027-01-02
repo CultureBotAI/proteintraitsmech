@@ -74,7 +74,7 @@ def _registered_approval(selected):
 
 
 def _read_approval(raw: bytes, sha256: str) -> dict:
-    from ground_uniprot_examples import _REVIEW_COLUMNS
+    from ground_uniprot_examples import _REVIEW_COLUMNS, _REVIEW_RESIDUE_COLUMNS
 
     if hashlib.sha256(raw).hexdigest() != sha256:
         raise ValueError("selected approval ledger SHA-256 does not match its independent pin")
@@ -89,7 +89,8 @@ def _read_approval(raw: bytes, sha256: str) -> dict:
     if len(rows) != 1:
         raise ValueError("selected PDXK approval requires exactly one original review row")
     (row,) = rows
-    if set(row) != set(_REVIEW_COLUMNS) or any(value is None for value in row.values()):
+    columns = set(_REVIEW_COLUMNS)
+    if set(row) not in (columns, columns - _REVIEW_RESIDUE_COLUMNS) or any(v is None for v in row.values()):
         raise ValueError("selected approval ledger lacks the complete native review row")
     return row
 

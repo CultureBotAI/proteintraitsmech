@@ -8,7 +8,6 @@ Source:
 Behaviour:
   - Default: dry-run — print per-term action and per-category counts.
   - --apply: write YAMLs.
-  - --force: overwrite existing YAMLs when applying (default preserves them).
 
 Stdlib-only (no PyYAML dep) — YAML is templated as text so a fresh checkout
 can seed before `just install`.
@@ -21,7 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_io import write_record  # noqa: E402
+from record_io import RESEED_FORCE_HELP, write_record  # noqa: E402
 from structural_trait_curations import curate_seed  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -637,13 +636,13 @@ def target_path(entry: dict) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="write YAMLs (default: dry-run)")
-    parser.add_argument("--force", action="store_true", help="overwrite existing files when applying")
+    parser.add_argument("--force", action="store_true", help=RESEED_FORCE_HELP)
     args = parser.parse_args()
 
     counts: dict[str, int] = {}
     written = 0
     skipped = 0
-    would_overwrite = 0
+    would_merge = 0
 
     for entry in TERMS:
         path = target_path(entry)
@@ -654,12 +653,12 @@ def main() -> int:
             action = "SKIP (exists)"
             skipped += 1
         elif path.exists() and args.force:
-            action = "OVERWRITE" if args.apply else "would-overwrite"
+            action = "MERGE" if args.apply else "would-merge"
             if args.apply:
                 write_record(path, yaml_for(entry), validate=True)
                 written += 1
             else:
-                would_overwrite += 1
+                would_merge += 1
         else:
             action = "WRITE" if args.apply else "would-write"
             if args.apply:
@@ -678,9 +677,9 @@ def main() -> int:
         print(f"Wrote {written} file(s); skipped {skipped} existing.")
     else:
         planned = len(TERMS) - skipped
-        print(f"Dry-run — would write {planned} file(s); {skipped} already exist.")
-        if would_overwrite:
-            print(f"  (of which {would_overwrite} would be overwritten by --force)")
+        print(f"Dry-run — would write {planned} file(s) and skip {skipped} existing file(s).")
+        if would_merge:
+            print(f"  --force would merge {would_merge} existing record(s).")
         print("Re-run with --apply to write.")
     return 0
 
