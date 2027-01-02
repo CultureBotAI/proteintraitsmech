@@ -36,7 +36,8 @@ part of this change.
   including ignored files. The only observation that can be acknowledged
   here is the [scientific review of this candidate](../reviews/structured/20270102T030233Z-o22527-rhea19605/review.md).
   Both saved files must match their committed bytes and pinned hashes. All
-  other matching observations stop the run, including copies at other paths.
+  other matching observations stop the run, including copies at other paths
+  and committed matches missing from the local files.
   The promoter checks history again before installation and refuses even
   a formatting change to the protein registry. Reconcile decisions held
   outside the checkout separately with the owner.

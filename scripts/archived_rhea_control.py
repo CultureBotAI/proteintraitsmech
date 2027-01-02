@@ -66,6 +66,17 @@ def check_history(root, candidate, acknowledgement=None):
                     "reviewed resolution changed")
         expected = {root / "reviews/structured" / REVIEW_ID / name: sha
                     for name, sha in REVIEW_FILES.items()}
+        # A sparse checkout or a local deletion can hide a committed conflict
+        # from os.walk. Check both snapshots, including binary-looking files.
+        matches = subprocess.run(
+            ["git", "--no-replace-objects", "grep", "--no-textconv", "-l", "-a", "-z", "-F",
+             "-e", candidate["candidate_id"], "-e", candidate["trait_id"],
+             "HEAD", "--", "reviews/structured"],
+            cwd=root, capture_output=True,
+        )
+        allowed = {b"HEAD:" + path.relative_to(root).as_posix().encode() for path in expected}
+        require(matches.returncode == 0 and set(matches.stdout.split(b"\0")) == allowed | {b""},
+                "reconcile committed review history before staging")
 
     def fail(error):
         raise error
@@ -89,8 +100,9 @@ def check_history(root, candidate, acknowledgement=None):
                         cwd=root, capture_output=True,
                     )
                     require(committed.returncode == 0 and committed.stdout == data
-                            and hashlib.sha256(data).hexdigest() == expected.pop(path),
+                            and hashlib.sha256(data).hexdigest() == expected[path],
                             "archive review changed or uncommitted")
+                    del expected[path]
                     continue
                 require(not any(key in data for key in needles), "reconcile prior review before staging")
         require(seen, "missing decision history")

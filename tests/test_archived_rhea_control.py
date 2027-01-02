@@ -88,9 +88,12 @@ def batch(monkeypatch, tmp_path):
     return cli, directory, receipt, record
 
 
-def test_install_and_independent_replay(batch, capsys):
+@pytest.mark.parametrize("with_review", [False, True])
+def test_install_and_independent_replay(batch, capsys, request, with_review):
     cli, directory, receipt, record = batch
     stage.preflight(directory, receipt, native.REPO_ROOT)
+    if with_review:
+        cli, _, _, _ = request.getfixturevalue("acknowledged")
     before = record.read_bytes()
     assert native.main(cli) == 0, capsys.readouterr().err
     assert record.read_bytes() == before
@@ -338,5 +341,21 @@ def test_observation_rechecked_before_transaction(acknowledged, monkeypatch, cap
     monkeypatch.setattr(control, "check_history", replace_after_read)
     assert native.main(cli + ["--apply", "--archive-owner-cleared"]) == 2
     assert "decision recheck failed" in capsys.readouterr().err
+    assert original == record.read_bytes()
+    assert not native.DEFAULT_DURABLE_MEMBERSHIP_REGISTRY.read_bytes()
+
+
+def test_locally_hidden_committed_decision_still_blocks(acknowledged, capsys):
+    cli, bundle, _, record = acknowledged
+    root = native.REPO_ROOT
+    original = record.read_bytes()
+    conflict = bundle.parent / "prior.yaml"
+    conflict.write_text(control.REVIEWED_CANDIDATE)
+    subprocess.run(["git", "add", "--", str(conflict)], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "-c", "commit.gpgSign=false", "commit", "-qm", "Earlier decision"], cwd=root, check=True)
+    conflict.rename(root / "outside-review-scan")
+    assert native.main(cli + ["--apply", "--archive-owner-cleared"]) == 2
+    assert "reconcile committed review history" in capsys.readouterr().err
     assert original == record.read_bytes()
     assert not native.DEFAULT_DURABLE_MEMBERSHIP_REGISTRY.read_bytes()
