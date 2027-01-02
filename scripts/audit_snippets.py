@@ -64,10 +64,8 @@ from pathlib import Path
 
 import yaml
 
-try:                                    # 5-10x on this workload; the audit parses 7.4k files
-    _Loader = yaml.CSafeLoader
-except AttributeError:                  # pure-python fallback
-    _Loader = yaml.SafeLoader
+from trait_yaml import YAML_ERRORS, YAML_LOADER as _Loader
+
 
 ROOT = Path(__file__).resolve().parent.parent
 TRAITS = ROOT / "data" / "traits"
@@ -220,7 +218,7 @@ def iter_evidence(paths):
             continue
         try:
             doc = yaml.load(text, Loader=_Loader)
-        except Exception:
+        except YAML_ERRORS:
             continue
         if not isinstance(doc, dict):
             continue

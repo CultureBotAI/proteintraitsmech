@@ -96,9 +96,9 @@ from typing import Any
 
 import yaml
 
-SAFE_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from trait_yaml import YAML_ERRORS, YAML_LOADER as SAFE_YAML_LOADER  # noqa: E402
 CONTENT_COMPONENT = Path(__file__).resolve().parents[1] / "docs" / "record-content"
 sys.path.insert(0, str(CONTENT_COMPONENT))
 from facets import Facets, verify as verify_content_component  # noqa: E402
@@ -534,7 +534,7 @@ def load_record(path: Path, *,
     try:
         with path.open("r", encoding="utf-8") as fh:
             data = yaml.load(fh, Loader=SAFE_YAML_LOADER)
-    except yaml.YAMLError as exc:
+    except YAML_ERRORS as exc:
         print(f"WARN: {path.relative_to(REPO_ROOT)}: {exc}", file=sys.stderr)
         return None
     if not isinstance(data, dict):

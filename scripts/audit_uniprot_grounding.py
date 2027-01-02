@@ -78,6 +78,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 import yaml
+
+from trait_yaml import YAML_ERRORS, YAML_LOADER
 from fetch_interpro_frame import PANEL_TARGET_SET, target_proteins as panel_target_proteins
 from sidecar import is_complete as frame_is_complete
 from sidecar import targets_sha256 as panel_targets_digest
@@ -507,7 +509,6 @@ def scan_records(
     paths = sorted(traits.rglob("*.yaml"), key=lambda p: p.relative_to(traits).as_posix())
     records: list[RecordAudit] = []
     blocked: list[Blocked] = []
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     semantic_loaded = False
     protein_registry: Mapping[str, Mapping[str, Any]] = {}
     evidence_registry: Mapping[str, Mapping[str, Any]] | None = None
@@ -538,7 +539,7 @@ def scan_records(
 
         if HAS_EXAMPLES.search(text):
             try:
-                blob = yaml.load(text, Loader=loader)
+                blob = yaml.load(text, Loader=YAML_LOADER)
                 if not isinstance(blob, dict):
                     raise AuditInputError("record root is not a mapping")
                 examples = blob.get("canonical_examples")
@@ -638,7 +639,7 @@ def scan_records(
                         blocked.extend(_semantic_blocks(semantic_findings, record_for_findings))
                     else:
                         grounding = "QUALIFIED"
-            except (yaml.YAMLError, AuditInputError) as exc:
+            except (*YAML_ERRORS, AuditInputError) as exc:
                 blocked.append(Blocked(trait_id, record_path, "", "RECORD_YAML_ERROR", str(exc)))
 
         record = RecordAudit(
@@ -837,11 +838,10 @@ def _load_record_content_gate_record(
     record: RecordAudit,
 ) -> tuple[Mapping[str, Any] | None, Blocked | None]:
     """YAML-load one record for source-content replay."""
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     try:
         with record.path.open(encoding="utf-8") as handle:
-            blob = yaml.load(handle, Loader=loader)
-    except (OSError, yaml.YAMLError) as exc:
+            blob = yaml.load(handle, Loader=YAML_LOADER)
+    except (OSError, *YAML_ERRORS) as exc:
         return None, Blocked(
             record.trait_id,
             record.record_path,

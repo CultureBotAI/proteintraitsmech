@@ -40,6 +40,8 @@ import sys
 from pathlib import Path
 
 import yaml
+
+from trait_yaml import YAML_LOADER
 from linkml_runtime import SCHEMA_DIRECTORY
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -196,13 +198,12 @@ def enum_usage(schema: dict, traits: Path) -> tuple[dict[str, collections.Counte
     if not traits.is_dir():
         return counts, 0
     records_read = 0
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     for root, owner in ((traits, "ProteinTraitRecord"), (traits.parent / "profiles", "ProteinProfile")):
         for path in root.rglob("*.y*ml"):
             if path.suffix not in {".yaml", ".yml"}:
                 continue
             with path.open(encoding="utf-8", errors="replace") as handle:
-                visit(owner, yaml.load(handle, Loader=loader))
+                visit(owner, yaml.load(handle, Loader=YAML_LOADER))
             records_read += 1
     return counts, records_read
 

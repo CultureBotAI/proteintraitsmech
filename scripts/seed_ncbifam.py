@@ -32,6 +32,7 @@ from typing import NamedTuple
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from trait_yaml import YAML_ERRORS, YAML_LOADER  # noqa: E402
 import grounding_registry_layout as layout  # noqa: E402
 from record_io import RESEED_FORCE_HELP, decode_record_snapshot, merge_on_reseed, ncbifam_writer_lock, write_record  # noqa: E402
 from yaml_emit import folded, slugify as _slugify, yaml_escape  # noqa: E402
@@ -84,7 +85,7 @@ def existing_records() -> dict[str, tuple[Path, str | None, str | None, bytes]]:
     records = {}
     for path in OUT_DIR.glob("*/*/ncbifam/*.yaml"):
         snapshot = path.read_bytes()
-        record = yaml.load(snapshot.decode("utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        record = yaml.load(snapshot.decode("utf-8"), Loader=YAML_LOADER)
         if not isinstance(record, dict):
             raise ValueError(f"{path}: expected a trait record")
         identifier = record.get("identifier")
@@ -301,7 +302,7 @@ def main() -> int:
         if prior_records is None:
             try:
                 prior_records = existing_records()
-            except (OSError, ValueError, yaml.YAMLError) as exc:
+            except (OSError, ValueError, *YAML_ERRORS) as exc:
                 print(exc, file=sys.stderr)
                 return 2
         previous = prior_records.get(f"NCBIfam:{acc}")
@@ -351,7 +352,7 @@ def main() -> int:
               f"public-domain label (first: {first_deferred_pfam}); see #1498.", file=sys.stderr)
     try:
         writes = checked_seed_batch(pending, args.apply)
-    except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, KeyError, *YAML_ERRORS) as exc:
         print(exc, file=sys.stderr)
         return 2
     skipped += len(pending) - writes

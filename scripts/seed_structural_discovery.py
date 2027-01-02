@@ -22,6 +22,8 @@ import tempfile
 
 import yaml
 
+from trait_yaml import YAML_LOADER
+
 from record_io import write_record
 from validate_strict import validate_one
 
@@ -84,10 +86,9 @@ def preflight(prepared: list[tuple[Path, dict, str]], root: Path) -> dict:
     inspected_files = 0
     # Parse every corpus YAML, including ignored/hidden paths. Raw-text filters
     # miss legal escaped/quoted/folded identifiers (independent finding #1204).
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     traits = root / "data/traits"
     for path in sorted(set(traits.rglob("*.yaml")) | set(traits.rglob("*.yml"))):
-        record = yaml.load(path.read_bytes(), Loader=loader)
+        record = yaml.load(path.read_bytes(), Loader=YAML_LOADER)
         inspected_files += 1
         if not isinstance(record, dict):
             raise ValueError(f"Cannot inspect corpus identity: {path}")

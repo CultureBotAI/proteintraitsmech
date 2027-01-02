@@ -48,10 +48,8 @@ from uuid import uuid4
 
 import yaml
 
-try:                                    # libyaml is ~11x faster on these sections
-    from yaml import CSafeLoader as _Loader   # 652us vs 7.2ms per record
-except ImportError:                     # pure-Python fallback; same semantics
-    from yaml import SafeLoader as _Loader
+from trait_yaml import YAML_ERRORS, YAML_LOADER as _Loader
+
 
 RESEED_FORCE_HELP = (
     "Re-seed and merge existing records, preserving curated and enriched definitions. "
@@ -141,7 +139,7 @@ def graph_ids(text: str) -> set[str]:
         block.append(ln)
     try:
         section = yaml.load("\n".join(block), Loader=_Loader) or {}
-    except yaml.YAMLError as exc:                       # unparseable section (#104)
+    except YAML_ERRORS as exc:                       # unparseable section (#104)
         raise RecordError(f"causal_graphs section does not parse: {exc}") from exc
     graphs = section.get("causal_graphs") or []
     if not isinstance(graphs, list):

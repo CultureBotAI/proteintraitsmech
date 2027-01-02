@@ -13,6 +13,8 @@ from pathlib import Path
 
 import yaml
 
+from trait_yaml import YAML_LOADER
+
 from record_io import write_validated_record
 
 TRAITS = Path(__file__).resolve().parents[1] / "data/traits"
@@ -22,7 +24,7 @@ ABSENT = "NCBITaxon:3470597"  # No successor in the pinned taxdump.
 
 def repair(text, merges, path):
     # Use YAML locations to leave unrelated fields and formatting byte-identical.
-    root = yaml.compose(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    root = yaml.compose(text, Loader=YAML_LOADER)
     examples = next((v.value for k, v in root.value if k.value == "canonical_examples"), [])
     edits = []
     for example in examples:
