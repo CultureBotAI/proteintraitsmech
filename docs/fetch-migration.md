@@ -101,6 +101,16 @@ magic bytes, stable content markers, or publisher checksums.
   `--max-pages` preserves the uncapped-page behavior; acquisition plans should set it.
   Publication uses a native atomic no-replace rename on macOS/Linux (Windows rename is
   already no-replace), failing closed if the platform or filesystem cannot provide it.
+- `fetch-interpro-native` — one exact ProteinReference per immutable acquisition.
+  Dry-run emits a digest-bound plan; apply retains complete per-protein pagination,
+  native location/fragment boundaries, raw bodies and headers from each same GET.
+  Every response must match the expected major and minor InterPro release, bracketed
+  by unchanged API catalogs. The native protein must exactly match the reference's
+  accession, sequence, taxon and review status. Transient errors receive bounded
+  retries; redirects are refused. Failed runs retain partial files and failure.json,
+  without bundle.json. A complete bundle is published only after replay from saved
+  files. Existing directories are immutable; retries require a new directory.
+  This route performs acquisition only and cannot qualify or promote coordinates.
 - `fetch-uniprot-registry` — exact-accession, same-response protein metadata/sequence and
   database-cross-reference snapshots for the grounding workflow; release-header,
   checksum, exact-membership, and content-address gates are implemented in its Python

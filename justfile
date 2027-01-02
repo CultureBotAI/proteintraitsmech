@@ -1496,6 +1496,20 @@ fetch-uniprot-review-batch batch_id *args:
         --receipt reports/uniprot-grounding/review-batches/{{quote(batch_id)}}.uniprot_fetch_receipt.json
     fi
 
+# Prepare the independently reviewed IEDB source input; dry-run unless --apply.
+# This installs source facts only. Coordinates use the reviewed grounding promoter.
+prepare-iedb-peptide-source snapshot *args:
+    uv run python scripts/ground_uniprot_examples.py iedb-prepare-source --snapshot {{quote(snapshot)}} {{args}}
+
+# Prepare the independently reviewed M-CSA native input; dry-run unless --apply.
+# This installs source facts only. Coordinates use the reviewed grounding promoter.
+prepare-mcsa-native-source snapshot *args:
+    uv run python scripts/ground_uniprot_examples.py mcsa-prepare-source --snapshot {{quote(snapshot)}} {{args}}
+
+# Prepare an independently registered complete InterPro capture; dry-run by default.
+prepare-interpro-native-source snapshot *args:
+    uv run python scripts/ground_uniprot_examples.py interpro-native-prepare-source --snapshot {{quote(snapshot)}} {{args}}
+
 # Resolve one exact candidate batch without modifying traits. The source registry
 # is the official API snapshot; normalized promotion inputs remain staging outputs.
 resolve-uniprot-grounding *args:
@@ -1722,6 +1736,11 @@ certify-interpro-frame *args:
       esac
     done
     python3 scripts/fetch_interpro_frame.py --certify "$@"
+
+# Preserve native location groups, complete pagination, and same-GET release headers.
+# One exact registry protein per invocation. Dry-run emits the required apply plan.
+fetch-interpro-native *args:
+    uv run python scripts/fetch_interpro_native.py {{args}}
 
 # Adjudicate the identical-residue-set links from the alignment overlay (issue #7,
 # phase 12): a CATH superfamily and an InterPro entry covering the same residues

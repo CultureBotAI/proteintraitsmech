@@ -278,9 +278,8 @@ PENDING_PROVIDER_LOCKS = (
         key="mcsa",
         code="mcsa_provider_receipt_required",
         message=(
-            "M-CSA evidence cannot qualify until an exact source occurrence and the "
-            "exemplar protein's complete catalytic-residue SIFTS receipt are represented "
-            "and verified by the grounding boundary"
+            "Outside the verified native route, M-CSA requires an exact source occurrence and the "
+            "exemplar protein's verified catalytic-residue SIFTS receipt"
         ),
         evidence_sources=frozenset({"M-CSA", "MCSA"}),
         namespaces=frozenset({"M-CSA", "MCSA"}),
@@ -782,6 +781,35 @@ def _provider_contract_errors(evidence: Mapping[str, Any]) -> list[tuple[str, st
 
         errors.extend(contract_errors(dict(evidence)))
 
+    iedb_source = source == "IEDB" or "IEDB" in namespaces
+    if iedb_source:
+        from iedb_peptide_grounding import contract_errors
+
+        errors.extend(contract_errors(dict(evidence)))
+
+    # M-CSA publishes exact UniProt-frame reference residues separately from
+    # PDB-chain numbering. Only a complete replay of the independently pinned
+    # native source may use that frame; other M-CSA assertions keep their lock.
+    mcsa_native_verified = False
+    if method == "SOURCE_NATIVE_COORDINATES" and any(lock.key == "mcsa" for lock in pending_locks):
+        from mcsa_native_grounding import contract_errors
+
+        native_errors = contract_errors(dict(evidence))
+        errors.extend(native_errors)
+        mcsa_native_verified = not native_errors
+
+    # Only registered complete native captures discharge the newer InterPro
+    # acquisition contract. Legacy flattened providers keep their existing gates.
+    from interpro_native_grounding import is_native_source
+
+    interpro_native_verified = False
+    if is_native_source(evidence.get("provider_source")):
+        from interpro_native_grounding import contract_errors
+
+        native_errors = contract_errors(dict(evidence))
+        errors.extend(native_errors)
+        interpro_native_verified = not native_errors
+
     allowed_kinds = {
         "UNIPROT_FEATURE": {"UNIPROT"},
         "INTERPRO_MATCH": {"INTERPRO"},
@@ -1256,7 +1284,7 @@ def _provider_contract_errors(evidence: Mapping[str, Any]) -> list[tuple[str, st
             if (
                 evidence.get("source_release") != "109.0"
                 or evidence.get("provider_release") != "109.0"
-            ):
+            ) and not interpro_native_verified:
                 errors.append(
                     (
                         "cath_release_mismatch",
@@ -1294,15 +1322,18 @@ def _provider_contract_errors(evidence: Mapping[str, Any]) -> list[tuple[str, st
                     "CATH evidence requires INTERPRO_MATCH or SIFTS_RESIDUE_MAPPING",
                 )
             )
-        errors.append(
-            (
-                "cath_provider_receipt_required",
-                "CATH evidence cannot qualify until authentic source/provider acquisition "
-                "receipts are represented and verified by the grounding boundary",
+        if not interpro_native_verified:
+            errors.append(
+                (
+                    "cath_provider_receipt_required",
+                    "CATH evidence cannot qualify until authentic source/provider acquisition "
+                    "receipts are represented and verified by the grounding boundary",
+                )
             )
-        )
 
     for lock in pending_locks:
+        if lock.key == "mcsa" and mcsa_native_verified:
+            continue
         errors.append((lock.code, lock.message))
 
     detailed_lock_matched = any(
@@ -1325,7 +1356,7 @@ def _provider_contract_errors(evidence: Mapping[str, Any]) -> list[tuple[str, st
                     "boundary",
                 )
             )
-        elif kind == "SOURCE_DATABASE" and not elife_source:
+        elif kind == "SOURCE_DATABASE" and not (elife_source or iedb_source):
             errors.append(
                 (
                     "source_database_contract_required",
@@ -1392,7 +1423,7 @@ def _provider_contract_errors(evidence: Mapping[str, Any]) -> list[tuple[str, st
         bool(namespaces & STRUCTURE_DERIVED_NAMESPACES)
         or evidence.get("structure_id") is not None
         or ("CATH" in namespaces and method != "INTERPRO_MATCH")
-    )
+    ) and not mcsa_native_verified
     if structure_derived and method != "SIFTS_RESIDUE_MAPPING":
         errors.append(
             (
@@ -3273,6 +3304,18 @@ def _validate_sifts(
     return findings
 
 
+def occurrence_evidence(
+    occurrence: Mapping[str, Any],
+    evidence_registry: Mapping[str, Mapping[str, Any]] | None,
+) -> Mapping[str, Any]:
+    """Leave missing or malformed evidence to the ordinary occurrence validator."""
+    evidence_id = occurrence.get("source_evidence_id")
+    if not isinstance(evidence_id, str) or evidence_registry is None:
+        return {}
+    evidence = evidence_registry.get(evidence_id)
+    return evidence if isinstance(evidence, Mapping) else {}
+
+
 def _validate_occurrence_evidence(
     occurrence: Mapping[str, Any],
     evidence_registry: Mapping[str, Mapping[str, Any]] | None,
@@ -3459,10 +3502,28 @@ def _validate_occurrence(
 
     if reference is None:
         return findings
+    evidence = occurrence_evidence(occurrence, evidence_registry)
+    from interpro_native_grounding import is_native_source
+
+    if is_native_source(evidence.get("provider_source")):
+        from interpro_native_grounding import record_errors
+
+        findings.extend(_finding(code, message, **context) for code, message in
+                        record_errors(dict(record), dict(reference), dict(evidence)))
+    if (_namespace(trait_id) in {"MCSA", "M-CSA"}
+            and occurrence.get("mapping_method") == "SOURCE_NATIVE_COORDINATES"):
+        from mcsa_native_grounding import record_errors
+
+        findings.extend(_finding(code, message, **context) for code, message in
+                        record_errors(dict(record), dict(reference), dict(evidence)))
+    if isinstance(trait_id, str) and trait_id.startswith("IEDB:"):
+        from iedb_peptide_grounding import record_errors
+
+        findings.extend(_finding(code, message, **context) for code, message in
+                        record_errors(dict(record), dict(reference), dict(evidence)))
     if isinstance(trait_id, str) and trait_id.startswith("proteintraitsmech:ELIFE109154_"):
         from elife_metallophore_grounding import record_errors
 
-        evidence = (evidence_registry or {}).get(occurrence.get("source_evidence_id"), {})
         findings.extend(_finding(code, message, **context) for code, message in
                         record_errors(dict(record), dict(reference), dict(evidence)))
     sequence = reference.get("sequence")
@@ -3836,6 +3897,21 @@ def validate_record(
                     occurrence_index=occurrence_index,
                 )
             )
+        if reference is not None and qualified_occurrences:
+            from interpro_native_grounding import complete_set_errors, is_native_source
+
+            claims = [o for o in occurrences if isinstance(o, dict)
+                      and o.get("qualification_status") == QUALIFIED]
+            if any(
+                is_native_source(occurrence_evidence(o, evidence_registry).get("provider_source"))
+                for o in claims
+            ):
+                findings.extend(
+                    _finding(code, message, file=file, trait_id=trait_id,
+                             protein_id=pid, example_index=example_index)
+                    for code, message in complete_set_errors(
+                        record, reference, claims, evidence_registry or {})
+                )
         if status == QUALIFIED and qualified_occurrences == 0:
             findings.append(
                 _finding(
