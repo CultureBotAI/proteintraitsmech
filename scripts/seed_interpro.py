@@ -227,9 +227,9 @@ def main() -> int:
                 stats["skipped"] += 1
                 continue
             stats["planned"] += 1
+            write_record(path, lambda: build_yaml(ipr, name, definition, axis, category, parent, go_xrefs),
+                         dry_run=not args.apply)
             if args.apply:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                write_record(path, build_yaml(ipr, name, definition, axis, category, parent, go_xrefs))
                 stats["written"] += 1
 
     print("Per-category totals (all in-scope entries):")

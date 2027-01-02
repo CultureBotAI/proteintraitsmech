@@ -121,9 +121,8 @@ def main() -> int:
     examples.sort(key=lambda x: (-len(x["feats"]), x["acc"]))
     path = OUT_DIR / "protean-segment-pros-ideal.yaml"
     exists = path.exists()
-    if args.apply and (not exists or args.force):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_record(path, build_yaml(n_prot, examples[:EXAMPLES_CAP]))
+    if not exists or args.force:
+        write_record(path, lambda: build_yaml(n_prot, examples[:EXAMPLES_CAP]), dry_run=not args.apply)
 
     print(f"IDEAL: 1 ProS trait ({IDENT}); {n_prot} IDEAL proteins with a ProS "
           f"motif (examples capped at {EXAMPLES_CAP}).")

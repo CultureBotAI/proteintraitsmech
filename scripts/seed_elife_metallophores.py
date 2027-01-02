@@ -36,10 +36,10 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: yaml.safe_dump(
+            build_record(model, models), sort_keys=False, allow_unicode=True, width=95,
+        ), validate=True, dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, yaml.safe_dump(build_record(model, models), sort_keys=False,
-                                             allow_unicode=True, width=95), validate=True)
             written += 1
     if args.apply:
         write_jsonl(args.raw / "seed_members.jsonl", members)

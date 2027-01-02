@@ -195,9 +195,9 @@ def main() -> int:
             if path.exists() and not args.force:
                 stats["skipped"] += 1
                 continue
+            write_record(path, lambda: build_yaml(pf, pid, desc, clan, typ, axis, category, go, ipr),
+                         dry_run=not args.apply)
             if args.apply:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                write_record(path, build_yaml(pf, pid, desc, clan, typ, axis, category, go, ipr))
                 stats["written"] += 1
 
     total = sum(stats["by_cat"].values())

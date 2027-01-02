@@ -75,9 +75,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: build_yaml(clan_acc, clan_id), dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, build_yaml(clan_acc, clan_id))
             written += 1
 
     print(f"{len(clans)} Pfam clans → STRUCT_HOMOLOGOUS_SUPERFAMILY.")

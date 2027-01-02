@@ -150,9 +150,8 @@ def main() -> int:
         if path.exists() and not args.force:
             skipped += 1
             continue
+        write_record(path, lambda: build_yaml(kw, axis, cat, parent), dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, build_yaml(kw, axis, cat, parent))
             written += 1
 
     print(f"UniProt Keywords: {len(routed)} keyword classes → {dict(sorted(by_cat.items()))}")

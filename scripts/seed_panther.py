@@ -447,9 +447,8 @@ def main() -> int:
         if ipr and ipr["abstract"] and not curated:
             bump("  ...LLM abstract kept in definitions[] but not promoted")
         bump("written")
+        write_record(path, text, dry_run=not args.apply)
         if args.apply:
-            OUT_DIR.mkdir(parents=True, exist_ok=True)
-            write_record(path, text)
             # A rename leaves the record at a stale path; remove it so the
             # identifier stays unique in the corpus.
             if existing is not None and existing != path:

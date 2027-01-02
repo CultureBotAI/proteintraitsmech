@@ -519,9 +519,8 @@ def main() -> int:
         examples = examples_from(uniprot_search(ft_query), ft_type) if args.apply else []
         text = build_yaml(ft_type, category, label, definition, examples)
         print(f"  {category}: {len(examples)} example proteins")
+        write_record(path, text, dry_run=not args.apply)
         if args.apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_record(path, text)
             written += 1
 
     print(f"{len(FEATURES)} UniProt peptide feature-type classes → SEQUENCE.")

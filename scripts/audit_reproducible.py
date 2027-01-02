@@ -163,6 +163,7 @@ def audit(terms: dict, names: dict, aro_dir: Path):
                 mech, drug = P.D.parse_relations(text)
                 with contextlib.redirect_stdout(io.StringIO()):
                     new = P.promoted_graph_dict(ident, label, mech, drug, names, cfg, terms)
+                    P.preserve_participation_caveats(new, [old])
             except P.UncoveredMechanism:
                 bucket = "uncovered"
             except Exception:
