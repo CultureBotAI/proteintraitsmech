@@ -73,6 +73,14 @@ def _constant(value):
     raise NativeCaptureError(f"nonfinite JSON value: {value}")
 
 
+def strict_json(raw: bytes | str):
+    """Apply the same JSON checks to live responses and saved inputs."""
+    try:
+        return json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_constant)
+    except RecursionError as exc:
+        raise NativeCaptureError("JSON nesting is too deep") from exc
+
+
 def url_key(url: str, path: str, page_size: int | None = None):
     require(isinstance(url, str) and bool(url), "missing URL")
     require(all(32 < ord(c) < 127 for c in url), "unsafe URL characters")
@@ -148,9 +156,7 @@ def read_capture(
             observed.tzinfo is not None and observed.utcoffset().total_seconds() == 0,
             "capture time must be UTC",
         )
-        body = json.loads(
-            capture.body.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_constant
-        )
+        body = strict_json(capture.body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, TypeError) as exc:
         if isinstance(exc, NativeCaptureError):
             raise

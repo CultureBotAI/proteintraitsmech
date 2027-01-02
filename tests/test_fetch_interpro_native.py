@@ -2,10 +2,12 @@
 
 import copy
 from dataclasses import replace
+import http.client
 import io
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -39,10 +41,13 @@ class Opener:
         item = self.items.pop(0)
         if isinstance(item, Exception):
             raise item
-        assert request.full_url == item.requested_url
         assert request.get_method() == "GET"
         assert request.data is None
         assert request.get_header("Accept-encoding") == "identity"
+        if isinstance(item, http.client.HTTPResponse):
+            assert request.full_url == item.geturl()
+            return item
+        assert request.full_url == item.requested_url
         response = Response(item)
         self.responses.append(response)
         return response
@@ -96,7 +101,7 @@ def test_complete_capture_replays_from_raw_files_and_closes_responses(prepared):
     ("count", "captures disagree"),
     ("cycle", "pagination cycle"),
     ("foreign_next", "unexpected URL origin"),
-    ("truncated", "incomplete response body"),
+    ("truncated", "failed after 3 attempts.*IncompleteRead"),
     ("redirect", "unexpected URL endpoint"),
     ("wrong_protein_next", "unexpected URL endpoint"),
 ])
@@ -124,13 +129,14 @@ def test_failure_cannot_publish_a_bundle(prepared, mutation, match):
             value["next"] = value["next"].replace("P05719", "Q796K8")
         bundle[1][0] = change_body(cap, value)
     elif mutation == "truncated":
-        bundle[1][0] = change_header(bundle[1][0], "Content-Length", "999999")
+        short = change_header(bundle[1][0], "Content-Length", "999999")
+        bundle[1][:] = [short] * plan["attempts"]
     elif mutation == "redirect":
         cap = bundle[1][0]
         bundle[1][0] = replace(cap, resolved_url=cap.resolved_url.replace("P05719", "Q796K8"))
     opener = Opener(bundle)
     with pytest.raises(NativeCaptureError, match=match):
-        fetch.acquire(plan, opener=opener)
+        fetch.acquire(plan, opener=opener, sleep=lambda _: None)
     output = Path(plan["output"])
     assert not (output / "bundle.json").exists()
     assert json.loads((output / "failure.json").read_text())["complete_bundle"] is False
@@ -151,9 +157,66 @@ def test_retry_uses_a_new_get_and_records_failures(prepared):
     assert receipt["method"] == "GET"
 
 
-def test_retry_exhaustion_retains_failure_without_success(prepared):
+def test_short_content_length_retries_before_saving(prepared):
     bundle, plan = prepared
-    opener = Opener(bundle, prefix=[URLError("offline")] * 3)
+    # HTTPResponse.read(n) returns the bytes it got on a clean but early EOF.
+    wire = (b"HTTP/1.1 200 OK\r\nContent-Length: 258\r\nContent-Type: application/json\r\n"
+            b"InterPro-Version: 110.0\r\nInterPro-Version-Minor: 0\r\n\r\n" + b"x" * 60)
+    short = http.client.HTTPResponse(SimpleNamespace(makefile=lambda *_: io.BytesIO(wire)))
+    short.url = fetch.CATALOG_URL
+    short.begin()
+    opener = Opener(bundle, prefix=[short])
+    sleeps = []
+    result = fetch.acquire(plan, opener=opener, sleep=sleeps.append)
+    assert short.closed and sleeps == [1]
+    output = Path(result["output"])
+    assert (output / "catalog-before.body.json").read_bytes() == bundle[0].body
+    receipt = json.loads((output / "catalog-before.capture.json").read_text())
+    failure, = receipt["failed_attempts"]
+    assert (failure["attempt"], failure["error_type"]) == (1, "IncompleteRead")
+
+
+DEEP_JSON = b"[" * 10000 + b"]" * 10000
+
+
+def test_strict_json_refuses_deep_nesting():
+    with pytest.raises(NativeCaptureError, match="nesting"):
+        fetch.strict_json(DEEP_JSON)
+
+
+@pytest.mark.parametrize("case", ["protocol", "deep-json"])
+def test_cli_refuses_failed_capture_without_traceback(prepared, monkeypatch, capsys, case):
+    bundle, plan = prepared
+    if case == "protocol":
+        opener = Opener(bundle, prefix=[http.client.BadStatusLine("junk")])
+    else:
+        bundle[0] = change_body(bundle[0], DEEP_JSON)
+        opener = Opener(bundle)
+    monkeypatch.setattr(fetch, "build_opener", lambda *args: opener)
+    args = ["--registry", plan["registry_path"], "--protein", plan["protein_id"],
+            "--out", plan["output"], "--expect-release", "110.0", "--expect-minor", "0",
+            "--attempts", "1"]
+    assert fetch.main(args) == 0
+    saved = Path(plan["registry_path"]).with_name("plan.json")
+    saved.write_text(capsys.readouterr().out)
+    with pytest.raises(SystemExit) as exc:
+        fetch.main([*args, "--request-plan", str(saved), "--apply"])
+    err = capsys.readouterr().err
+    assert exc.value.code == 1 and err.startswith("Native InterPro capture refused:")
+    assert "Traceback" not in err and len(opener.calls) == 1
+    output = Path(plan["output"])
+    failure = json.loads((output / "failure.json").read_text())
+    assert failure["error_type"] == "NativeCaptureError" and not failure["complete_bundle"]
+    assert not (output / "bundle.json").exists()
+
+
+@pytest.mark.parametrize("error", [
+    URLError("offline"), http.client.BadStatusLine("junk"),
+    http.client.LineTooLong("header"), http.client.HTTPException("too many headers"),
+])
+def test_retry_exhaustion_retains_failure_without_success(prepared, error):
+    bundle, plan = prepared
+    opener = Opener(bundle, prefix=[error] * plan["attempts"])
     sleeps = []
     with pytest.raises(NativeCaptureError, match="failed after 3 attempts"):
         fetch.acquire(plan, opener=opener, sleep=sleeps.append)
