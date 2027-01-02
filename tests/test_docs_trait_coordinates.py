@@ -47,6 +47,8 @@ def example(reference):
             "protein_id": "UniProtKB:P12345-2",
             "qualification_status": "QUALIFIED",
             "scope": "LOCALIZED",
+            "sequence_sha256": reference["sequence_sha256"],
+            "source_evidence_id": "ug-evidence:" + "a" * 64,
             "coordinate_frame": "UNIPROT_ISOFORM",
             "intervals": [{"start": 2, "end": 4}, {"start": 11, "end": 14}],
             "residue_positions": [3, 7, 17],
@@ -99,6 +101,26 @@ def test_projection_does_not_present_other_or_unqualified_claims_as_trait_coordi
     example["trait_occurrences"][0].update(changes)
     projected = BUILD._project_example(example, "IEDB:123", protein_sequences=seq_registry)
     assert "occ" not in projected
+
+
+@pytest.mark.parametrize("changes", [
+    {"sequence_sha256": None},
+    {"sequence_sha256": "0" * 64},
+    {"source_evidence_id": None},
+    {"source_evidence_id": "unbound"},
+    {"coordinate_frame": "UNIPROT_CANONICAL"},
+    {"intervals": [{"start": 5, "end": 4}]},
+    {"intervals": [{"start": 1, "end": 21}]},
+    {"intervals": [{"start": 5, "end": 6}, {"start": 3, "end": 4}]},
+    {"residue_positions": [1, 21]},
+])
+def test_projection_counts_and_skips_only_invalid_locations(example, changes, seq_registry):
+    valid = example["trait_occurrences"][0]
+    example["trait_occurrences"].insert(0, {**valid, **changes})
+    projected = BUILD._project_example(example, "IEDB:123", protein_sequences=seq_registry)
+    assert len(projected["occ"]) == 1
+    assert projected["occ"][0]["ranges"] == [[2, 4], [11, 14]]
+    assert seq_registry.skipped_occurrences == 1
 
 
 def test_generic_features_or_unqualified_example_do_not_supply_trait_coordinates(example, seq_registry):
@@ -225,3 +247,14 @@ assert.doesNotMatch(html3, /ex-location-source/);
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_cp12_example_keeps_its_own_reference_in_detail_only():
+    reference = ("https://api.github.com/repos/CultureBotAI/proteintraitsmech/git/blobs/"
+                 "d0ed16060202cad04b960c5cbaccbf07a9671bc8")
+    cited = BUILD._project_example({"protein_id": "UniProtKB:O22914", "reference": reference})
+    other = BUILD._project_example({"protein_id": "UniProtKB:P12345"})
+    lean, detail = BUILD.split_detail([{"id": "Pfam:PF02672", "ex": [other, cited]}])[0]
+    assert "ex" not in lean
+    assert "ref" not in detail["ex"][0]
+    assert detail["ex"][1]["ref"] == reference

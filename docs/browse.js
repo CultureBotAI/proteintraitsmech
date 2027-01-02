@@ -29,6 +29,8 @@ const PREFIXES = {
   NCBITaxon:     "https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=",
   Pfam:          "https://www.ebi.ac.uk/interpro/entry/pfam/",
   InterPro:      "https://www.ebi.ac.uk/interpro/entry/InterPro/",
+  CDD:           "https://www.ncbi.nlm.nih.gov/Structure/cdd/cddsrv.cgi?uid=",
+  NCBIfam:       "https://www.ncbi.nlm.nih.gov/genome/annotation_prok/evidence/",
   IEDB:          "https://www.iedb.org/epitope/",
   TED:           "https://ted.cathdb.info/",
   PR:            "https://www.ebi.ac.uk/ols4/ontologies/pr/classes/http%253A%252F%252Fpurl.obolibrary.org%252Fobo%252FPR_",
@@ -98,6 +100,7 @@ const contentStates = ["present", "missing", "unassessed", "inapplicable"];
 let contentSelection = {};
 let matchContent = null;
 let QUERY = "";
+let searchTimer;
 let SORT = "id";
 let PAGE = 0;
 let FILTERED_CACHE = null;
@@ -312,7 +315,16 @@ async function route() {
       history.replaceState({...history.state, resultsHash: LAST_RESULTS_HASH}, "");
     }
     restoreBrowseControls(LAST_RESULTS_HASH);
-    const id = decodeURIComponent(h.slice("#record=".length));
+    let id;
+    try {
+      id = decodeURIComponent(h.slice("#record=".length));
+    } catch {
+      document.title = "Invalid record link — ProteinTraitsMech";
+      document.getElementById("results").innerHTML =
+        `<div class="breadcrumb">${resultsBreadcrumb()}</div>` +
+        '<div class="empty" role="alert">Invalid record link. Check the address or return to browsing.</div>';
+      return;
+    }
     let rec = ID_INDEX.get(id);
     if (!rec) {
       // A small accession bucket identifies just the necessary record shard.
@@ -359,12 +371,20 @@ function browseURL(hash) {
 // Keep the current history entry aligned with visible filters before any record link
 // adds a new entry. Both the local Back link and the browser Back restore it exactly.
 function syncResultsHash() {
+  // A control change commits the draft now, so the URL and the rows use the same query.
+  const query = document.getElementById("q").value.trim();
+  if (searchTimer !== undefined) {
+    cancelPendingSearch();
+    QUERY = query.toLowerCase();
+    FILTERED_CACHE = null;
+    PAGE = 0;
+    refreshFacetCounts();
+  }
   const params = new URLSearchParams();
   for (const [key, values] of Object.entries(SELECTED)) {
     for (const value of values) params.append(key, value);
   }
   for (const [key, value] of Object.entries(contentSelection)) params.set("content-" + key, value);
-  const query = document.getElementById("q").value.trim();
   if (query) params.set("q", query);
   if (SORT && SORT !== "id") params.set("sort", SORT);
   if (PAGE) params.set("page", String(PAGE));
@@ -565,18 +585,18 @@ function describeFacetCounts(words) {
 /* Inputs                                                             */
 /* ------------------------------------------------------------------ */
 
+function cancelPendingSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = undefined;
+}
+
 function wireInputs() {
   const q = document.getElementById("q");
-  let timer;
-  window.addEventListener("hashchange", () => clearTimeout(timer));
+  window.addEventListener("hashchange", cancelPendingSearch);
   q.addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      QUERY = q.value.trim().toLowerCase();
-      if (!QUERY && window.location.hash === "#diagrams") return;
-      FILTERED_CACHE = null;
-      PAGE = 0;
-      refreshFacetCounts();
+    cancelPendingSearch();
+    searchTimer = setTimeout(() => {
+      if (!q.value.trim() && window.location.hash === "#diagrams") return cancelPendingSearch();
       syncResultsHash();
       renderList();
     }, 120);
@@ -744,7 +764,7 @@ async function renderList() {
   const cards = slice.map(r => `
     <div class="card">
       <a class="card-main" href="#record=${encodeURIComponent(r.id)}">
-        <div class="cid">${escapeHTML(r.id)}</div>
+        <div class="cid">${identifierHTML(r.id)}</div>
         <h3>${escapeHTML(r.label)}</h3>
         ${contentView ? contentView.strip(r.cf) : ""}
         <p>${escapeHTML(r.def || "")}</p>
@@ -791,7 +811,10 @@ function renderShardLoadFailure(error) {
   if (isRecord) focusFromDiagramCatalogue("retry-shard-load");
 }
 
-window._retryShardLoad = function () { route(); };
+window._retryShardLoad = function () {
+  cancelPendingSearch(); // Retry the current URL, discarding any uncommitted input.
+  route();
+};
 
 /* ------------------------------------------------------------------ */
 /* Detail view                                                        */
@@ -820,7 +843,7 @@ async function renderDetail(r) {
   const relatedHtml = (r._nb || []).length
     ? `<ul class="xref-list">
         ${r._nb.map(([nid, sc]) =>
-          `<li><a href="#record=${encodeURIComponent(nid)}">${escapeHTML(nid)}</a>${labelSuffix(nid)}`
+          `<li><a href="#record=${encodeURIComponent(nid)}">${identifierHTML(nid)}</a>${labelSuffix(nid)}`
           + ` <span class="map-src">${(sc).toFixed(2)}</span></li>`).join("")}
        </ul>`
     : "";
@@ -905,7 +928,7 @@ async function renderDetail(r) {
     <div class="detail">
       <div class="breadcrumb">${resultsBreadcrumb()}</div>
       <h1 id="record-title" tabindex="-1">${escapeHTML(r.label)}</h1>
-      <div class="cid">${escapeHTML(r.id)}</div>
+      <div class="cid">${identifierHTML(r.id)}</div>
       <p>${sourceEntry(r.id)}</p>
       ${!r._dl ? '<p role="alert">Record details could not be loaded. Evidence, examples and other supplemental fields are unavailable. <button onclick="_retrySupplement()">Retry details</button></p>' : ""}
       ${graphsFailed ? '<p role="alert">Causal graphs could not be loaded. <button onclick="_retrySupplement()">Retry graphs</button>, or use the repository YAML source below.</p>' : ""}
@@ -959,7 +982,7 @@ async function renderDetail(r) {
         ${row("Detection methods", `<dd id="method-list">${METHODS ? (methodsHtml(r) || "<em>—</em>") : "<em>loading…</em>"}</dd>`, true)}
         ${(r.cg || []).length ? row("Causal graphs", `<dd>${recordCausalGraphs(r)}</dd>`, true) : ""}
         ${(r.history || []).length ? row("Curation history", `<dd>${structuredData(r.history)}</dd>`, true) : ""}
-        ${r.path ? row("Repository YAML source", `<dd><a href="${escapeAttr(rawYamlLink)}" target="_blank" rel="noopener"><code>${escapeHTML(r.path)}</code></a></dd>`, true) : ""}
+        ${r.path ? row("Repository YAML source", `<dd><a href="${escapeAttr(rawYamlLink)}" target="_blank" rel="noopener"><code>${identifierHTML(r.path)}</code></a></dd>`, true) : ""}
       </dl>
     </div>`;
   document.title = r.label + " — ProteinTraitsMech";
@@ -1110,19 +1133,25 @@ function causalGraphFigure(graph, index) {
 
 function localTraitLink(id) {
   const known = ID_INDEX.has(id) || (LABELS && Object.prototype.hasOwnProperty.call(LABELS, id));
-  return known ? `<a href="#record=${encodeURIComponent(id)}">${escapeHTML(id)}</a>${labelSuffix(id)}` : curieLink(id);
+  return known ? `<a href="#record=${encodeURIComponent(id)}">${identifierHTML(id)}</a>${labelSuffix(id)}` : curieLink(id);
 }
 function sourceUrl(curie) {
   const index = (curie || "").indexOf(":");
   if (index < 0) return null;
   const prefix = curie.slice(0, index), local = curie.slice(index + 1);
   if (prefix === "PDB" && !/^[0-9][A-Za-z0-9]{3}$/.test(local) && !/^pdb_[A-Za-z0-9]{8}$/.test(local)) return null;
+  if (prefix === "DOI") return PREFIXES.DOI + encodeURIComponent(local).replaceAll("%2F", "/");
   return PREFIXES[prefix] ? PREFIXES[prefix] + encodeURIComponent(local) : null;
 }
+// Break only at ID and path separators. Copying still gives the original text.
+function identifierHTML(id) {
+  return escapeHTML(id).replace(/[:_/]/g, "$&<wbr>");
+}
+
 function sourceEntry(id) {
   const url = sourceUrl(id);
-  return url ? `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">Source database entry: ${escapeHTML(id)} ↗</a>`
-    : `<span class="map-src">Source entry link unavailable for ${escapeHTML(id)}${id.startsWith("SCOP:") ? " (legacy SCOPe identifier)" : ""}.</span>`;
+  return url ? `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">Source database entry: ${identifierHTML(id)} ↗</a>`
+    : `<span class="map-src">Source entry link unavailable for ${identifierHTML(id)}${id.startsWith("SCOP:") ? " (legacy SCOPe identifier)" : ""}.</span>`;
 }
 
 // Methods catalogue (data/methods.json): how a trait is detected/predicted,
@@ -1227,7 +1256,7 @@ function labelFor(curie) {
 // " — <label>" HTML suffix for an id, or "" when no label is known.
 function labelSuffix(curie) {
   const l = labelFor(curie);
-  return l ? ` <span class="curie-label">— ${escapeHTML(l)}</span>` : "";
+  return l && l !== curie ? ` <span class="curie-label">— ${escapeHTML(l)}</span>` : "";
 }
 
 const ROLE_LABEL = {
@@ -1360,6 +1389,9 @@ function renderExample(e, lazyPending) {
   const idLink = e.id ? curieLink(e.id) : "";
   const tax = e.tax ? `<div class="ex-tax">${escapeHTML(e.tax)}</div>` : "";
 
+  const citation = !e.ref ? "" : /^https?:\/\//i.test(e.ref)
+    ? `<a href="${escapeAttr(e.ref)}" target="_blank" rel="noopener">Example reference ↗</a>`
+    : `Example reference · ${curieLink(e.ref)}`;
   const sequenceHtml = e.seq
     ? renderSequenceViewer(e.seq, e.feats || [])
     : "";
@@ -1379,6 +1411,7 @@ function renderExample(e, lazyPending) {
       ${tax}
       <div class="ex-badges">${badges.join(" ")}</div>
       ${families}
+      ${citation ? `<div class="ex-reference">${citation}</div>` : ""}
       ${renderTraitCoordinates(e)}
       ${sequenceReference}
       ${sequenceHtml}
@@ -1465,7 +1498,7 @@ function renderSequenceViewer(seq, feats) {
       f.axis && AXIS_COLORS[f.axis] &&
       f.start >= 1 && f.end >= f.start && f.start <= seq.length
     )
-    .map(f => ({ ...f, end: Math.min(f.end, seq.length) }));
+    .map(f => f.type === "DISULFID" ? f : { ...f, end: Math.min(f.end, seq.length) });
 
   // Assign each unique feature a stable colour + row index. Ordering:
   // by axis (SEQUENCE, MIXED, STRUCTURE), then by start position.
@@ -1481,6 +1514,12 @@ function renderSequenceViewer(seq, feats) {
   const residueFeats = new Array(seq.length);
   for (let i = 0; i < seq.length; i++) residueFeats[i] = [];
   featObjs.forEach((f, idx) => {
+    // One bond, not an interval. Never clip a remote endpoint onto the last residue.
+    if (f.type === "DISULFID") {
+      residueFeats[f.start - 1].push(idx);
+      if (f.end !== f.start && f.end <= seq.length) residueFeats[f.end - 1].push(idx);
+      return;
+    }
     for (let p = f.start; p <= f.end; p++) residueFeats[p - 1].push(idx);
   });
 
@@ -1549,8 +1588,9 @@ function renderLegend(featObjs) {
 /* ------------------------------------------------------------------ */
 
 function curieLink(curie) {
+  const display = identifierHTML(curie);
   const idx = curie.indexOf(":");
-  if (idx < 0) return `<span class="mono">${escapeHTML(curie)}</span>`;
+  if (idx < 0) return `<span class="mono">${display}</span>`;
   const prefix = curie.slice(0, idx);
   const local  = curie.slice(idx + 1);
   const base   = PREFIXES[prefix];
@@ -1558,13 +1598,13 @@ function curieLink(curie) {
   if (base === null) {
     // Internal CURIE (proteintraitsmech:*) — try to resolve to a record in the index.
     if (ID_INDEX.has(curie) || (LABELS && LABELS[curie])) {
-      return `<a href="#record=${encodeURIComponent(curie)}">${escapeHTML(curie)}</a>${suffix}`;
+      return `<a href="#record=${encodeURIComponent(curie)}">${display}</a>${suffix}`;
     }
-    return `<span class="mono">${escapeHTML(curie)}</span>${suffix}${prefix === "SCOP" ? ' <span class="map-src">(legacy SCOPe source entry unavailable)</span>' : ""}`;
+    return `<span class="mono">${display}</span>${suffix}${prefix === "SCOP" ? ' <span class="map-src">(legacy SCOPe source entry unavailable)</span>' : ""}`;
   }
   const url = sourceUrl(curie);
-  if (!url) return `<span class="mono">${escapeHTML(curie)}</span>${suffix}`;
-  return `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">${escapeHTML(curie)}</a>${suffix}`;
+  if (!url) return `<span class="mono">${display}</span>${suffix}`;
+  return `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">${display}</a>${suffix}`;
 }
 
 function escapeHTML(s) {
