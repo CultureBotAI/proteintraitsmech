@@ -1754,3 +1754,28 @@ def test_forced_reseed_appends_without_reformatting_existing_list(tmp_path, inde
     assert yaml.safe_load(expected)["xrefs"] == ["A:1", "B:2", "C:3"]
     write_record(record, fresh)
     assert record.read_bytes() == expected
+
+
+@pytest.mark.parametrize("second", ['"definition_source":', '? definition_source\n:',
+                                    r'"definition\u005fsource":'])
+def test_quoted_source_duplicate_is_also_ambiguous(tmp_path, second):
+    path = tmp_path / "one.yaml"
+    old = f"definition_source: first\n{second} second\ncuration_history: []\n"
+    path.write_text(old)
+    with pytest.raises(DuplicateKeyError):
+        write_record(path, "definition_source: new\n")
+    assert path.read_text() == old
+
+
+@pytest.mark.parametrize("existing", [None, "identifier: EX:1\n", "definition_source: Old\n"])
+@pytest.mark.parametrize("refresh", [False, True])
+def test_ambiguous_seed_never_reaches_disk(tmp_path, monkeypatch, existing, refresh):
+    path = tmp_path / "example.yaml"
+    if existing:
+        path.write_text(existing)
+    if refresh:
+        monkeypatch.setenv("PTM_RESEED_REFRESH_DEFINITIONS", "1")
+    seed = "identifier: EX:1\ndefinition_source: One\ndefinition_source: Two\n"
+    with pytest.raises(DuplicateKeyError, match="definition_source"):
+        write_record(path, seed)
+    assert (path.read_text() if path.exists() else None) == existing

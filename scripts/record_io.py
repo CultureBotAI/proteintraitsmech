@@ -365,6 +365,18 @@ def _report_held(dry_run: bool = False) -> None:
               f"PTM_RESEED_REFRESH_DEFINITIONS=1.")
 
 
+def _check_source_keys(text: str) -> None:
+    # Curated records, forced refreshes and first writes can all bypass the
+    # source comparison. Avoid parsing every seeded record on these paths.
+    if text.count("definition_source") < 2 and "\\" not in text:
+        return
+    root = yaml.compose(text, Loader=_Loader)
+    if isinstance(root, yaml.MappingNode) and sum(
+        key.value == "definition_source" for key, _ in root.value
+    ) > 1:
+        raise DuplicateKeyError("duplicate top-level definition_source")
+
+
 def definition_source(text: str) -> str | None:
     """Decode just the top-level source scalar (including wrapped lines) on the reseed hot path."""
     values = _DEF_SOURCE.findall(text)
@@ -911,10 +923,13 @@ def write_record(
     and what `path.write_text` would have done.
     """
     path = Path(path)
+    if not callable(text):
+        _check_source_keys(text)
     if dry_run:
         # A new or unsourced record cannot trigger a hold (#455).
         if merge and path.is_file():
             existing = path.read_text(encoding=encoding)
+            _check_source_keys(existing)
             if not callable(text) or definition_source(existing) is not None:
                 return merge_on_reseed(
                     existing, text() if callable(text) else text,
@@ -923,13 +938,14 @@ def write_record(
         return None if callable(text) else text
     if callable(text):
         text = text()
+        _check_source_keys(text)
     if merge or validate:
         path.parent.mkdir(parents=True, exist_ok=True)
     with _record_writer_lock(path.parent):
         if merge and path.exists():
-            text = merge_on_reseed(
-                path.read_text(encoding=encoding), text, owned_sources=owned_sources
-            )
+            existing = path.read_text(encoding=encoding)
+            _check_source_keys(existing)
+            text = merge_on_reseed(existing, text, owned_sources=owned_sources)
         if validate:
             write_validated_record(path, text, encoding=encoding)
         elif path.parent.name == "ncbifam":
