@@ -19,6 +19,7 @@ import yaml
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "audit_schema.py"
+sys.path.insert(0, str(SCRIPT.parent))
 
 
 def _load():
@@ -275,7 +276,7 @@ def test_schema_only_skips_records_but_keeps_schema_failures(tmp_path, monkeypat
 
 def test_ci_checks_for_trait_files_before_the_fast_audit(tmp_path):
     workflow = yaml.safe_load((REPO / ".github/workflows/checks.yml").read_text())
-    steps = workflow["jobs"]["checks"]["steps"]
+    steps = workflow["jobs"]["audits"]["steps"]
     audits = {s.get("if"): s["run"] for s in steps if "just audit-schema" in s.get("run", "")}
     assert audits["github.event_name == 'push'"] == "just audit-schema"
     fast = audits["github.event_name != 'push'"]
