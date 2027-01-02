@@ -44,7 +44,7 @@ canonical example:
   step of an `inheritance_path` must be a row here or a `parent_traits` edge;
   `just check-go-true-path` replays the rows against the local GO release;
   `just update-go-true-path` updates edges if GO changes an inheriting relation (#1046).
-- `iedb_peptide_source_snapshot.json` contains native IEDB rows, the exact export
+- `iedb_peptide_source_snapshot.json`, when present, contains native IEDB rows, the exact export
   and fetch-receipt checksums, complete ProteinReferences, and the meaning of each
   corresponding peptide trait. The provider checks an independently reviewed file
   checksum fixed in code. It qualifies a `PATTERN_MATCH` only for an unmodified
@@ -52,13 +52,13 @@ canonical example:
   repeats, changed parents, and conflicting native coordinates are rejected. The
   claim is limited to peptide identity and position on that sequence. Source and
   license metadata remain in the snapshot and trait records.
-- `interpro_native/<sha256>.json` retains complete native InterPro response bodies,
+- `interpro_native/<sha256>.json`, when present, retains complete native InterPro response bodies,
   header receipts, acquisition plans, protein references and corresponding record
   meanings. The full snapshot and each acquisition have independently registered
   checksums. Each native location produces one occurrence and evidence row; a
   discontinuous location retains all its fragments in that occurrence. Validation
   requires the entire location set and rejects omitted or duplicate members.
-- `mcsa_native_source_snapshot.json` retains the complete captured M-CSA entry
+- `mcsa_native_source_snapshot.json`, when present, retains the complete captured M-CSA entry
   set, acquisition manifest, complete ProteinReferences, and every non-example
   field of each corresponding trait record. Its independently reviewed file
   checksum is fixed in the provider. `SOURCE_NATIVE_COORDINATES` requires the
@@ -181,8 +181,18 @@ branch's promotions with the promoter from their retained staging ledgers.
 
 ## Optional grounding providers
 
-This port includes code only. The native snapshots are absent and the InterPro
-registry starts empty. Each provider requires a separately reviewed source.
+**These three providers ship without their snapshots.** Preparation and
+publication of native data remain on hold for source-specific decisions under
+#517 and #795. The steps below describe how to use a future cleared snapshot.
+Preparing a source installs files under `data/grounding/`. It does not approve
+the data or add examples to records.
+
+No end-to-end capture, snapshot builder and candidate staging workflow ships
+for these providers (#823). InterPro has a capture command, but registration
+requires a code change to the empty `SOURCES` table in
+`scripts/interpro_native_sources.py`. The bounded `resolve-uniprot-review-batch`
+recipe fixes the provider list and cannot select these providers. The provider
+options below refer to `scripts/ground_uniprot_examples.py resolve`.
 
 Native InterPro acquisition uses `just fetch-interpro-native` with `--registry`,
 `--protein UniProtKB:<accession>`, `--expect-release`, `--expect-minor` and an
@@ -226,8 +236,8 @@ when looking for candidates. Use `--include-taxon` for taxon completion.
 Prepare the reviewed IEDB input with
 `just prepare-iedb-peptide-source <snapshot.json>`; add `--apply` after inspecting the
 dry run. Preparation creates no qualified evidence or coordinates. Resolve candidates
-with `--providers protein-registry,iedb-peptide`, then use the same bounded review and
-central promotion workflow as the other sources. Repeated preparation accepts only
+with `--providers protein-registry,iedb-peptide`, then review the candidates
+before using the central promoter. Repeated preparation accepts only
 identical bytes; a different native release requires review of its new fixed checksum.
 
 Prepare the reviewed M-CSA input with
